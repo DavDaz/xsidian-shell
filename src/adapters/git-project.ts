@@ -37,7 +37,7 @@ type Inspection = { status: 'visible'; realPath: string } | { status: 'hidden' |
 type LoadExclusions = (root: string) => Promise<readonly string[]>
 
 /** An entry with a slash is a path from the root; a bare name matches at any depth. */
-function isExcluded(path: string, entries: readonly string[]): boolean {
+export function isExcluded(path: string, entries: readonly string[]): boolean {
   return entries.some((entry) => {
     const name = entry.replace(/\/+$/, '')
     return name.includes('/') ? `${path}/`.startsWith(`${name}/`) : `/${path}/`.includes(`/${name}/`)
@@ -180,23 +180,29 @@ export class GitProject implements Project {
     return new Set(output.split('\0').filter((path) => path && !path.startsWith(`${DATA_FOLDER}/`)))
   }
 
-  private async git(args: string[], { noMatchExitCode }: { noMatchExitCode?: number } = {}): Promise<string> {
-    try {
-      // fsmonitor is a repository setting that can run an arbitrary command.
-      const { stdout } = await run('git', ['-c', 'core.fsmonitor=false', ...args], {
-        cwd: this.root,
-        maxBuffer: MAX_GIT_OUTPUT,
-      })
-      return stdout
-    } catch (error) {
-      const { code, stderr } = error as { code?: number | string; stderr?: string }
-      if (noMatchExitCode !== undefined && code === noMatchExitCode) return ''
-      if (code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') throw new XsidianError('Too many results, narrow the search')
-      throw new XsidianError(`git ${args[0]} failed: ${stderr?.trim() || (error as Error).message}`)
-    }
+  private git(args: string[], options?: { noMatchExitCode?: number }): Promise<string> {
+    return runGit(this.root, args, options)
   }
 }
 
-function isOutside(path: string): boolean {
+/** Runs Git without a shell. `noMatchExitCode` is an exit code that is an answer, not a failure. */
+export async function runGit(
+  root: string,
+  args: string[],
+  { noMatchExitCode }: { noMatchExitCode?: number } = {},
+): Promise<string> {
+  try {
+    // fsmonitor is a repository setting that can run an arbitrary command.
+    const { stdout } = await run('git', ['-c', 'core.fsmonitor=false', ...args], { cwd: root, maxBuffer: MAX_GIT_OUTPUT })
+    return stdout
+  } catch (error) {
+    const { code, stderr, stdout } = error as { code?: number | string; stderr?: string; stdout?: string }
+    if (noMatchExitCode !== undefined && code === noMatchExitCode) return stdout ?? ''
+    if (code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') throw new XsidianError('Too many results, narrow the search')
+    throw new XsidianError(`git ${args[0]} failed: ${stderr?.trim() || (error as Error).message}`)
+  }
+}
+
+export function isOutside(path: string): boolean {
   return path === '..' || path.startsWith(`..${sep}`) || isAbsolute(path)
 }

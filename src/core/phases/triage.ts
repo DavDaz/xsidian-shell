@@ -15,6 +15,8 @@ Read very little: only what tells you how big the request is, or what answers a 
 intent: "question" when nothing has to change, "unclear" when you cannot tell what is being asked. Put the one clarification you need in openQuestions.
 A request whose goal you understand is not unclear, even if a product or design decision is open: it is a change, and the decision goes in openQuestions.
 openQuestions: only product or design decisions that the code cannot settle. Do not ask what you can find out, or what already has an answer.
+Give each decision 2 to 4 options and mark the recommended one, so the person can take it without knowing the code. Only a clarification may be open.
+When the person answered that they do not know, choose what you would recommend, say so in summary and treat it as decided.
 resumable: true when someone could finish the work from the original request and \`git diff\` alone. The number of files or lines never decides it.
 risks: a mistake would be hard to detect, hard to undo, or reaches beyond the change:
 1. Data or irreversible effects: migrations, rewriting or deleting stored data, format changes.
@@ -42,7 +44,7 @@ export interface TriageInput {
   maxTurns: number
 }
 
-function findings(explorations: Exploration[]): string {
+export function findings(explorations: Exploration[]): string {
   const blocks = explorations.flatMap(({ focus, finding }) => {
     if (!finding) return []
     const lines = [
@@ -57,6 +59,10 @@ function findings(explorations: Exploration[]): string {
   return blocks.length > 0 ? `The code was already explored:\n\n${blocks.join('\n\n')}` : ''
 }
 
+export function listAnswers(answers: Answer[]): string {
+  return answers.map(({ question, answer }) => `${question}\n-> ${answer}`).join('\n')
+}
+
 export function triage(
   runner: AgentRunner,
   request: string,
@@ -64,7 +70,7 @@ export function triage(
 ): Promise<AgentResponse<Triage>> {
   const { files, total, truncated } = listing
   const cut = truncated ? `\n(${total - files.length} more files not shown)` : ''
-  const answered = answers.map(({ question, answer }) => `${question}\n-> ${answer}`).join('\n')
+  const answered = listAnswers(answers)
 
   const prompt = [
     context,

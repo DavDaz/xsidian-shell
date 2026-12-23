@@ -10,6 +10,9 @@ const format = { question: 'CSV or XLSX?', options: ['CSV', 'XLSX'] }
 
 function setup(triages: unknown[], answer: (question: Question) => string | undefined = () => 'yes') {
   const triager = fakeRunner(...triages)
+  const worker = fakeRunner({ done: true, summary: 'Added it', checks: ['bun test'] })
+  /** What the tree holds before the worker runs. */
+  const tree = { dirty: [] as string[], interactive: true }
   const explorer = fakeRunner(finding)
   const asked: Question[] = []
   const saved: unknown[] = []
@@ -18,7 +21,21 @@ function setup(triages: unknown[], answer: (question: Question) => string | unde
     project: fakeProject(['src/a.ts', 'README.md'], { 'README.md': 'uses tabs' }),
     triager: triager.runner,
     explorer: explorer.runner,
-    limits: { triageTurns: 4, exploreTurns: 15 },
+    limits: { triageTurns: 4, exploreTurns: 15, workTurns: 20 },
+    writer: {
+      worker: worker.runner,
+      workspace: {
+        changes: async () => (worker.requests.length > 0 ? ['src/a.ts'] : tree.dirty),
+        create: async () => {},
+        edit: async () => {},
+        diff: async () => 'THE DIFF',
+      },
+      shell: { run: async () => ({ approved: true, exitCode: 0, output: '' }) },
+      verify: [],
+      get interactive() {
+        return tree.interactive
+      },
+    },
     ask: async (question) => {
       asked.push(question)
       return answer(question)
@@ -30,10 +47,10 @@ function setup(triages: unknown[], answer: (question: Question) => string | unde
     onStep: (step) => steps.push(`${step.name} ${step.turns.join('+')}`),
   }
 
-  return { dependencies, triager, explorer, asked, saved, steps }
+  return { dependencies, triager, explorer, worker, tree, asked, saved, steps }
 }
 
-test('a small change takes one triage and writes nothing', async () => {
+test('a small change takes one triage, then the worker does it', async () => {
   const { dependencies, triager, explorer, saved, steps } = setup([triageData()])
 
   const result = await runFlow(dependencies, 'add an alias')
@@ -43,8 +60,9 @@ test('a small change takes one triage and writes nothing', async () => {
   expect(triager.requests[0]?.prompt).toContain('src/a.ts')
   expect(triager.requests[0]?.maxTurns).toBe(4)
   expect([explorer.requests.length, saved.length, result.findingsPath]).toEqual([0, 0, undefined])
-  expect(steps).toEqual(['triage 3'])
-  expect(result.tokens).toEqual(FAKE_TOKENS)
+  expect(steps).toEqual(['triage 3', 'work 3'])
+  expect(result.work).toMatchObject({ status: 'verified', diff: 'THE DIFF' })
+  expect(result.tokens.total).toBe(FAKE_TOKENS.total * 2)
 })
 
 test('explores each focus, saves the findings and triages again with them', async () => {
@@ -58,8 +76,8 @@ test('explores each focus, saves the findings and triages again with them', asyn
   expect(triager.requests[1]?.prompt).toContain('One router')
   expect(saved).toEqual([{ request: 'add a screen', triage: first, explorations: result.explorations }])
   expect(result.findingsPath).toBe('/repo/.xsidian/tasks/1/findings.json')
-  expect(steps).toEqual(['triage 3', 'explore 3+3', 'triage 3'])
-  expect(result.tokens.total).toBe(FAKE_TOKENS.total * 4)
+  expect(steps).toEqual(['triage 3', 'explore 3+3', 'triage 3', 'work 3'])
+  expect(result.tokens.total).toBe(FAKE_TOKENS.total * 5)
 })
 
 test('explores only once, with the request as focus when none was given', async () => {
@@ -94,15 +112,19 @@ test('asks a general question when an unclear request brings none', async () => 
   expect(asked[0]?.question).toContain('What')
 })
 
-test('asks every open decision and does not triage again', async () => {
+test('asks every open decision, then sizes the request again with the answers', async () => {
   const scope = { question: 'Which screen?', options: [] }
   const data = triageData({ openQuestions: [format, scope], resumable: false })
-  const { dependencies, triager } = setup([data], (question) => (question.question === scope.question ? 'budgets' : 'CSV'))
+  const { dependencies, triager, asked } = setup([data, triageData({ openQuestions: [format] })], (question) =>
+    question.question === scope.question ? 'budgets' : 'CSV',
+  )
 
   const result = await runFlow(dependencies, 'export the report')
 
-  expect(triager.requests).toHaveLength(1)
-  expect(result.route.name).toBe('large')
+  expect(triager.requests).toHaveLength(2)
+  expect(triager.requests[1]?.prompt).toContain('budgets')
+  expect(asked).toHaveLength(2)
+  expect(result.route.name).toBe('small')
   expect(result.answers).toEqual([
     { question: 'CSV or XLSX?', answer: 'CSV' },
     { question: 'Which screen?', answer: 'budgets' },
@@ -128,4 +150,49 @@ test('triages three times at most', async () => {
   await runFlow(dependencies, 'make it better')
 
   expect(triager.requests).toHaveLength(3)
+})
+
+test.each([
+  ['uncommitted changes', { dirty: ['x.ts'] }, 'uncommitted'],
+  ['no terminal', { interactive: false }, 'terminal'],
+])('does not start the worker with %s', async (_, state, message) => {
+  const { dependencies, worker, tree } = setup([triageData()])
+  Object.assign(tree, state)
+
+  const result = await runFlow(dependencies, 'add an alias')
+
+  expect(worker.requests).toHaveLength(0)
+  expect(result.blocked).toContain(message)
+  expect(result.work).toBeUndefined()
+})
+
+test('a large change does not start the worker', async () => {
+  const { dependencies, worker } = setup([triageData({ resumable: false })])
+
+  await runFlow(dependencies, 'rewrite it all')
+
+  expect(worker.requests).toHaveLength(0)
+})
+
+test.each([
+  ['an open decision', { openQuestions: [format] }],
+  ['code to explore', { evidence: 'needs_exploration' as const }],
+])('with uncommitted changes, a change with %s stops after triage', async (_, data) => {
+  const { dependencies, triager, explorer, asked, tree } = setup([triageData(data)])
+  tree.dirty = ['x.ts']
+
+  const result = await runFlow(dependencies, 'export the report')
+
+  expect([triager.requests.length, explorer.requests.length, asked.length]).toEqual([1, 0, 0])
+  expect(result.blocked).toContain('uncommitted')
+})
+
+test('with uncommitted changes, a question is still answered', async () => {
+  const { dependencies, tree } = setup([triageData({ intent: 'question' })])
+  tree.dirty = ['x.ts']
+
+  const result = await runFlow(dependencies, 'where is it?')
+
+  expect(result.route.name).toBe('answer')
+  expect(result.blocked).toBeUndefined()
 })

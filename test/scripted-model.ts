@@ -11,7 +11,11 @@ export class ScriptedModel extends Model {
   /** The text of every tool result the model has been given, in order. */
   results: string[] = []
 
-  constructor(private readonly next: (model: ScriptedModel) => Call) {
+  constructor(
+    private readonly next: (model: ScriptedModel) => Call,
+    /** How many times each tool call is asked in one turn. */
+    private readonly copies = 1,
+  ) {
     super()
   }
 
@@ -29,11 +33,14 @@ export class ScriptedModel extends Model {
     }
 
     const { name, input } = this.next(this)
+    const copies = name === 'strands_structured_output' ? 1 : this.copies
     const events = [
       { type: 'modelMessageStartEvent', role: 'assistant' },
-      { type: 'modelContentBlockStartEvent', start: { type: 'toolUseStart', name, toolUseId: `call-${this.turns}` } },
-      { type: 'modelContentBlockDeltaEvent', delta: { type: 'toolUseInputDelta', input: JSON.stringify(input) } },
-      { type: 'modelContentBlockStopEvent' },
+      ...Array.from({ length: copies }, (_, index) => [
+        { type: 'modelContentBlockStartEvent', start: { type: 'toolUseStart', name, toolUseId: `call-${this.turns}-${index}` } },
+        { type: 'modelContentBlockDeltaEvent', delta: { type: 'toolUseInputDelta', input: JSON.stringify(input) } },
+        { type: 'modelContentBlockStopEvent' },
+      ]).flat(),
       { type: 'modelMessageStopEvent', stopReason: 'toolUse' },
       { type: 'modelMetadataEvent', usage: { inputTokens: 100, outputTokens: 10, totalTokens: 110 } },
     ]

@@ -100,3 +100,11 @@ test.each([
 test('says that a product decision does not make a request unclear', async () => {
   expect((await sent()).instructions).toContain('is not unclear')
 })
+
+test('asks for options with a recommendation, and settles a decision the person cannot make', async () => {
+  const { instructions } = await sent()
+
+  expect(instructions).toContain('2 to 4 options')
+  expect(instructions).toContain('recommended')
+  expect(instructions).toContain('do not know')
+})

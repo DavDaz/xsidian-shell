@@ -1,6 +1,7 @@
 import type { Tokens } from '../core/agent-runner.ts'
 import type { FlowResult, Step } from '../core/flow.ts'
 import type { Exploration } from '../core/phases/explore.ts'
+import type { Check, Outcome } from '../core/phases/work.ts'
 import type { Question, Triage } from '../core/schemas.ts'
 
 /** Model text on one line, without control characters that could rewrite the terminal. */
@@ -49,8 +50,43 @@ function risk({ risks }: Triage): string {
   return `Risk: ${risks.map(({ item, reason }) => `item ${item} (${clean(reason)})`).join(', ') || 'none'}`
 }
 
+const OUTPUT_LINES = 20
+
+function checked({ command, status, output }: Check): string {
+  const tail = output?.trimEnd().split('\n').slice(-OUTPUT_LINES).join('\n')
+  return `- ${status}: ${clean(command)}${tail ? `\n${cleanLines(tail)}` : ''}`
+}
+
+function verdict({ status, checks, error }: Outcome): string {
+  switch (status) {
+    case 'verified':
+      return 'Verified: every check passed.'
+    case 'unverified':
+      return `Not verified: ${checks.length > 0 ? 'you refused a command.' : 'there is no command to check it.'}`
+    case 'unchanged':
+      return 'Nothing was changed.'
+    case 'failed':
+      return 'FAILED: the checks still fail after 3 attempts. The changes are left for you to review.'
+    case 'incomplete':
+      return `INCOMPLETE: the worker did not finish${error ? `: ${clean(error)}` : ''}. Review any change before keeping it.`
+  }
+}
+
+function worked(work: Outcome, triage: Triage, decided: string[]): string[] {
+  const unreviewed = triage.risks.length > 0 && work.files.length > 0 ? '\nNobody else has reviewed it (phase 7).' : ''
+
+  return [
+    ...(work.summary ? [cleanLines(work.summary)] : []),
+    ...decided,
+    ...(work.checks.length > 0 ? [work.checks.map(checked).join('\n')] : []),
+    verdict(work),
+    ...(work.diff ? [`Diff:\n${cleanLines(work.diff.trimEnd())}`] : []),
+    `${risk(triage)}${unreviewed}`,
+  ]
+}
+
 /** What comes after the route and the findings, which depends on where the flow ended. */
-function ending({ route, triage, answers, unanswered }: FlowResult): string[] {
+function ending({ route, triage, answers, unanswered, work, blocked }: FlowResult): string[] {
   const decisions = answers.map(({ question, answer }) => `- ${clean(question)} ${clean(answer)}`)
   const decided = decisions.length > 0 ? [['Decisions:', ...decisions].join('\n')] : []
 
@@ -60,11 +96,13 @@ function ending({ route, triage, answers, unanswered }: FlowResult): string[] {
     return [...decided, `Missing: ${missing.join('; ') || cleanLines(triage.summary)}`]
   }
 
+  if (work) return worked(work, triage, decided)
+
   const summary = cleanLines(triage.summary)
+  if (blocked) return [summary, ...decided, `${risk(triage)}\n${blocked}`]
   if (route.name !== 'small' && route.name !== 'large') return [summary, ...decided]
 
-  const phase = route.name === 'small' ? 5 : 6
-  return [summary, ...decided, `${risk(triage)}\nxsidian cannot write yet: this route arrives in phase ${phase}.`]
+  return [summary, ...decided, `${risk(triage)}\nxsidian cannot do large changes yet: this route arrives in phase 6.`]
 }
 
 export function formatReport(result: FlowResult): string {

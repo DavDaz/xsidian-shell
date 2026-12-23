@@ -37,3 +37,11 @@ export const Triage = z.object({
 })
 
 export type Triage = z.infer<typeof Triage>
+
+export const Work = z.object({
+  done: z.boolean().describe('false: you could not finish the change'),
+  summary: z.string().describe('What you changed, or why you could not'),
+  checks: z.array(z.string().min(1)).describe('Commands that would show the change works, at most 3'),
+})
+
+export type Work = z.infer<typeof Work>

@@ -2,7 +2,7 @@
 import { tool, type InvokableTool } from '@strands-agents/sdk'
 import { z } from 'zod'
 import type { Access } from '../../core/agent-runner.ts'
-import type { Project } from '../../core/project.ts'
+import type { Project, Shell, Workspace } from '../../core/project.ts'
 
 const CUT = '\n(cut: there is more)'
 const SPENT = 'Nothing left to read: report now.'
@@ -24,7 +24,55 @@ function fit(lines: string[], room: number): { text: string; count: number } {
   return { text: lines.slice(0, count).join('\n'), count }
 }
 
-export function createTools(access: Access, project: Project, budget = MAX_READ): InvokableTool<never, string>[] {
+/** What only the worker is given. */
+export interface Writer {
+  workspace: Workspace
+  shell: Shell
+}
+
+function writingTools({ workspace, shell }: Writer) {
+  const path = z.string().describe('Path from the project root')
+
+  const createFile = tool({
+    name: 'create_file',
+    description: 'Creates a new file with this content. It fails if the file exists.',
+    inputSchema: z.object({ path, content: z.string() }),
+    callback: async ({ path, content }) => {
+      await workspace.create(path, content)
+      return `Created ${path}`
+    },
+  })
+
+  const editFile = tool({
+    name: 'edit_file',
+    description: 'Replaces a text that appears exactly once in a file. Copy it as it is, without line numbers.',
+    inputSchema: z.object({ path, old_text: z.string(), new_text: z.string() }),
+    callback: async ({ path, old_text, new_text }) => {
+      await workspace.edit(path, old_text, new_text)
+      return `Edited ${path}`
+    },
+  })
+
+  const runCommand = tool({
+    name: 'run_command',
+    description: 'Runs a shell command in the project root, without input. The person must approve it first.',
+    inputSchema: z.object({ command: z.string().min(1) }),
+    callback: async ({ command }) => {
+      const result = await shell.run(command)
+      if (!result.approved) return 'The person refused to run it. Do not ask for it again.'
+      return `Exit code ${result.exitCode}\n${result.output}`
+    },
+  })
+
+  return [createFile, editFile, runCommand]
+}
+
+export function createTools(
+  access: Access,
+  project: Project,
+  budget = MAX_READ,
+  writer?: Writer,
+): InvokableTool<never, string>[] {
   if (access === 'none') return []
 
   let left = budget
@@ -85,5 +133,6 @@ export function createTools(access: Access, project: Project, budget = MAX_READ)
     },
   })
 
-  return [listFiles, searchCode, readFile] as InvokableTool<never, string>[]
+  const writing = access === 'write' && writer ? writingTools(writer) : []
+  return [listFiles, searchCode, readFile, ...writing] as InvokableTool<never, string>[]
 }

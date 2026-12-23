@@ -1,8 +1,9 @@
-// The flow: triage, let the code pick the route, take that step, until the route is final.
+// The flow: triage, let the code pick the route, take that step, until the route is final. A small change is then done.
 import { addTokens, type AgentRunner, type Tokens } from './agent-runner.ts'
 import { projectContext } from './context.ts'
 import { exploreAll, type Exploration } from './phases/explore.ts'
 import { triage, type Answer } from './phases/triage.ts'
+import { work, type Outcome, type WorkDependencies } from './phases/work.ts'
 import type { Project } from './project.ts'
 import { route, type Route } from './route.ts'
 import type { Question, Triage } from './schemas.ts'
@@ -15,7 +16,7 @@ export interface Findings {
 }
 
 export interface Step {
-  name: 'triage' | 'explore'
+  name: 'triage' | 'explore' | 'work'
   tokens: Tokens
   /** One entry per agent. */
   turns: number[]
@@ -25,7 +26,12 @@ export interface FlowDependencies {
   project: Project
   triager: AgentRunner
   explorer: AgentRunner
-  limits: { triageTurns: number; exploreTurns: number }
+  limits: { triageTurns: number; exploreTurns: number; workTurns: number }
+  /** What the small route writes with. */
+  writer: Pick<WorkDependencies, 'worker' | 'workspace' | 'shell' | 'verify'> & {
+    /** Whether the person can be asked to approve commands. */
+    interactive: boolean
+  }
   /** Undefined when the person cancels, or cannot be asked. */
   ask(question: Question): Promise<string | undefined>
   /** Returns where the findings were saved. */
@@ -41,6 +47,10 @@ export interface FlowResult {
   answers: Answer[]
   /** The question nobody answered. The flow stopped there. */
   unanswered?: Question
+  /** What the worker did, on the small route. */
+  work?: Outcome
+  /** Why the worker was not started. */
+  blocked?: string
   findingsPath?: string
   tokens: Tokens
 }
@@ -48,7 +58,7 @@ export interface FlowResult {
 const ANY_CLARIFICATION: Question = { question: 'What do you want xsidian to do?', options: [] }
 
 export async function runFlow(dependencies: FlowDependencies, request: string): Promise<FlowResult> {
-  const { project, triager, explorer, limits, ask, saveFindings, onStep } = dependencies
+  const { project, triager, explorer, limits, writer, ask, saveFindings, onStep } = dependencies
   const listing = await project.list()
   const context = await projectContext(project)
 
@@ -78,6 +88,32 @@ export async function runFlow(dependencies: FlowDependencies, request: string): 
     return true
   }
 
+  /** With other work in the tree, the diff would not show only what xsidian did. */
+  async function dirtyTree(): Promise<string | undefined> {
+    if ((await writer.workspace.changes()).length > 0) {
+      return 'There are uncommitted changes. Commit or stash them and run xsidian again.'
+    }
+  }
+
+  async function doSmall(observed: Triage): Promise<Outcome> {
+    const { worker, workspace, shell, verify } = writer
+    const { tokens, ...outcome } = await work(
+      {
+        project,
+        worker,
+        workspace,
+        shell,
+        verify,
+        maxTurns: limits.workTurns,
+        // Counted from the outcome, which also has what a failed attempt spent.
+        onAttempt: (tokens, turns) => onStep({ name: 'work', tokens, turns: [turns] }),
+      },
+      { request, context, answers, explorations, triage: observed },
+    )
+    spent.push(tokens)
+    return outcome
+  }
+
   let observed = await triageAgain()
 
   for (;;) {
@@ -91,6 +127,10 @@ export async function runFlow(dependencies: FlowDependencies, request: string): 
       findingsPath,
       tokens: addTokens(...spent),
     })
+
+    // Said before asking or exploring, so nothing is spent on a change that cannot be made.
+    const dirty = observed.intent === 'change' ? await dirtyTree() : undefined
+    if (dirty) return { ...result(), blocked: dirty }
 
     if (next.name === 'clarify') {
       const question = observed.openQuestions[0] ?? ANY_CLARIFICATION
@@ -110,6 +150,15 @@ export async function runFlow(dependencies: FlowDependencies, request: string): 
         if (!(await answered(question))) return result(question)
       }
       done.decided = true
+      // The size was judged with the decisions open, so it is judged again.
+      observed = await triageAgain()
+    } else if (next.name === 'small') {
+      // Without a terminal, commands could not be approved.
+      if (!writer.interactive) {
+        return { ...result(), blocked: 'There is no terminal to approve commands, so xsidian changes nothing.' }
+      }
+      const outcome = await doSmall(observed)
+      return { ...result(), work: outcome }
     } else {
       return result()
     }

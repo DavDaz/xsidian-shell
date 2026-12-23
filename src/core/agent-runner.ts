@@ -1,7 +1,7 @@
 import type { z } from 'zod'
 
-/** What the agent may do in the project. Writing arrives with the worker phase. */
-export type Access = 'none' | 'read'
+/** What the agent may do in the project. */
+export type Access = 'none' | 'read' | 'write'
 
 export interface AgentRequest<T extends z.ZodType> {
   /** Defaults to none: the agent gets no tools. */

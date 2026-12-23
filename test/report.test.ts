@@ -25,15 +25,15 @@ function result(overrides: Partial<FlowResult> = {}): FlowResult {
   }
 }
 
-test('a small change shows the route, what will be done, the risk and that nothing is written yet', () => {
-  expect(formatReport(result())).toBe(
+test('a small change that could not start says why', () => {
+  expect(formatReport(result({ blocked: 'There is no terminal.' }))).toBe(
     [
       'Route: small. Because.',
       '',
       'Add an alias',
       '',
       'Risk: none',
-      'xsidian cannot write yet: this route arrives in phase 5.',
+      'There is no terminal.',
     ].join('\n'),
   )
 })
@@ -137,4 +137,64 @@ test('shows what each step spent', () => {
 
 test('shows how much of the input came from cache', () => {
   expect(formatTokens({ input: 100, output: 20, total: 120, cached: 60 })).toBe('100 input (60 cached), 20 output, 120 total')
+})
+
+type Outcome = NonNullable<FlowResult['work']>
+
+function done(overrides: Partial<Outcome> = {}, data = triageData()) {
+  const work: Outcome = {
+    status: 'verified',
+    summary: 'Added it',
+    checks: [{ command: 'bun test', status: 'passed' }],
+    files: ['a.ts'],
+    diff: '+const a = 1\u001b[2J\n',
+    ...overrides,
+  }
+  return formatReport(result({ work, triage: data }))
+}
+
+test('a verified change shows what was done, the checks, the diff and the risk', () => {
+  expect(done()).toBe(
+    [
+      'Route: small. Because.',
+      'Added it',
+      '- passed: bun test',
+      'Verified: every check passed.',
+      'Diff:\n+const a = 1[2J',
+      'Risk: none',
+    ].join('\n\n'),
+  )
+})
+
+test.each([
+  [{ status: 'unverified', checks: [] }, 'Not verified: there is no command'],
+  [{ status: 'unverified', checks: [{ command: 'x', status: 'declined' }] }, 'Not verified: you refused'],
+  [{ status: 'unchanged', files: [], diff: '' }, 'Nothing was changed.'],
+  [{ status: 'failed' }, 'FAILED: the checks still fail after 3 attempts'],
+  [{ status: 'incomplete', error: 'limitTurns' }, 'INCOMPLETE: the worker did not finish: limitTurns'],
+] as const)('says when the change is not proven: %o', (outcome, message) => {
+  const report = done(outcome as unknown as Partial<Outcome>)
+
+  expect(report).toContain(message)
+  expect(report).not.toContain('Verified:')
+})
+
+test('shows the end of the output of a failed check', () => {
+  const output = Array.from({ length: 30 }, (_, index) => `line ${index + 1}`).join('\n')
+
+  const report = done({ status: 'failed', checks: [{ command: 'x', status: 'failed', output }] })
+
+  expect(report).toContain('- failed: x')
+  expect(report).toContain('line 30')
+  expect(report).not.toContain('line 10\n')
+})
+
+test('warns that nobody else reviewed a high-risk change', () => {
+  expect(done({}, triageData({ risks: [{ item: 2, reason: 'auth' }] }))).toContain('Nobody else has reviewed it')
+})
+
+test('says why it stopped before asking', () => {
+  const report = formatReport(result({ route: { name: 'ask', reason: 'Because.' }, blocked: 'There are uncommitted changes.' }))
+
+  expect(report).toContain('There are uncommitted changes.')
 })

@@ -11,7 +11,7 @@ import type { z } from 'zod'
 import { toolTurns, type AgentRequest, type AgentResponse, type AgentRunner, type Tokens } from '../../core/agent-runner.ts'
 import { AgentError } from '../../core/errors.ts'
 import type { Project } from '../../core/project.ts'
-import { createTools } from './tools.ts'
+import { createTools, type Writer } from './tools.ts'
 
 export interface ModelOptions {
   model: string
@@ -22,10 +22,10 @@ export interface ModelOptions {
 type StrandsRequest<T extends z.ZodType> = AgentRequest<T> & ModelOptions & { tools?: InvokableTool<never, unknown>[] }
 
 /** The AgentRunner that phases use, bound to one Bedrock model. */
-export function createStrandsRunner(options: ModelOptions, project: Project, model?: Model): AgentRunner {
+export function createStrandsRunner(options: ModelOptions, project: Project, model?: Model, writer?: Writer): AgentRunner {
   return {
     run: (request) => {
-      const tools = createTools(request.access ?? 'none', project, request.readBudget)
+      const tools = createTools(request.access ?? 'none', project, request.readBudget, writer)
       return runAgent({ ...request, ...options, tools }, model)
     },
   }
@@ -73,7 +73,14 @@ export async function runAgent<T extends z.ZodType>(
   model: Model = bedrock(request),
 ): Promise<AgentResponse<z.infer<T>>> {
   const tools = request.tools ?? []
-  const agent = new Agent({ model, systemPrompt: request.instructions, tools, printer: false })
+  const agent = new Agent({
+    model,
+    systemPrompt: request.instructions,
+    tools,
+    printer: false,
+    // Edits and approvals must not overlap.
+    ...(request.access === 'write' ? { toolExecutor: 'sequential' as const } : {}),
+  })
   reserveLastTurns(agent, tools, request.maxTurns)
 
   const fail = (message: string) => new AgentError(message, countTokens(agent.metrics.accumulatedUsage))

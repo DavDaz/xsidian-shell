@@ -1,4 +1,4 @@
-/** Read-only view of the project xsidian works on. Writing will be a separate interface. */
+/** Read-only view of the project xsidian works on. Writing is `Workspace`, so a reader cannot edit. */
 export interface Project {
   readonly root: string
   list(): Promise<FileListing>
@@ -28,4 +28,23 @@ export interface FileContent {
   path: string
   text: string
   truncated: boolean
+}
+
+/** The changes xsidian makes to a project. Only the worker gets one. */
+export interface Workspace {
+  /** Files that differ from the commit found on the first call, new files included. */
+  changes(): Promise<string[]>
+  /** Fails if the file exists. */
+  create(path: string, content: string): Promise<void>
+  /** Replaces a text that appears exactly once. */
+  edit(path: string, from: string, to: string): Promise<void>
+  /** What `changes` lists, as a patch. */
+  diff(): Promise<string>
+}
+
+export type CommandResult = { approved: false } | { approved: true; exitCode: number; output: string }
+
+/** Runs shell commands in the project. Each one is shown to the person and needs their approval. */
+export interface Shell {
+  run(command: string): Promise<CommandResult>
 }

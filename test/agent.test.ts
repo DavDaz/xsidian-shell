@@ -77,3 +77,27 @@ test('the runner gives its tools the reading budget of the request', async () =>
 test('says how many turns a run took', async () => {
   expect((await run(greedy(), 5)).turns).toBe(5)
 })
+
+test('a writing agent runs the tools of a turn one at a time', async () => {
+  let running = 0
+  let most = 0
+  const slow = tool({
+    name: 'add',
+    description: 'Adds two numbers.',
+    inputSchema: z.object({ a: z.number(), b: z.number() }),
+    callback: async () => {
+      most = Math.max(most, ++running)
+      await Bun.sleep(20)
+      running--
+      return 'ok'
+    },
+  })
+  const model = new ScriptedModel((self) => (self.results.length > 0 ? report : add), 2)
+
+  await runAgent(
+    { model: 'unused', instructions: 'i', prompt: 'p', schema: z.object({ done: z.boolean() }), tools: [slow], access: 'write', maxTurns: 5 },
+    model,
+  )
+
+  expect(most).toBe(1)
+})

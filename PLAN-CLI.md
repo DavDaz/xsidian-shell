@@ -39,6 +39,7 @@ request
 
 `core/route.ts` is a pure function from the triage data to a route. It takes the first line above that applies. Every branch has a test.
 
+- After the open decisions are answered, triage runs again.
 - The clarification is asked once. If the request is still unclear, xsidian says what is missing and stops.
 - Exploring happens once. After it, the route follows the other fields.
 - Every run prints the route, why it was taken and the tokens of each step.
@@ -151,11 +152,17 @@ Adjustments from the first real runs (2026-12-23):
 ### Phase 5: small route, first useful version
 The worker, approvals, the `verify` commands and the diff.
 
-- [ ] 3 real small changes come out right.
-- [ ] It refuses to start with uncommitted changes.
-- [ ] Every shell command asks for approval.
-- [ ] When the 3 attempts run out it stops and does not claim success.
-- [ ] It never commits or pushes.
+- Approvals go through one shell adapter, not through `HumanInTheLoop`: `verify` commands do not pass through Strands, and every command must be shown the same way.
+- Without `verify`, the worker proposes the commands and the person approves each one. They are not saved.
+- `workTurns` starts at 20, to adjust with real runs.
+- The 3 real changes spent 34k (docs), 51k (a unit test) and 179k tokens (one line of copy, with a question and a failed format check). Cost is still open.
+- From the first real runs: after the open decisions are answered, triage runs again, so the size counts the answers. Decisions come with options and a recommendation. With uncommitted changes, a change stops after the first triage, before asking or exploring.
+
+- [x] 3 real small changes come out right.
+- [x] It refuses to start with uncommitted changes.
+- [x] Every shell command asks for approval.
+- [x] When the 3 attempts run out it stops and does not claim success.
+- [x] It never commits or pushes.
 
 ### Phase 6: large route
 Task document, tasks, commits and `resume`.
@@ -200,11 +207,13 @@ src/
   adapters/           everything that touches the outside world
     strands/          agent.ts, tools.ts
     git-project.ts    GitProject class: Git, disk and safety
+    git-workspace.ts  GitWorkspace class: the only module that edits files
+    shell.ts          the only module that runs commands, with approval
     config.ts         reads and validates xsidian.config.json
     arguments.ts      reads the command line
     report.ts         formats the output
     task-store.ts     writes .xsidian/
-    terminal.ts       questions, and approvals in phase 5
+    terminal.ts       questions and approvals
 test/
 ```
 
@@ -246,7 +255,7 @@ Not used for now: Abstract Factory, Builder, Prototype and Singleton.
   "models": { "triage": "…", "explore": "…", "work": "…", "verify": "…" },
   "verify": ["npm test"],
   "exclude": [".agents", ".claude", ".engram", ".codegraph"],
-  "limits": { "triageTurns": 4, "exploreTurns": 15, "workTurns": 40 }
+  "limits": { "triageTurns": 4, "exploreTurns": 15, "workTurns": 20 }
 }
 ```
 
@@ -273,10 +282,12 @@ odd/tasks/<feature>.md       large work only, committed
 
 ## Strands and Bun notes
 
-- **Without configured approvals, every tool runs.** The worker uses `HumanInTheLoop` with an `ask` function; without it the agent stops with `stopReason: 'interrupt'`. The question must show the full command, because an approved command can leave the project.
+- **Without configured approvals, every tool runs.** xsidian does not use `HumanInTheLoop`: `adapters/shell.ts` is the only way to run a command and it asks first. The question must show the full command, because an approved command can leave the project.
+- Strands runs the tools of a turn in parallel by default. The worker runs them in sequence.
 - The whole conversation is sent again on each turn, so reading is bounded per agent, and the last 2 turns are kept for the answer.
 - Reaching a limit without an answer counts as a failure, and its tokens are still counted.
 - Some models report cached tokens outside `inputTokens`, so input is the total minus the output.
+- Ergo caches on its own and rejects explicit cache points (`cachePoint`), so xsidian sets no `cacheConfig` (tried 2026-12-23). The `cached` count of a run is that automatic cache.
 - A correct structured response may end with `stopReason: 'toolUse'`. Check `structuredOutput`, not `endTurn`.
 - If `AWS_BEARER_TOKEN_BEDROCK` is set, the SDK uses it instead of the AWS profile.
 - The Bedrock client uses HTTP/2.

@@ -72,3 +72,43 @@ test('the caller can give a smaller reading budget', async () => {
   expect(await tool.invoke({ path: 'wide.ts' } as never)).toContain('report now')
   expect(await read(0).invoke({ path: 'wide.ts' } as never)).toContain('report now')
 })
+
+function writer() {
+  const calls: string[] = []
+  return {
+    calls,
+    workspace: {
+      changes: async () => [],
+      create: async (path: string, content: string) => void calls.push(`create ${path} ${content}`),
+      edit: async (path: string, from: string, to: string) => void calls.push(`edit ${path} ${from}>${to}`),
+      diff: async () => '',
+    },
+    shell: {
+      run: async (command: string) =>
+        command === 'no' ? ({ approved: false } as const) : ({ approved: true, exitCode: 2, output: 'out' } as const),
+    },
+  }
+}
+
+test('write access adds the writing tools, only when a writer is given', async () => {
+  const project = await GitProject.open(tempRepo(files))
+  const names = (tools: { name: string }[]) => tools.map((tool) => tool.name)
+  const read = ['list_files', 'search_code', 'read_file']
+
+  expect(names(createTools('write', project))).toEqual(read)
+  expect(names(createTools('read', project, 100, writer()))).toEqual(read)
+  expect(names(createTools('write', project, 100, writer()))).toEqual([...read, 'create_file', 'edit_file', 'run_command'])
+})
+
+test('the writing tools call the workspace and the shell', async () => {
+  const to = writer()
+  const tools = createTools('write', await GitProject.open(tempRepo(files)), 100, to)
+  const use = (name: string, input: object) => tools.find((tool) => tool.name === name)!.invoke(input as never)
+
+  await use('create_file', { path: 'a', content: 'b' })
+  await use('edit_file', { path: 'a', old_text: 'b', new_text: 'c' })
+
+  expect(to.calls).toEqual(['create a b', 'edit a b>c'])
+  expect(await use('run_command', { command: 'ls' })).toBe('Exit code 2\nout')
+  expect(await use('run_command', { command: 'no' })).toContain('refused')
+})

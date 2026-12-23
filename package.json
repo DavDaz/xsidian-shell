@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "bun run src/cli.ts",
-    "build": "rm -rf dist && bun run check && bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --outfile dist/xsidian src/cli.ts",
+    "build": "rm -rf dist && bun run check && bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --outfile dist/xsidian src/cli.ts && find . -maxdepth 1 -name '.*.bun-build' -delete",
     "test": "bun test",
     "typecheck": "bun check --no-script",
     "check": "bun check --no-script && bun test"
