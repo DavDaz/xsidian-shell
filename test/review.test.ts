@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 import type { AgentRunner } from '../src/core/agent-runner.ts'
+import { AgentError } from '../src/core/errors.ts'
 import { reviewAll } from '../src/core/phases/review.ts'
 import { fakeProject } from './fake-project.ts'
 import { FAKE_TOKENS, fakeRunner } from './fake-runner.ts'
@@ -15,7 +16,7 @@ const finding = {
 function partlyBroken(): AgentRunner {
   const { runner } = fakeRunner(finding)
   return {
-    run: (request) => (request.prompt.includes('broken') ? Promise.reject(new Error('throttled')) : runner.run(request)),
+    run: (request) => (request.prompt.includes('broken') ? Promise.reject(new AgentError('throttled', FAKE_TOKENS)) : runner.run(request)),
   }
 }
 
@@ -52,16 +53,38 @@ test('marks cited files that do not exist', async () => {
   expect(reviews[0]?.finding?.files.map((file) => file.exists)).toEqual([true, false])
 })
 
-test('keeps the other reviewers when one fails, and adds up their tokens', async () => {
+test('keeps the other reviewers when one fails, and counts what every one spent', async () => {
   const { reviews, tokens } = await reviewAll(partlyBroken(), fakeProject(), 'x y', ['a', 'broken', 'c'], 5)
 
   expect(reviews.map((review) => review.focus)).toEqual(['a', 'broken', 'c'])
   expect(reviews.map((review) => review.error)).toEqual([undefined, 'throttled', undefined])
-  expect(tokens).toEqual({ input: FAKE_TOKENS.input * 2, output: FAKE_TOKENS.output * 2, total: FAKE_TOKENS.total * 2 })
+  expect(tokens).toEqual({ input: 30, output: 15, total: 45, cached: 12 })
 })
 
 test('stops when every reviewer fails', async () => {
   expect(reviewAll(partlyBroken(), fakeProject(), 'x y', ['broken one', 'broken two'], 5)).rejects.toThrow(
     'Every reviewer failed',
   )
+  expect(reviewAll(partlyBroken(), fakeProject(), 'x y', ['broken one', 'broken two'], 5)).rejects.toThrow('30 tokens')
+})
+
+test('tells the reviewer how many turns it can read and how long the report is', async () => {
+  const { runner, requests } = fakeRunner(finding)
+  await reviewAll(runner, fakeProject(), 'x y', ['a'], 15)
+
+  expect(requests[0]?.instructions).toContain('13 turns')
+  expect(requests[0]?.instructions).toContain('8 files')
+})
+
+test('cuts a report that is too long instead of asking again', async () => {
+  const long = {
+    summary: 's',
+    files: Array.from({ length: 20 }, () => ({ path: 'src/a.ts', reason: 'r' })),
+    conventions: Array(20).fill('c'),
+    questions: Array(20).fill('q'),
+  }
+  const { reviews } = await reviewAll(fakeRunner(long).runner, fakeProject(), 'x y', ['a'], 5)
+  const found = reviews[0]?.finding
+
+  expect([found?.files.length, found?.conventions.length, found?.questions.length]).toEqual([8, 5, 3])
 })

@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { parseCommand } from './adapters/arguments.ts'
 import { loadConfig, resolveModel, type ModelFlags } from './adapters/config.ts'
 import { GitProject } from './adapters/git-project.ts'
-import { formatReport } from './adapters/report.ts'
+import { formatReport, formatTokens } from './adapters/report.ts'
 import { createStrandsRunner, runAgent } from './adapters/strands/agent.ts'
 import { saveFindings } from './adapters/task-store.ts'
 import { createAddTool } from './adapters/strands/example-tool.ts'
@@ -67,7 +67,7 @@ async function request(text: string, flags: ModelFlags) {
   )
 
   console.log(formatReport(classification.area, reviews))
-  console.log(`\nTokens:   ${tokens.input} input, ${tokens.output} output, ${tokens.total} total`)
+  console.log(`\nTokens:   ${formatTokens(tokens)}`)
   console.log(`Findings: ${findingsPath}`)
 }
 
@@ -86,7 +86,7 @@ async function ping(flags: ModelFlags) {
 
   console.log(`Structured output: ${data.sum === 42 ? 'ok' : `unexpected value (${data.sum})`}`)
   console.log(`Tool used:         ${toolCalls > 0 ? 'yes' : 'no'}`)
-  console.log(`Tokens:            ${tokens.input} input, ${tokens.output} output, ${tokens.total} total`)
+  console.log(`Tokens:            ${formatTokens(tokens)}`)
 
   if (data.sum !== 42 || toolCalls === 0) process.exitCode = 1
 }

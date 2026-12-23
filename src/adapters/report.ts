@@ -1,9 +1,14 @@
+import type { Tokens } from '../core/agent-runner.ts'
 import type { Review } from '../core/phases/review.ts'
 import type { Classification } from '../core/schemas.ts'
 
 /** Model text on one line, without control characters that could rewrite the terminal. */
 function clean(text: string): string {
   return text.replace(/\s+/g, ' ').replace(/\p{Cc}/gu, '')
+}
+
+export function formatTokens({ input, output, total, cached }: Tokens): string {
+  return `${input} input (${cached} cached), ${output} output, ${total} total`
 }
 
 export function formatReport(area: Classification['area'], reviews: Review[]): string {

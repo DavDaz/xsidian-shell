@@ -54,6 +54,8 @@ xsidian ping --profile <profile> --region <region> --model <model-id>
 
 A request goes in quotes and has at least two words. It sends the request, the list of file names and the content the reviewers read to Amazon Bedrock. One reviewer runs per focus, up to 3 in parallel. What they found is saved in `.xsidian/tasks/<id>/findings.json`; a cited file that does not exist is marked.
 
+To keep the cost down, `read_file` gives 400 lines at a time, a tool result has at most 20,000 characters and each reviewer reads at most 80,000 in all. The last 2 of its turns are kept for the report, which lists at most 8 files, 5 conventions and 3 questions.
+
 `ping` checks the connection with Bedrock and spends tokens from your account. Its three options are optional.
 
 ## Usage

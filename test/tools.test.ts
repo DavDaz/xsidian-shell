@@ -34,3 +34,31 @@ test('read_file returns the content and keeps secrets closed', async () => {
   expect(await call('read_file', { path: 'src/a.ts' })).toBe('const needle = 1\n')
   expect(call('read_file', { path: '.env' })).rejects.toThrow('not available')
 })
+
+async function reading(content: Record<string, string>) {
+  const tools = createTools('read', await GitProject.open(tempRepo(content)))
+  return (input: object) => tools.find((tool) => tool.name === 'read_file')!.invoke(input as never)
+}
+
+const numbered = (count: number) => Array.from({ length: count }, (_, index) => `line ${index + 1}`).join('\n')
+
+test('read_file gives 400 lines and says where to go on', async () => {
+  const read = await reading({ 'long.ts': numbered(1000) })
+
+  const first = await read({ path: 'long.ts' })
+  expect(first).toContain('line 400\n(cut: read again with from: 401)')
+  expect(first).not.toContain('line 401\n')
+  expect(await read({ path: 'long.ts', from: 801 })).toStartWith('line 801\n')
+  expect(await read({ path: 'long.ts', from: 801 })).not.toContain('cut')
+})
+
+test('one result has at most 20,000 characters, and one reviewer 80,000 in all', async () => {
+  const read = await reading({ 'wide.ts': Array(100).fill('x'.repeat(999)).join('\n'), 'small.ts': 'small' })
+
+  const results = []
+  for (let index = 0; index < 4; index++) results.push(await read({ path: 'wide.ts' }))
+
+  expect(Math.max(...results.map((result) => result.length))).toBeLessThan(20_100)
+  expect(results[0]).toContain('read again with from: 21')
+  expect(await read({ path: 'small.ts' })).toContain('report now')
+})

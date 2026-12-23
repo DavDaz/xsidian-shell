@@ -1,0 +1,47 @@
+import { expect, test } from 'bun:test'
+import { z } from 'zod'
+import { runAgent } from '../src/adapters/strands/agent.ts'
+import { createAddTool } from '../src/adapters/strands/example-tool.ts'
+import { AgentError } from '../src/core/errors.ts'
+import { ScriptedModel } from './scripted-model.ts'
+
+const add = { name: 'add', input: { a: 1, b: 2 } }
+const report = { name: 'strands_structured_output', input: { done: true } }
+
+function run(model: ScriptedModel, maxTurns: number, onUse = () => {}) {
+  return runAgent(
+    { model: 'unused', instructions: 'i', prompt: 'p', schema: z.object({ done: z.boolean() }), tools: [createAddTool(onUse)], maxTurns },
+    model,
+  )
+}
+
+/** Keeps using the tool until it is refused, like a reviewer that wants to read everything. */
+const greedy = () => new ScriptedModel((model) => (model.results.at(-1)?.includes('report now') ? report : add))
+
+test('refuses tools in the last turns, so there is still an answer', async () => {
+  let uses = 0
+  const model = greedy()
+
+  const { data } = await run(model, 5, () => uses++)
+
+  expect(data).toEqual({ done: true })
+  expect(uses).toBe(3)
+  expect(model.turns).toBe(5)
+})
+
+test('always leaves one turn to use the tools', async () => {
+  let uses = 0
+  const model = new ScriptedModel((self) => (self.results.length > 0 ? report : add))
+
+  await run(model, 2, () => uses++)
+
+  expect(uses).toBe(1)
+})
+
+test('a run that never reports fails and says what it spent', async () => {
+  const error = await run(new ScriptedModel(() => add), 3).catch((thrown: unknown) => thrown)
+
+  expect(error).toBeInstanceOf(AgentError)
+  expect((error as AgentError).message).toContain('limitTurns')
+  expect((error as AgentError).tokens).toEqual({ input: 300, output: 30, total: 330, cached: 0 })
+})

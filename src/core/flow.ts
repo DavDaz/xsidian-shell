@@ -1,5 +1,5 @@
 // The order of the phases. Each one gets only what it needs from the ones before.
-import type { AgentRunner, Tokens } from './agent-runner.ts'
+import { addTokens, type AgentRunner, type Tokens } from './agent-runner.ts'
 import { classify } from './phases/classify.ts'
 import { reviewAll, type Review } from './phases/review.ts'
 import type { Project } from './project.ts'
@@ -39,10 +39,6 @@ export async function runFlow(dependencies: FlowDependencies, request: string): 
     classification,
     reviews,
     findingsPath,
-    tokens: {
-      input: classified.tokens.input + tokens.input,
-      output: classified.tokens.output + tokens.output,
-      total: classified.tokens.total + tokens.total,
-    },
+    tokens: addTokens(classified.tokens, tokens),
   }
 }

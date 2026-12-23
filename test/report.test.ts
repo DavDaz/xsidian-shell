@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { formatReport } from '../src/adapters/report.ts'
+import { formatReport, formatTokens } from '../src/adapters/report.ts'
 
 const finding = {
   summary: 'One controller',
@@ -39,4 +39,8 @@ test('removes control characters from model text', () => {
 
   expect(report).toContain('1. a[2Jb')
   expect(report).toContain('FAILED: x y')
+})
+
+test('shows how much of the input came from cache', () => {
+  expect(formatTokens({ input: 100, output: 20, total: 120, cached: 60 })).toBe('100 input (60 cached), 20 output, 120 total')
 })

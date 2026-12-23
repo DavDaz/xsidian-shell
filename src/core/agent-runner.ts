@@ -16,6 +16,20 @@ export interface Tokens {
   input: number
   output: number
   total: number
+  /** The part of `input` that was read from the prompt cache. */
+  cached: number
+}
+
+export function addTokens(...all: Tokens[]): Tokens {
+  return all.reduce(
+    (sum, next) => ({
+      input: sum.input + next.input,
+      output: sum.output + next.output,
+      total: sum.total + next.total,
+      cached: sum.cached + next.cached,
+    }),
+    { input: 0, output: 0, total: 0, cached: 0 },
+  )
 }
 
 export interface AgentResponse<T> {
