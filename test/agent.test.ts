@@ -1,16 +1,26 @@
+import { tool } from '@strands-agents/sdk'
 import { expect, test } from 'bun:test'
 import { z } from 'zod'
 import { runAgent } from '../src/adapters/strands/agent.ts'
-import { createAddTool } from '../src/adapters/strands/example-tool.ts'
 import { AgentError } from '../src/core/errors.ts'
 import { ScriptedModel } from './scripted-model.ts'
 
 const add = { name: 'add', input: { a: 1, b: 2 } }
+const addTool = (onUse: () => void) =>
+  tool({
+    name: 'add',
+    description: 'Adds two numbers.',
+    inputSchema: z.object({ a: z.number(), b: z.number() }),
+    callback: ({ a, b }) => {
+      onUse()
+      return String(a + b)
+    },
+  })
 const report = { name: 'strands_structured_output', input: { done: true } }
 
 function run(model: ScriptedModel, maxTurns: number, onUse = () => {}) {
   return runAgent(
-    { model: 'unused', instructions: 'i', prompt: 'p', schema: z.object({ done: z.boolean() }), tools: [createAddTool(onUse)], maxTurns },
+    { model: 'unused', instructions: 'i', prompt: 'p', schema: z.object({ done: z.boolean() }), tools: [addTool(onUse)], maxTurns },
     model,
   )
 }

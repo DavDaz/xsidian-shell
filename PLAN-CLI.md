@@ -3,7 +3,7 @@
 ## Instructions for the coding agent
 
 1. Work **one phase at a time**. Wait for approval before starting each one.
-2. This CLI lives in its own repository. The trial project is only the first project it will be used on.
+2. xsidian works on any project. Assume no language, framework or layout.
 3. At the end of each phase, stop and show how to test it.
 4. If the Strands API does not match this document, the installed types in `node_modules/@strands-agents` win. Report the difference.
 5. Do not add anything from the "Out of scope" list.
@@ -12,108 +12,159 @@
 
 ## What it is
 
-A minimal CLI, inspired by the gentle-shell flow, that can be carried to any machine and grown over time. gentle-shell and Claude Code remain the tools for heavy work.
+One command that understands a request, does the least that request needs and leaves everything in sight. It asks only when it has to, finishes and exits.
 
 ```
 xsidian "add a budgets screen"
 ```
 
-**Core principle: code controls the flow, not the prompt.** Phases, permissions, limits and approvals are plain TypeScript. The model only works inside each phase.
+It is a small executable that can be carried to any machine. The way it sizes work follows the ODD workflow of gentle-shell. gentle-shell and Claude Code remain the tools for long conversations.
+
+**Core principle: the model observes, the code decides.** Routes, permissions, limits and approvals are plain TypeScript. The model only works inside each step.
 
 ## The flow
 
 ```
 request
-  → 1. CLASSIFY   frontend, backend or both? what must be reviewed?
-  → 2. REVIEW     1 reviewer, or up to 3 in parallel with several focuses
-  → 3. PROPOSE    3 different options
-  → [I CHOOSE]    1, 2, 3, ask for changes or cancel
-  → 4. TASK       task.md states what will be done
-  → [I APPROVE]
-  → 5. WORKER     implements task.md
-  → 6. VERIFY     the CLI runs the project's commands; 3 attempts at most
-  → summary and diff; I make the commit
+  → TRIAGE   an agent that may read a little (about 10k tokens)
+  → the code picks the route
+       unclear               → one question, then triage again
+       not understood        → up to 3 explorers, then triage again (once)
+       a question            → answer it, write nothing
+       an open decision      → ask, with options
+       resumable from a diff → SMALL: do it and verify it
+       not resumable         → LARGE: task document, then task by task
+  high risk, on top of any change → a separate agent verifies it
 ```
 
-"Review" means understanding the existing code before proposing. It is not a code review of the result.
+`core/route.ts` is a pure function from the triage data to a route. It takes the first line above that applies. Every branch has a test.
 
-| Phase | Receives | Returns | May |
-|---|---|---|---|
-| Classify | Request and file list | `Classification` | Nothing, no tools |
-| Review | Request and one focus | `Finding` | List, search, read |
-| Propose | Request and findings | `Proposals` | List, search, read |
-| Task | Chosen option and findings | `task.md` | Nothing; the CLI writes the file |
-| Worker | Only `task.md` | Project changes | Read and edit; shell with approval |
-| Verify | Configured commands | Pass or fail, with output | Uses no model |
+- The clarification is asked once. If the request is still unclear, xsidian says what is missing and stops.
+- Exploring happens once. After it, the route follows the other fields.
+- Every run prints the route, why it was taken and the tokens of each step.
 
-Each phase uses a new agent with a clean context. Only Zod-validated data passes between phases, never the whole conversation.
+## Triage
+
+A new agent with read access and a reading budget enforced by the code (about 40,000 characters, `limits.triageTurns` turns). What does not fit in the budget goes to explorers.
+
+```ts
+const Triage = z.object({
+  intent: z.enum(['change', 'question', 'unclear']),
+  evidence: z.enum(['enough', 'needs_exploration']),
+  focuses: z.array(z.string()).max(3), // one explorer each
+  openQuestions: z.array(
+    z.object({
+      question: z.string(),
+      options: z.array(z.string()).max(4), // empty for a free answer
+      recommended: z.number().int().min(1).optional(),
+    }),
+  ),
+  resumable: z.boolean(), // the request and `git diff` are enough to finish it
+  risks: z.array(z.object({ item: z.number().int().min(1).max(6), reason: z.string() })),
+  summary: z.string(), // what will be done, or the answer to a question
+})
+```
+
+An unclear request puts its one clarification in `openQuestions`.
+
+### Size
+
+The only test is whether someone could finish the work from the original request and `git diff` alone. The number of files or lines never decides it.
+
+### High risk
+
+A mistake would be hard to detect, hard to undo, or reaches beyond the change:
+
+1. Data or irreversible effects: migrations, rewriting or deleting stored data, format changes.
+2. Security: authentication, permissions, credentials, secrets.
+3. Changing or removing a contract others use: public API, CLI flags, configuration formats, exports.
+4. Concurrency.
+5. Delivery or environment: installers, releases, CI, deployment, dependencies.
+6. No test would catch a regression in what changes.
+
+## Routes that write
+
+### Small
+
+- It starts only on a clean Git tree, so the diff holds only what xsidian did.
+- It edits files without asking. **Every shell command asks for approval**, showing the full command.
+- The `verify` commands come from the repository, so they are shown and approved before they run. On failure the output goes back to the worker, 3 attempts at most.
+- It ends with the diff and a `Risk:` line. It does not commit.
+
+### Large
+
+- On the default branch, it creates a branch first.
+- It writes `odd/tasks/<feature>.md` in the format gentle-shell uses, so either tool can resume it: a short header (objective, branch, test runner), `## Specs` (`S1`…), `## Tasks` (`T1`…, each linked to its specs) and `## Log`, which starts with the request word for word.
+- The person approves the document before the first task.
+- One task at a time, each with a new agent that receives the document and its task. After its checks pass, one commit per task. It never pushes.
+- `xsidian resume [feature]` continues with the next pending task.
+
+### Delegation
+
+Agents are delegated only to explore (in parallel) and to verify. There is never more than one writer at a time.
+
+## Project context
+
+xsidian reads `AGENTS.md` at the root, or else `README.md`, cut to size, so agents know the conventions. It is project data: it cannot change a route, a permission or a limit. A project needs a Git repository, even an empty one.
 
 ## Phases
 
 Each one ends with something that can be tested and adjusted.
 
 ### Phase 0: check the foundation (done)
-A minimal executable that calls Bedrock: an example tool, structured output and token counts (`xsidian ping`).
+An executable that calls Bedrock, with tool use, structured output and token counts.
 
-- [x] The executable responds using my AWS profile and shows the tokens.
+- [x] The executable responds using an AWS profile and shows the tokens.
 - [x] It does not load the `.env` or `bunfig.toml` of the project where it runs.
 
 ### Phase 1: read a project, without a model (done)
 Configuration, `GitProject` (list, search, read) and `xsidian doctor`.
 
-- [x] `doctor` works on the trial project and leaves `git status` unchanged.
+- [x] `doctor` leaves `git status` unchanged.
 - [x] Tests block `../`, symlinks leading outside, `.env*` and keys.
 
-### Phase 2: classify (done)
-`xsidian "request"` shows the area, the focuses and the tokens, then exits.
+### Phase 2: classify (done, replaced in phase 4)
 
 - [x] It classifies 5 real requests well.
 
-### Phase 3: review
-One reviewer first, then up to 3 in parallel. The project operations become Strands tools here. Saves `findings.json`.
+### Phase 3: review (done, becomes exploring in phase 4)
+Up to 3 reviewers in parallel with read access. Saves `findings.json`.
 
 - [x] The CLI, not the model, checks that cited files exist.
 - [x] If a reviewer fails, the others continue and the failure is shown. If all fail, the flow stops.
+- [x] A review has a bounded cost: reading budget, short report, turns kept for the answer.
 
-### Phase 4: propose and choose
-3 options; choose one, ask for changes or cancel. Saves `proposals.json`.
+### Phase 4: triage and routes, read only
+`triage` replaces `classify`. xsidian says which route it takes and why, explores, asks, and answers questions. Routes that write stop here and say so.
 
-- [ ] The options differ in approach, not only in details.
-- [ ] "Ask for changes" regenerates the options from the same findings, 3 rounds at most.
-- [ ] The CLI marks which files of each option exist and which would be new.
+- [ ] 6 requests on 2 different projects, one of them not a web application, take the expected route.
+- [ ] Nothing changes outside `.xsidian/`.
+- [ ] The reading budget of triage is enforced by the code.
 
-### Phase 5: task.md, first useful version
-Writes `task.md`, which I can edit and approve. Builds for the platforms I use.
+### Phase 5: small route, first useful version
+The worker, approvals, the `verify` commands and the diff.
 
-- [ ] Used with 3 real requests, `git status` changes only in `.xsidian/`.
+- [ ] 3 real small changes come out right.
+- [ ] It refuses to start with uncommitted changes.
+- [ ] Every shell command asks for approval.
+- [ ] When the 3 attempts run out it stops and does not claim success.
+- [ ] It never commits or pushes.
 
-**Before going on:** if the proposals are not useful, adjust them here and do not start phase 6.
+### Phase 6: large route
+Task document, tasks, commits and `resume`.
 
-### Phase 6: worker
-`xsidian work <id>` runs an approved `task.md`.
+- [ ] A real feature is finished across two runs.
+- [ ] The document can be resumed by gentle-shell.
+- [ ] It never pushes or deletes branches.
 
-- [ ] It refuses to start with uncommitted changes and works on a new branch.
-- [ ] Editing inside the project is free. Every shell command asks for approval.
-- [ ] It never commits, pushes or deletes branches.
+### Phase 7: verifier
+A separate agent with a clean context checks changes that carry a high risk.
 
-### Phase 7: verify
+- [ ] It catches a fault planted on purpose.
 
-- [ ] After the worker, the CLI runs the verification commands. On failure it returns the output to the worker, 3 attempts at most.
-- [ ] When attempts run out it stops, keeps the branch and the error, and does not claim success.
+## Out of scope for now
 
-### Phase 8: canvas for frontend
-Only when the classification is frontend. It goes between "Propose" and "I choose":
-
-1. Capture the current page with Playwright, from a configured local URL.
-2. Generate 3 standalone HTML files with the project's real colors, fonts and components.
-3. Open a page with the 3 versions and choose one in the terminal.
-4. Attach the chosen HTML to `task.md` as a visual reference. The worker rebuilds it with the project's components instead of copying it.
-
-Plan it after using phase 7, because Playwright may not fit in the executable.
-
-### Out of scope for now
-
-Elaborate terminal UI, memory across sessions, MCP, skills, subagents created by the model, free chat and AWS deployment.
+Chat sessions, parallel writers, an HTML canvas for screens, elaborate terminal UI, memory across sessions, MCP, skills, and AWS deployment.
 
 ## Technical decisions
 
@@ -121,7 +172,7 @@ Elaborate terminal UI, memory across sessions, MCP, skills, subagents created by
 - **Provider:** AWS Bedrock with `BedrockModel` and an AWS profile. Default model: `global.amazon.ergo-1.0`.
 - **Validation:** Zod 4.
 - **Terminal:** simple questions with a small library such as `@clack/prompts`.
-- **Tests:** `bun test`, with a fake model once phases call one.
+- **Tests:** `bun test`, with fake runners and a scripted Strands model. Tests spend no tokens.
 - **Distribution:** executable built with `bun build --compile`. The target machine needs Git, but neither Node nor Bun.
 
 ## Architecture
@@ -132,16 +183,20 @@ src/
   core/               the rules of xsidian
     project.ts        Project interface: list, search, read
     doctor.ts         diagnostics
-    errors.ts         XsidianError: errors with a message for the user
-    flow.ts           (phase 2) phase order, readable in one file
-    schemas.ts        (phase 2) Zod contracts
-    agent-runner.ts   (phase 2) AgentRunner interface
-    phases/           (phase 2 on) one function per phase
+    errors.ts         errors with a message for the user
+    schemas.ts        Zod contracts
+    agent-runner.ts   AgentRunner interface and token counts
+    flow.ts           the flow, readable in one file
+    route.ts          (phase 4) triage data to route
+    phases/           one function per step: triage, explore, work, verify
   adapters/           everything that touches the outside world
-    strands/          agent.ts, example-tool.ts; tools.ts (phase 3)
+    strands/          agent.ts, tools.ts
     git-project.ts    GitProject class: Git, disk and safety
     config.ts         reads and validates xsidian.config.json
-    terminal.ts       (phase 4) questions
+    arguments.ts      reads the command line
+    report.ts         formats the output
+    task-store.ts     writes .xsidian/
+    terminal.ts       (phase 4) questions and approvals
 test/
 ```
 
@@ -151,11 +206,11 @@ test/
 
 | Principle | In xsidian |
 |---|---|
-| Single responsibility | One file per phase; `cli.ts` only wires things |
-| Open/closed | A new phase is a new file and one line in `flow.ts` |
+| Single responsibility | One file per step; `cli.ts` only wires things |
+| Open/closed | A new route is a new case in `route.ts` and its file |
 | Substitution | The fake model satisfies the same interface as the real one |
-| Interface segregation | `Project` only reads. Writing is another interface in phase 6, so a reviewer cannot edit |
-| Dependency inversion | Phases depend on interfaces, not on Strands or Git |
+| Interface segregation | `Project` only reads. Writing is another interface (phase 5), so an explorer cannot edit |
+| Dependency inversion | Steps depend on interfaces, not on Strands or Git |
 
 ### Patterns
 
@@ -163,8 +218,7 @@ test/
 |---|---|---|
 | Facade | `GitProject` hides Git, paths and safety rules | 1 |
 | Adapter | Strands behind the `AgentRunner` interface | 2 |
-| Factory | `createTools(access)` returns tools by permission: `none`, `read` or `write` | 3 |
-| Strategy | Show options in the terminal or on the canvas | 8 |
+| Factory | `createTools(access)` returns tools by permission: `none`, `read` or `write` | 3 and 5 |
 
 Not used for now: Abstract Factory, Builder, Prototype and Singleton.
 
@@ -172,66 +226,53 @@ Not used for now: Abstract Factory, Builder, Prototype and Singleton.
 
 1. An interface appears when it has two real implementations, the test fake included, or protects a safety boundary.
 2. Apply DRY at the third repetition.
-3. Classes only when there is state to protect. Phases are functions.
-4. No inheritance of our own (except `Error`), no dependency container, no empty folders.
+3. Classes only when there is state to protect. Steps are functions.
+4. No inheritance of our own (except for errors), no dependency container, no empty folders.
 5. Each file is created in the phase that needs it.
 
-## Contracts (from phase 2)
+## Configuration (from phase 4)
 
-```ts
-const Classification = z.object({
-  area: z.enum(['frontend', 'backend', 'both']),
-  focuses: z.array(z.string()).min(1).max(3), // one reviewer per focus
-})
-const Finding = z.object({
-  summary: z.string(),
-  files: z.array(z.object({ path: z.string(), reason: z.string() })),
-  conventions: z.array(z.string()), // patterns that must be respected
-  questions: z.array(z.string()),
-})
-const Option = z.object({
-  title: z.string(),
-  approach: z.string(),
-  files: z.array(z.string()),
-  pros: z.array(z.string()),
-  cons: z.array(z.string()),
-  effort: z.enum(['low', 'medium', 'high']),
-})
-const Proposals = z.object({
-  options: z.array(Option).length(3),
-  recommended: z.number().int().min(1).max(3),
-  reason: z.string(),
-})
+```json
+{
+  "aws": { "region": "us-east-2", "profile": "default" },
+  "models": { "triage": "…", "explore": "…", "work": "…", "verify": "…" },
+  "verify": ["npm test"],
+  "exclude": [".agents", ".claude", ".engram", ".codegraph"],
+  "limits": { "triageTurns": 4, "exploreTurns": 15, "workTurns": 40 }
+}
 ```
 
-`task.md` holds: goal, chosen option, files to touch, conventions, steps, acceptance criteria and what not to touch.
+The limits are starting values, to adjust with real runs.
 
 ## Files in each project
 
 ```
-xsidian.config.json        committed to Git
-.xsidian/tasks/<id>/       not committed
-  findings.json
-  proposals.json
-  task.md
+xsidian.config.json          committed to Git
+odd/tasks/<feature>.md       large work only, committed
+.xsidian/tasks/<id>/         not committed
+  findings.json              what the explorers found
 ```
 
-- Detect the stack and commands of each project and confirm them with the user. Assume nothing about the trial project.
+- Detect the stack and commands of each project and confirm them with the person.
 - Credentials come from environment variables or the AWS profile. Never from the configuration or the package.
+
+## Safety
+
+- Agents reach only project files that Git does not ignore. Files that may hold secrets are never listed, searched or read.
+- Writing (phase 5) refuses paths outside the project, inside `.git/`, sensitive files and links that lead out.
+- File contents can steer a model, so no permission depends on what a model says.
+- A commit runs the project's Git hooks, and the worker can edit files they call. Settle this before phase 6 commits.
 
 ## Strands and Bun notes
 
 - **Without configured approvals, every tool runs.** The worker uses `HumanInTheLoop` with an `ask` function; without it the agent stops with `stopReason: 'interrupt'`. The question must show the full command, because an approved command can leave the project.
+- The whole conversation is sent again on each turn, so reading is bounded per agent, and the last 2 turns are kept for the answer.
+- Reaching a limit without an answer counts as a failure, and its tokens are still counted.
+- Some models report cached tokens outside `inputTokens`, so input is the total minus the output.
 - A correct structured response may end with `stopReason: 'toolUse'`. Check `structuredOutput`, not `endTurn`.
-- Reaching a limit counts as a phase failure.
+- If `AWS_BEARER_TOKEN_BEDROCK` is set, the SDK uses it instead of the AWS profile.
 - The Bedrock client uses HTTP/2.
 - Build with `--no-compile-autoload-dotenv` and `--no-compile-autoload-bunfig`, so files of the project where xsidian runs are not loaded.
 - Run Git with `execFile` and separate arguments, never a shell string. Disable `core.fsmonitor`, a repository setting that runs commands.
-- Creating a file in phase 6: `realpath` fails for a path that does not exist, so validate the nearest existing folder.
+- Creating a file: `realpath` fails for a path that does not exist, so validate the nearest existing folder.
 - In phase 6, check whether the worker needs a `contextManager`, since its sessions are longer.
-
-## First real test (phases 2 to 5)
-
-On the trial project: `xsidian "add a new screen for <what I choose>"`.
-
-Expected: it recognizes frontend work, finds similar screens and their conventions, and gives 3 approaches worth discussing.

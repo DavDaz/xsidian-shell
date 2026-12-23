@@ -1,7 +1,6 @@
 export type Command =
   | { name: 'help' }
   | { name: 'doctor' }
-  | { name: 'ping' }
   | { name: 'request'; request: string }
   | { name: 'unknown'; input: string }
 
@@ -15,7 +14,6 @@ export function parseCommand(positionals: string[]): Command {
 
   if (rest.length === 0) {
     if (first === 'doctor') return { name: first }
-    if (first === 'ping') return { name: first }
     const request = first.trim()
     if (/\s/.test(request)) return { name: 'request', request }
   }

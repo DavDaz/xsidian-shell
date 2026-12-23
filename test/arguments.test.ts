@@ -4,7 +4,6 @@ import { parseCommand } from '../src/adapters/arguments.ts'
 test.each([
   [[], { name: 'help' }],
   [['doctor'], { name: 'doctor' }],
-  [['ping'], { name: 'ping' }],
   [['add a budgets screen'], { name: 'request', request: 'add a budgets screen' }],
   [['  add a screen  '], { name: 'request', request: 'add a screen' }],
 ])('reads %p', (positionals, command) => {
@@ -12,6 +11,6 @@ test.each([
 })
 
 // A typo or a forgotten quote must not spend tokens.
-test.each([[['doctr']], [['add', 'a', 'screen']], [['doctor', 'now']], [['   ']]])('does not take %p as a request', (positionals) => {
+test.each([[['doctr']], [['ping']], [['add', 'a', 'screen']], [['doctor', 'now']], [['   ']]])('does not take %p as a request', (positionals) => {
   expect(parseCommand(positionals).name).toBe('unknown')
 })
