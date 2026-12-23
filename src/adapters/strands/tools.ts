@@ -7,7 +7,7 @@ import type { Project } from '../../core/project.ts'
 const CUT = '\n(cut: there is more)'
 const SPENT = 'Nothing left to read: report now.'
 
-// Every result is sent again on each later turn, so what a reviewer reads is bounded.
+// Every result is sent again on each later turn, so what an agent reads is bounded.
 const MAX_LINES = 400
 const MAX_RESULT = 20_000
 const MAX_READ = 80_000
@@ -24,12 +24,12 @@ function fit(lines: string[], room: number): { text: string; count: number } {
   return { text: lines.slice(0, count).join('\n'), count }
 }
 
-export function createTools(access: Access, project: Project): InvokableTool<never, string>[] {
+export function createTools(access: Access, project: Project, budget = MAX_READ): InvokableTool<never, string>[] {
   if (access === 'none') return []
 
-  let left = MAX_READ
+  let left = budget
 
-  /** Takes from the reviewer's allowance what `lines` use, and says how many went in. */
+  /** Takes from the agent's allowance what `lines` use, and says how many went in. */
   function take(lines: string[]): { text: string; count: number } {
     const taken = fit(lines, Math.min(MAX_RESULT, left))
     left -= taken.text.length

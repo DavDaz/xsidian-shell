@@ -12,23 +12,24 @@ test('uses defaults when there is no file', async () => {
   const { config, path } = await loadConfig(tempDirectory())
 
   expect(path).toBeUndefined()
-  expect(config.models.review).toBe(DEFAULT_MODEL)
-  expect(config.limits).toEqual({ reviewTurns: 15, proposeTurns: 15, workTurns: 40 })
+  expect(config.models.explore).toBe(DEFAULT_MODEL)
+  expect(config.limits).toEqual({ triageTurns: 4, exploreTurns: 15, workTurns: 40 })
   expect(config.verify).toEqual([])
 })
 
 test('fills what a partial file leaves out', async () => {
-  const { config } = await loadConfig(directoryWith('{"models":{"classify":"small"},"limits":{"workTurns":5}}'))
+  const { config } = await loadConfig(directoryWith('{"models":{"triage":"small"},"limits":{"workTurns":5}}'))
 
-  expect(config.models).toEqual({ classify: 'small', review: DEFAULT_MODEL, propose: DEFAULT_MODEL, work: DEFAULT_MODEL })
+  expect(config.models).toEqual({ triage: 'small', explore: DEFAULT_MODEL, work: DEFAULT_MODEL, verify: DEFAULT_MODEL })
   expect(config.limits.workTurns).toBe(5)
-  expect(config.limits.reviewTurns).toBe(15)
+  expect(config.limits.exploreTurns).toBe(15)
 })
 
 test.each([
   ['not JSON', '{', 'not valid JSON'],
   ['an unknown field', '{"aws":{"accessKeyId":"x"}}', 'accessKeyId'],
-  ['a wrong type', '{"limits":{"reviewTurns":"ten"}}', 'limits.reviewTurns'],
+  ['a model of the old flow', '{"models":{"classify":"x"}}', 'classify'],
+  ['a wrong type', '{"limits":{"exploreTurns":"ten"}}', 'limits.exploreTurns'],
 ])('rejects %s', async (_, content, message) => {
   expect(loadConfig(directoryWith(content))).rejects.toThrow(message)
 })
@@ -44,11 +45,11 @@ test('a flag wins over the file, which wins over the default', async () => {
 })
 
 test('each phase uses its own model', async () => {
-  const { config } = await loadConfig(directoryWith('{"models":{"classify":"small","review":"big"}}'))
+  const { config } = await loadConfig(directoryWith('{"models":{"triage":"small","explore":"big"}}'))
 
   expect(resolveModel(config, {}).model).toBe('small')
-  expect(resolveModel(config, {}, 'review').model).toBe('big')
-  expect(resolveModel(config, { model: 'flag' }, 'review').model).toBe('flag')
+  expect(resolveModel(config, {}, 'explore').model).toBe('big')
+  expect(resolveModel(config, { model: 'flag' }, 'explore').model).toBe('flag')
 })
 
 test('excludes tool folders by default, and the file can replace the list', async () => {

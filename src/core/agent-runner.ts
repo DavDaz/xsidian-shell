@@ -10,6 +10,8 @@ export interface AgentRequest<T extends z.ZodType> {
   prompt: string
   schema: T
   maxTurns: number
+  /** Characters the tools may hand over in all. */
+  readBudget?: number
 }
 
 export interface Tokens {
@@ -35,6 +37,13 @@ export function addTokens(...all: Tokens[]): Tokens {
 export interface AgentResponse<T> {
   data: T
   tokens: Tokens
+  /** Model turns taken. Each one sends the whole conversation again. */
+  turns: number
+}
+
+/** The turns in which an agent may use its tools. The last 2 are kept for the answer, and there is always one to read in. */
+export function toolTurns(maxTurns: number): number {
+  return Math.max(1, maxTurns - 2)
 }
 
 /** Runs one phase on a fresh agent and returns schema-validated data. */

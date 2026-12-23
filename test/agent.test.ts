@@ -1,8 +1,9 @@
 import { tool } from '@strands-agents/sdk'
 import { expect, test } from 'bun:test'
 import { z } from 'zod'
-import { runAgent } from '../src/adapters/strands/agent.ts'
+import { createStrandsRunner, runAgent } from '../src/adapters/strands/agent.ts'
 import { AgentError } from '../src/core/errors.ts'
+import { fakeProject } from './fake-project.ts'
 import { ScriptedModel } from './scripted-model.ts'
 
 const add = { name: 'add', input: { a: 1, b: 2 } }
@@ -54,4 +55,25 @@ test('a run that never reports fails and says what it spent', async () => {
   expect(error).toBeInstanceOf(AgentError)
   expect((error as AgentError).message).toContain('limitTurns')
   expect((error as AgentError).tokens).toEqual({ input: 300, output: 30, total: 330, cached: 0 })
+})
+
+test('the runner gives its tools the reading budget of the request', async () => {
+  const project = fakeProject(['a.ts'], { 'a.ts': 'content' })
+  const read = { name: 'read_file', input: { path: 'a.ts' } }
+  const model = new ScriptedModel((self) => (self.results.length > 0 ? report : read))
+
+  await createStrandsRunner({ model: 'unused' }, project, model).run({
+    access: 'read',
+    readBudget: 0,
+    instructions: 'i',
+    prompt: 'p',
+    schema: z.object({ done: z.boolean() }),
+    maxTurns: 5,
+  })
+
+  expect(model.results[0]).toContain('report now')
+})
+
+test('says how many turns a run took', async () => {
+  expect((await run(greedy(), 5)).turns).toBe(5)
 })

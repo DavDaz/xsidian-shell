@@ -2,7 +2,7 @@
 
 A minimal development agent for the terminal. It sizes each request and does what that request needs: answer it, make a small change, or plan a large one.
 
-> **Status: in development (phases 0 to 3 done).** Today xsidian reads and reviews your code; it does not change it yet. See [what works today](#what-works-today) and the [roadmap](#roadmap).
+> **Status: in development (phase 4 being tested).** Today xsidian sizes a request, asks, explores and answers; it does not change your code yet. See [what works today](#what-works-today) and the [roadmap](#roadmap).
 
 ```bash
 xsidian "add a budgets screen"
@@ -14,7 +14,9 @@ Tools like Claude Code or gentle-shell cover long conversations. xsidian is the 
 
 **The model observes, the code decides.** Routes, permissions, limits and approvals are plain TypeScript.
 
-## How it will work (from phase 4)
+## How it works
+
+The two routes that write, small and large, arrive in phases 5 and 6. Today xsidian says which one it would take and stops there. The separate check of high-risk changes arrives in phase 7.
 
 ```
 request
@@ -49,15 +51,22 @@ The executable needs neither Bun nor Node on the machine where it runs.
 ## What works today
 
 ```bash
-xsidian "add a budgets screen"   # classifies, reviews the code, saves the findings and exits
+xsidian "add a budgets screen"   # sizes it, asks or explores if needed, shows the route and exits
+xsidian "where is the session checked?"   # answers it
 xsidian doctor                   # checks Git, the configuration and the visible files; calls no model
 ```
 
 Add `.xsidian/` to your project's `.gitignore`, then run xsidian from that project. A request goes in quotes and has at least two words. `--model`, `--region` and `--profile` are optional.
 
-The request, the list of file names and the content the reviewers read are sent to Amazon Bedrock and spend tokens from your account. One reviewer runs per focus, up to 3 in parallel. What they found is saved in `.xsidian/tasks/<id>/findings.json`; a cited file that does not exist is marked.
+Every run prints the tokens and model turns of each step, the route and why it was taken. Questions are asked in the terminal; without one, xsidian says what is missing and stops.
 
-To keep the cost down, `read_file` gives 400 lines at a time, a tool result has at most 20,000 characters and each reviewer reads at most 80,000 in all. The last 2 of its turns are kept for the report, which lists at most 8 files, 5 conventions and 3 questions.
+The request, your answers, the file names, the start of `AGENTS.md` (or `README.md`) and the content the agents read are sent to Amazon Bedrock and spend tokens from your account. When the code needs a closer look, one explorer runs per focus, up to 3 in parallel, and what they found is saved in `.xsidian/tasks/<id>/findings.json`; a cited file that does not exist is marked. The terminal shows only the start of each summary.
+
+To keep the cost down:
+
+- Triage takes in at most 40,000 characters: file names, project notes and what it reads. A long file list is shown as folders with file counts.
+- `read_file` gives 400 lines at a time, a tool result has at most 20,000 characters and each explorer reads at most 40,000 in all.
+- The last 2 turns of an agent are kept for its report, which for an explorer lists at most 8 files, 5 conventions and 3 questions.
 
 ## Configuration
 
@@ -67,11 +76,11 @@ To keep the cost down, `read_file` gives 400 lines at a time, a tool result has 
 {
   "aws": { "region": "us-east-2", "profile": "default" },
   "models": {
-    "classify": "global.amazon.ergo-1.0",
-    "review": "global.amazon.ergo-1.0"
+    "triage": "global.amazon.ergo-1.0",
+    "explore": "global.amazon.ergo-1.0"
   },
   "exclude": [".agents", ".claude", ".engram", ".codegraph"],
-  "limits": { "reviewTurns": 15 }
+  "limits": { "triageTurns": 4, "exploreTurns": 15 }
 }
 ```
 
@@ -80,9 +89,9 @@ To keep the cost down, `read_file` gives 400 lines at a time, a tool result has 
 | `aws` | Region and profile | Your AWS environment |
 | `models` | Bedrock model ID for each step | `global.amazon.ergo-1.0` |
 | `exclude` | Folders or files xsidian never reads. A name matches at any depth; a value with `/` is a path from the root. It replaces the default list | `.agents`, `.claude`, `.engram`, `.codegraph` |
-| `limits` | Maximum model turns per step | 15 |
+| `limits` | Maximum model turns per agent | `triageTurns` 4, `exploreTurns` 15 |
 
-A terminal option wins over this file, which wins over the default. Never put credentials here. Phase 4 renames the model and limit fields.
+A terminal option wins over this file, which wins over the default. Never put credentials here.
 
 ## Security and privacy
 

@@ -8,7 +8,7 @@ import {
   type Model,
 } from '@strands-agents/sdk'
 import type { z } from 'zod'
-import type { AgentRequest, AgentResponse, AgentRunner, Tokens } from '../../core/agent-runner.ts'
+import { toolTurns, type AgentRequest, type AgentResponse, type AgentRunner, type Tokens } from '../../core/agent-runner.ts'
 import { AgentError } from '../../core/errors.ts'
 import type { Project } from '../../core/project.ts'
 import { createTools } from './tools.ts'
@@ -22,8 +22,13 @@ export interface ModelOptions {
 type StrandsRequest<T extends z.ZodType> = AgentRequest<T> & ModelOptions & { tools?: InvokableTool<never, unknown>[] }
 
 /** The AgentRunner that phases use, bound to one Bedrock model. */
-export function createStrandsRunner(options: ModelOptions, project: Project): AgentRunner {
-  return { run: (request) => runAgent({ ...request, ...options, tools: createTools(request.access ?? 'none', project) }) }
+export function createStrandsRunner(options: ModelOptions, project: Project, model?: Model): AgentRunner {
+  return {
+    run: (request) => {
+      const tools = createTools(request.access ?? 'none', project, request.readBudget)
+      return runAgent({ ...request, ...options, tools }, model)
+    },
+  }
 }
 
 /** Input is derived from the total, because some models report cached tokens outside inputTokens. */
@@ -51,7 +56,7 @@ function bedrock({ model, region, profile }: ModelOptions): Model {
  */
 function reserveLastTurns(agent: Agent, tools: InvokableTool<never, unknown>[], maxTurns: number): void {
   const names = new Set(tools.map((tool) => tool.name))
-  const lastToolTurn = Math.max(1, maxTurns - 2)
+  const lastToolTurn = toolTurns(maxTurns)
   let turn = 0
 
   agent.addHook(BeforeModelCallEvent, () => {
@@ -91,5 +96,6 @@ export async function runAgent<T extends z.ZodType>(
   return {
     data: request.schema.parse(result.structuredOutput),
     tokens: countTokens(agent.metrics.accumulatedUsage),
+    turns: agent.metrics.cycleCount,
   }
 }

@@ -11,6 +11,7 @@
     "check": "bun check --no-script && bun test"
   },
   "dependencies": {
+    "@clack/prompts": "1.9.0",
     "@strands-agents/sdk": "1.29.0",
     "zod": "4.6.7"
   },

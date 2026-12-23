@@ -13,12 +13,12 @@ const turns = (fallback: number) => z.number().int().positive().default(fallback
 // Strict objects: a typo or a pasted credential is reported instead of ignored.
 const Config = z.strictObject({
   aws: z.strictObject({ region: text.optional(), profile: text.optional() }).prefault({}),
-  models: z.strictObject({ classify: model, review: model, propose: model, work: model }).prefault({}),
+  models: z.strictObject({ triage: model, explore: model, work: model, verify: model }).prefault({}),
   verify: z.array(text).default([]),
   // Folders of coding tools: not part of the application, and they may hold private notes.
   exclude: z.array(text).default(['.agents', '.claude', '.engram', '.codegraph']),
   limits: z
-    .strictObject({ reviewTurns: turns(15), proposeTurns: turns(15), workTurns: turns(40) })
+    .strictObject({ triageTurns: turns(4), exploreTurns: turns(15), workTurns: turns(40) })
     .prefault({}),
 })
 
@@ -61,7 +61,7 @@ export interface ModelFlags {
 }
 
 /** A terminal flag wins over the config file, which wins over the default. */
-export function resolveModel(config: Config, flags: ModelFlags, phase: keyof Config['models'] = 'classify') {
+export function resolveModel(config: Config, flags: ModelFlags, phase: keyof Config['models'] = 'triage') {
   return {
     model: flags.model ?? config.models[phase],
     region: flags.region ?? config.aws.region,

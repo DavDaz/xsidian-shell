@@ -137,9 +137,16 @@ Up to 3 reviewers in parallel with read access. Saves `findings.json`.
 ### Phase 4: triage and routes, read only
 `triage` replaces `classify`. xsidian says which route it takes and why, explores, asks, and answers questions. Routes that write stop here and say so.
 
-- [ ] 6 requests on 2 different projects, one of them not a web application, take the expected route.
-- [ ] Nothing changes outside `.xsidian/`.
-- [ ] The reading budget of triage is enforced by the code.
+- [x] 6 requests on 2 different projects, one of them not a web application, take the expected route.
+- [x] Nothing changes outside `.xsidian/`.
+- [x] The reading budget of triage is enforced by the code.
+
+Adjustments from the first real runs (2026-12-23):
+
+- Exploring is the main cost: 247k of 287k tokens for "add a budgets screen". The reading budget of an explorer went down to 40,000 characters; a second run still cost 290k (3 explorers instead of 2) and ended in `clarify` instead of `ask`.
+- Without a terminal, running again with the answer in the request explores again. Reusing `findings.json` would avoid it (not planned yet).
+- A third run ended in `ask` at 236k. Explorers used 5, 7 and 4 turns of 15, so lowering `exploreTurns` would not help; the number of explorers and what each turn carries (about 11k tokens) would.
+- Triage took 33k tokens on that request, above the 10k aimed at: the budget bounds what is read, not how often it is sent again.
 
 ### Phase 5: small route, first useful version
 The worker, approvals, the `verify` commands and the diff.
@@ -187,7 +194,8 @@ src/
     schemas.ts        Zod contracts
     agent-runner.ts   AgentRunner interface and token counts
     flow.ts           the flow, readable in one file
-    route.ts          (phase 4) triage data to route
+    route.ts          triage data to route
+    context.ts        project notes and file outline for the prompts
     phases/           one function per step: triage, explore, work, verify
   adapters/           everything that touches the outside world
     strands/          agent.ts, tools.ts
@@ -196,7 +204,7 @@ src/
     arguments.ts      reads the command line
     report.ts         formats the output
     task-store.ts     writes .xsidian/
-    terminal.ts       (phase 4) questions and approvals
+    terminal.ts       questions, and approvals in phase 5
 test/
 ```
 
@@ -230,7 +238,7 @@ Not used for now: Abstract Factory, Builder, Prototype and Singleton.
 4. No inheritance of our own (except for errors), no dependency container, no empty folders.
 5. Each file is created in the phase that needs it.
 
-## Configuration (from phase 4)
+## Configuration
 
 ```json
 {

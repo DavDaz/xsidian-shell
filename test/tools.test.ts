@@ -62,3 +62,13 @@ test('one result has at most 20,000 characters, and one reviewer 80,000 in all',
   expect(results[0]).toContain('read again with from: 21')
   expect(await read({ path: 'small.ts' })).toContain('report now')
 })
+
+test('the caller can give a smaller reading budget', async () => {
+  const project = await GitProject.open(tempRepo({ 'wide.ts': Array(10).fill('x'.repeat(999)).join('\n') }))
+  const read = (budget: number) => createTools('read', project, budget).find((tool) => tool.name === 'read_file')!
+  const tool = read(2_000)
+
+  expect(await tool.invoke({ path: 'wide.ts' } as never)).toContain('read again with from: 3')
+  expect(await tool.invoke({ path: 'wide.ts' } as never)).toContain('report now')
+  expect(await read(0).invoke({ path: 'wide.ts' } as never)).toContain('report now')
+})

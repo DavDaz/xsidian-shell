@@ -3,11 +3,12 @@ import { parseArgs } from 'node:util'
 import { parseCommand } from './adapters/arguments.ts'
 import { loadConfig, resolveModel, type ModelFlags } from './adapters/config.ts'
 import { GitProject } from './adapters/git-project.ts'
-import { formatReport, formatTokens } from './adapters/report.ts'
+import { formatReport, formatStep, formatTokens } from './adapters/report.ts'
 import { createStrandsRunner } from './adapters/strands/agent.ts'
 import { saveFindings } from './adapters/task-store.ts'
+import { createAsk } from './adapters/terminal.ts'
 import { runDoctor } from './core/doctor.ts'
-import { XsidianError } from './core/errors.ts'
+import { AgentError, XsidianError } from './core/errors.ts'
 import { runFlow } from './core/flow.ts'
 import pkg from '../package.json'
 
@@ -19,8 +20,9 @@ Usage:
   xsidian --version
 
 doctor checks Git, the configuration and the visible files. It does not call a model.
-A request calls Bedrock: it classifies the request, reviews the code and saves
-what it found in .xsidian/. It does not change your code.
+A request calls Bedrock: xsidian sizes it, asks what only you can decide, explores
+the code when needed and answers questions. It does not change your code yet; what
+it explored is saved in .xsidian/.
 It sends data to your AWS account and spends its tokens.`
 
 function openProject() {
@@ -41,20 +43,22 @@ async function request(text: string, flags: ModelFlags) {
   const project = await openProject()
   const { config } = await loadConfig(project.root)
 
-  const { classification, reviews, tokens, findingsPath } = await runFlow(
+  const result = await runFlow(
     {
       project,
-      classifier: createStrandsRunner(resolveModel(config, flags, 'classify'), project),
-      reviewer: createStrandsRunner(resolveModel(config, flags, 'review'), project),
-      reviewTurns: config.limits.reviewTurns,
+      triager: createStrandsRunner(resolveModel(config, flags, 'triage'), project),
+      explorer: createStrandsRunner(resolveModel(config, flags, 'explore'), project),
+      limits: config.limits,
+      ask: createAsk(),
       saveFindings: (findings) => saveFindings(project.root, findings),
+      onStep: (step) => console.log(formatStep(step)),
     },
     text,
   )
 
-  console.log(formatReport(classification.area, reviews))
-  console.log(`\nTokens:   ${formatTokens(tokens)}`)
-  console.log(`Findings: ${findingsPath}`)
+  console.log(`\n${formatReport(result)}`)
+  console.log(`\nTokens:   ${formatTokens(result.tokens)}`)
+  if (result.findingsPath) console.log(`Findings: ${result.findingsPath}`)
 }
 
 async function main() {
@@ -82,6 +86,7 @@ async function main() {
 main().catch((error: unknown) => {
   if (error instanceof XsidianError) {
     console.error(error.message)
+    if (error instanceof AgentError) console.error(`Spent by the failed step: ${formatTokens(error.tokens)}`)
   } else {
     const { name, message } = error instanceof Error ? error : new Error(String(error))
     console.error(`Error (${name}): ${message}`)
