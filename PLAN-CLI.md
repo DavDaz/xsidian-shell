@@ -8,6 +8,7 @@
 4. If the Strands API does not match this document, the installed types in `node_modules/@strands-agents` win. Report the difference.
 5. Do not add anything from the "Out of scope" list.
 6. Everything is in English: folders, files, code, commands, configuration, output, prompts, tests and documents.
+7. Test first: write a unit test, run it and see it fail, implement until it passes, then continue. `bun check` (types and tests) must pass before a phase is done.
 
 ## What it is
 
@@ -57,10 +58,10 @@ A minimal executable that calls Bedrock: an example tool, structured output and 
 - [x] The executable responds using my AWS profile and shows the tokens.
 - [x] It does not load the `.env` or `bunfig.toml` of the project where it runs.
 
-### Phase 1: read a project, without a model
+### Phase 1: read a project, without a model (done)
 Configuration, `GitProject` (list, search, read) and `xsidian doctor`.
 
-- [ ] `doctor` works on the trial project and leaves `git status` unchanged.
+- [x] `doctor` works on the trial project and leaves `git status` unchanged.
 - [x] Tests block `../`, symlinks leading outside, `.env*` and keys.
 
 ### Phase 2: classify
@@ -116,7 +117,7 @@ Elaborate terminal UI, memory across sessions, MCP, skills, subagents created by
 
 ## Technical decisions
 
-- **Base:** strict TypeScript and Bun 1.4. `@strands-agents/sdk` 1.29.0 pinned, **without the harness**: most of what it adds would have to be turned off, and its dependencies complicate the executable.
+- **Base:** strict TypeScript and Bun 1.4.5 or later. `@strands-agents/sdk` 1.29.0 pinned, **without the harness**: most of what it adds would have to be turned off, and its dependencies complicate the executable.
 - **Provider:** AWS Bedrock with `BedrockModel` and an AWS profile. Default model: `global.amazon.ergo-1.0`.
 - **Validation:** Zod 4.
 - **Terminal:** simple questions with a small library such as `@clack/prompts`.

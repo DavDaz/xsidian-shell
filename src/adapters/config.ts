@@ -15,6 +15,8 @@ const Config = z.strictObject({
   aws: z.strictObject({ region: text.optional(), profile: text.optional() }).prefault({}),
   models: z.strictObject({ classify: model, review: model, propose: model, work: model }).prefault({}),
   verify: z.array(text).default([]),
+  // Folders of coding tools: not part of the application, and they may hold private notes.
+  exclude: z.array(text).default(['.agents', '.claude', '.engram', '.codegraph']),
   limits: z
     .strictObject({ reviewTurns: turns(15), proposeTurns: turns(15), workTurns: turns(40) })
     .prefault({}),

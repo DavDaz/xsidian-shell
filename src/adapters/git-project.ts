@@ -30,15 +30,29 @@ export function isSensitive(path: string): boolean {
   return SENSITIVE.some((pattern) => pattern.test(lower))
 }
 
-type Inspection = { status: 'visible'; realPath: string } | { status: 'hidden' | 'missing' }
+type Inspection = { status: 'visible'; realPath: string } | { status: 'hidden' | 'excluded' | 'missing' }
+
+/** Loads the excluded paths of a repository. It runs on each operation, so a broken config fails closed. */
+type LoadExclusions = (root: string) => Promise<readonly string[]>
+
+/** An entry with a slash is a path from the root; a bare name matches at any depth. */
+function isExcluded(path: string, entries: readonly string[]): boolean {
+  return entries.some((entry) => {
+    const name = entry.replace(/\/+$/, '')
+    return name.includes('/') ? `${path}/`.startsWith(`${name}/`) : `/${path}/`.includes(`/${name}/`)
+  })
+}
 
 export class GitProject implements Project {
-  private constructor(readonly root: string) {}
+  private constructor(
+    readonly root: string,
+    private readonly loadExclusions: LoadExclusions,
+  ) {}
 
-  static async open(directory: string): Promise<GitProject> {
+  static async open(directory: string, loadExclusions: LoadExclusions = async () => []): Promise<GitProject> {
     try {
       const { stdout } = await run('git', ['rev-parse', '--show-toplevel'], { cwd: directory })
-      return new GitProject(await realpath(stdout.replace(/\n$/, '')))
+      return new GitProject(await realpath(stdout.replace(/\n$/, '')), loadExclusions)
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new XsidianError('Git is not installed')
       throw new XsidianError(`${directory} is not inside a Git repository`)
@@ -46,11 +60,12 @@ export class GitProject implements Project {
   }
 
   async list(): Promise<FileListing> {
-    const { visible, hidden } = await this.scan()
+    const { visible, hidden, excluded } = await this.scan()
     return {
       files: visible.slice(0, MAX_FILES),
       total: visible.length,
       hidden,
+      excluded,
       truncated: visible.length > MAX_FILES,
     }
   }
@@ -87,7 +102,9 @@ export class GitProject implements Project {
     if (isOutside(name)) throw new XsidianError(`Path is outside the project: ${path}`)
 
     const files = await this.gitFiles()
-    const inspection: Inspection = files.has(name) ? await this.inspect(name, files) : { status: 'missing' }
+    const inspection: Inspection = files.has(name)
+      ? await this.inspect(name, files, await this.loadExclusions(this.root))
+      : { status: 'missing' }
     if (inspection.status !== 'visible') throw new XsidianError(`File is not available: ${path}`)
 
     const handle = await open(inspection.realPath, 'r')
@@ -111,13 +128,15 @@ export class GitProject implements Project {
 
   private async scan() {
     const files = await this.gitFiles()
+    const exclusions = await this.loadExclusions(this.root)
     const inspections = await Promise.all(
-      [...files].map(async (name) => ({ name, status: (await this.inspect(name, files)).status })),
+      [...files].map(async (name) => ({ name, status: (await this.inspect(name, files, exclusions)).status })),
     )
 
     return {
       visible: inspections.filter((file) => file.status === 'visible').map((file) => file.name),
       hidden: inspections.filter((file) => file.status === 'hidden').length,
+      excluded: inspections.filter((file) => file.status === 'excluded').length,
     }
   }
 
@@ -125,7 +144,7 @@ export class GitProject implements Project {
    * A file is visible when neither its name nor its symlink target is sensitive, and the
    * target is itself a project file. That keeps links away from `.git/` and ignored files.
    */
-  private async inspect(name: string, files: Set<string>): Promise<Inspection> {
+  private async inspect(name: string, files: Set<string>, exclusions: readonly string[]): Promise<Inspection> {
     let realPath: string
     try {
       realPath = await realpath(resolve(this.root, name))
@@ -136,7 +155,10 @@ export class GitProject implements Project {
 
     const target = relative(this.root, realPath)
     const safe = !isSensitive(name) && !isSensitive(target) && files.has(target)
-    return safe ? { status: 'visible', realPath } : { status: 'hidden' }
+    if (!safe) return { status: 'hidden' }
+
+    const excluded = isExcluded(name, exclusions) || isExcluded(target, exclusions)
+    return excluded ? { status: 'excluded' } : { status: 'visible', realPath }
   }
 
   /** Tracked and untracked files that Git does not ignore. */

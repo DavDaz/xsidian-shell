@@ -21,7 +21,7 @@ ping calls Bedrock once and spends tokens from your account.`
 
 async function doctor() {
   const checks = await runDoctor({
-    openProject: () => GitProject.open(process.cwd()),
+    openProject: () => GitProject.open(process.cwd(), async (root) => (await loadConfig(root)).config.exclude),
     findConfig: async (root) => (await loadConfig(root)).path,
   })
 

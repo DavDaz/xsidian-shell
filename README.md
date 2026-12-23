@@ -2,7 +2,7 @@
 
 A minimal development agent for the terminal. It reads your code, proposes options and changes nothing until you decide.
 
-> **Status: in development (phase 1).** Today `xsidian ping` and `xsidian doctor` work. The rest of this README describes what comes next; see the [roadmap](#roadmap).
+> **Status: in development (phase 1 done).** Today `xsidian ping` and `xsidian doctor` work. The rest of this README describes what comes next; see the [roadmap](#roadmap).
 
 ```bash
 xsidian "add a budgets screen"
@@ -31,7 +31,7 @@ Up to phase 5, xsidian only reads your code. The only thing it writes is its `.x
 
 - Git
 - An AWS profile with access to models in Bedrock
-- [Bun](https://bun.com) 1.4 or later, only to build
+- [Bun](https://bun.com) 1.4.5 or later, only to build
 
 ## Build
 
@@ -77,6 +77,7 @@ Every field is optional. Unknown fields are rejected.
     "work": "global.amazon.ergo-1.0"
   },
   "verify": ["npm run lint", "npm test"],
+  "exclude": [".agents", ".claude", ".engram", ".codegraph"],
   "limits": { "reviewTurns": 15, "proposeTurns": 15, "workTurns": 40 }
 }
 ```
@@ -86,6 +87,7 @@ Every field is optional. Unknown fields are rejected.
 | `aws` | Region and profile | Your AWS environment |
 | `models` | Bedrock model ID for each phase. `ping` uses `classify` | `global.amazon.ergo-1.0` |
 | `verify` | Commands that check the result (phase 7) | None |
+| `exclude` | Folders or files xsidian never reads. A name matches at any depth; a value with `/` is a path from the root. It replaces the default list | `.agents`, `.claude`, `.engram`, `.codegraph` |
 | `limits` | Maximum model turns per phase | 15, 15, 40 |
 
 A terminal option wins over this file, which wins over the default. Never put credentials here.
@@ -110,7 +112,7 @@ A terminal option wins over this file, which wins over the default. Never put cr
 ## Roadmap
 
 - [x] **Phase 0:** an executable that talks to Bedrock.
-- [ ] **Phase 1:** configuration, safe project reading and `doctor`.
+- [x] **Phase 1:** configuration, safe project reading and `doctor`.
 - [ ] **Phases 2 to 4:** classify, review and propose.
 - [ ] **Phase 5:** an approved `task.md`, the first useful version.
 - [ ] **Phases 6 and 7:** implement on a new branch and verify, with 3 attempts at most.
@@ -121,8 +123,7 @@ Details in [PLAN-CLI.md](PLAN-CLI.md).
 ## Development
 
 ```bash
-bun test
-bun run typecheck
+bun check         # types and tests
 bun run build
 ```
 

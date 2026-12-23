@@ -5,9 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "bun run src/cli.ts",
-    "build": "bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --outfile dist/xsidian src/cli.ts",
+    "build": "rm -rf dist && bun run check && bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --outfile dist/xsidian src/cli.ts",
     "test": "bun test",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "bun check --no-script",
+    "check": "bun check --no-script && bun test"
   },
   "dependencies": {
     "@strands-agents/sdk": "1.29.0",

@@ -42,3 +42,8 @@ test('a flag wins over the file, which wins over the default', async () => {
     profile: 'flag',
   })
 })
+
+test('excludes tool folders by default, and the file can replace the list', async () => {
+  expect((await loadConfig(tempDirectory())).config.exclude).toEqual(['.agents', '.claude', '.engram', '.codegraph'])
+  expect((await loadConfig(directoryWith('{"exclude":[]}'))).config.exclude).toEqual([])
+})

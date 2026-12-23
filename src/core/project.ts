@@ -12,6 +12,8 @@ export interface FileListing {
   total: number
   /** Files withheld because they are sensitive or lead outside the visible project. */
   hidden: number
+  /** Files left out by the `exclude` setting. */
+  excluded: number
   truncated: boolean
 }
 

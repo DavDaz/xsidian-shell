@@ -35,7 +35,7 @@ describe('sensitive files', () => {
     const root = tempRepo({ '.env': SECRET, 'certs/a.pem': SECRET, 'app.ts': 'const app = 1\n' })
     const project = await GitProject.open(root)
 
-    expect(await project.list()).toEqual({ files: ['app.ts'], total: 1, hidden: 2, truncated: false })
+    expect(await project.list()).toEqual({ files: ['app.ts'], total: 1, hidden: 2, excluded: 0, truncated: false })
     expect((await project.search(SECRET)).matches).toEqual([])
     expect(project.read('.env')).rejects.toThrow('not available')
     expect(project.read('certs/a.pem')).rejects.toThrow('not available')
@@ -164,5 +164,30 @@ describe('opening', () => {
 
   test('fails outside a repository', () => {
     expect(GitProject.open(tempDirectory())).rejects.toThrow('not inside a Git repository')
+  })
+})
+
+describe('excluded paths', () => {
+  const files = { '.agents/a.md': 'needle', 'web/.agents/b.md': 'needle', 'docs/old/c.md': 'needle', 'app.ts': 'needle' }
+
+  test('are left out of list, search and read', async () => {
+    const root = tempRepo(files)
+    symlinkSync('.agents/a.md', join(root, 'link.md'))
+    const project = await GitProject.open(root, async () => ['.agents', 'docs/old/'])
+
+    expect(await project.list()).toMatchObject({ files: ['app.ts'], total: 1, hidden: 0, excluded: 4 })
+    expect((await project.search('needle')).matches.map((match) => match.path)).toEqual(['app.ts'])
+    for (const path of ['.agents/a.md', 'web/.agents/b.md', 'docs/old/c.md', 'link.md']) {
+      expect(project.read(path)).rejects.toThrow('not available')
+    }
+  })
+
+  test('match whole names only', async () => {
+    const project = await GitProject.open(tempRepo({ 'a.agents/x': 'x', 'src/docs/old/y': 'y' }), async () => [
+      '.agents',
+      'docs/old',
+    ])
+
+    expect((await project.list()).total).toBe(2)
   })
 })
