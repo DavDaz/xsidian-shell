@@ -191,3 +191,23 @@ describe('excluded paths', () => {
     expect((await project.list()).total).toBe(2)
   })
 })
+
+describe('project questions', () => {
+  test('exists is true only for visible files', async () => {
+    const project = await GitProject.open(tempRepo({ 'src/a.ts': 'a', '.env': 'x' }))
+
+    expect(await Promise.all(['src/a.ts', './src/a.ts', '.env', 'ghost.ts', '../a.ts'].map((path) => project.exists(path)))).toEqual(
+      [true, true, false, false, false],
+    )
+  })
+
+  test('its own folder is never part of the project', async () => {
+    const root = tempRepo({ 'a.ts': 'needle' })
+    write(root, '.xsidian/tasks/1/findings.json', 'needle')
+    const project = await GitProject.open(root)
+
+    expect((await project.list()).files).toEqual(['a.ts'])
+    expect((await project.search('needle')).matches.map((match) => match.path)).toEqual(['a.ts'])
+    expect(project.read('.xsidian/tasks/1/findings.json')).rejects.toThrow('not available')
+  })
+})

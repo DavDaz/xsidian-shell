@@ -1,21 +1,30 @@
 import { expect, test } from 'bun:test'
 import { runFlow } from '../src/core/flow.ts'
-import type { Project } from '../src/core/project.ts'
+import { fakeProject } from './fake-project.ts'
 import { FAKE_TOKENS, fakeRunner } from './fake-runner.ts'
 
-const project: Project = {
-  root: '/repo',
-  list: async () => ({ files: ['src/a.ts'], total: 1, hidden: 0, excluded: 0, truncated: false }),
-  search: async () => ({ matches: [], truncated: false }),
-  read: async (path) => ({ path, text: '', truncated: false }),
-}
+test('classifies, reviews each focus and saves the findings', async () => {
+  const classifier = fakeRunner({ area: 'backend', focuses: ['routes'] })
+  const reviewer = fakeRunner({ summary: 'ok', files: [], conventions: [], questions: [] })
+  const saved: unknown[] = []
 
-test('classifies the request with the files of the project', async () => {
-  const { runner, requests } = fakeRunner({ area: 'backend', focuses: ['routes'] })
+  const result = await runFlow(
+    {
+      project: fakeProject(),
+      classifier: classifier.runner,
+      reviewer: reviewer.runner,
+      reviewTurns: 15,
+      saveFindings: async (findings) => {
+        saved.push(findings)
+        return '/repo/.xsidian/tasks/1/findings.json'
+      },
+    },
+    'add an endpoint',
+  )
 
-  expect(await runFlow({ project, runner }, 'add an endpoint')).toEqual({
-    classification: { area: 'backend', focuses: ['routes'] },
-    tokens: FAKE_TOKENS,
-  })
-  expect(requests[0]?.prompt).toContain('src/a.ts')
+  expect(classifier.requests[0]?.prompt).toContain('src/a.ts')
+  expect(reviewer.requests[0]?.prompt).toContain('routes')
+  expect(saved).toEqual([{ request: 'add an endpoint', classification: result.classification, reviews: result.reviews }])
+  expect(result.findingsPath).toBe('/repo/.xsidian/tasks/1/findings.json')
+  expect(result.tokens.total).toBe(FAKE_TOKENS.total * 2)
 })

@@ -4,6 +4,7 @@ import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { XsidianError } from '../core/errors.ts'
 import type { FileContent, FileListing, Project, SearchResult } from '../core/project.ts'
+import { DATA_FOLDER } from './task-store.ts'
 
 const run = promisify(execFile)
 
@@ -97,14 +98,16 @@ export class GitProject implements Project {
     return { matches, truncated }
   }
 
+  async exists(path: string): Promise<boolean> {
+    const name = this.nameOf(path)
+    return !isOutside(name) && (await this.lookup(name)).status === 'visible'
+  }
+
   async read(path: string): Promise<FileContent> {
-    const name = relative(this.root, resolve(this.root, path))
+    const name = this.nameOf(path)
     if (isOutside(name)) throw new XsidianError(`Path is outside the project: ${path}`)
 
-    const files = await this.gitFiles()
-    const inspection: Inspection = files.has(name)
-      ? await this.inspect(name, files, await this.loadExclusions(this.root))
-      : { status: 'missing' }
+    const inspection = await this.lookup(name)
     if (inspection.status !== 'visible') throw new XsidianError(`File is not available: ${path}`)
 
     const handle = await open(inspection.realPath, 'r')
@@ -124,6 +127,15 @@ export class GitProject implements Project {
     } finally {
       await handle.close()
     }
+  }
+
+  private nameOf(path: string): string {
+    return relative(this.root, resolve(this.root, path))
+  }
+
+  private async lookup(name: string): Promise<Inspection> {
+    const files = await this.gitFiles()
+    return files.has(name) ? this.inspect(name, files, await this.loadExclusions(this.root)) : { status: 'missing' }
   }
 
   private async scan() {
@@ -164,7 +176,8 @@ export class GitProject implements Project {
   /** Tracked and untracked files that Git does not ignore. */
   private async gitFiles(): Promise<Set<string>> {
     const output = await this.git(['ls-files', '-z', '--cached', '--others', '--exclude-standard'])
-    return new Set(output.split('\0').filter(Boolean))
+    // xsidian never reads back what it wrote, even if Git does not ignore it.
+    return new Set(output.split('\0').filter((path) => path && !path.startsWith(`${DATA_FOLDER}/`)))
   }
 
   private async git(args: string[], { noMatchExitCode }: { noMatchExitCode?: number } = {}): Promise<string> {

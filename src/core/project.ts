@@ -4,6 +4,8 @@ export interface Project {
   list(): Promise<FileListing>
   search(text: string): Promise<SearchResult>
   read(path: string): Promise<FileContent>
+  /** True only for a file that list, search and read would show. */
+  exists(path: string): Promise<boolean>
 }
 
 export interface FileListing {

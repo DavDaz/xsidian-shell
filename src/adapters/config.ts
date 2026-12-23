@@ -61,9 +61,9 @@ export interface ModelFlags {
 }
 
 /** A terminal flag wins over the config file, which wins over the default. */
-export function resolveModel(config: Config, flags: ModelFlags) {
+export function resolveModel(config: Config, flags: ModelFlags, phase: keyof Config['models'] = 'classify') {
   return {
-    model: flags.model ?? config.models.classify,
+    model: flags.model ?? config.models[phase],
     region: flags.region ?? config.aws.region,
     profile: flags.profile ?? config.aws.profile,
   }

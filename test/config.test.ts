@@ -43,6 +43,14 @@ test('a flag wins over the file, which wins over the default', async () => {
   })
 })
 
+test('each phase uses its own model', async () => {
+  const { config } = await loadConfig(directoryWith('{"models":{"classify":"small","review":"big"}}'))
+
+  expect(resolveModel(config, {}).model).toBe('small')
+  expect(resolveModel(config, {}, 'review').model).toBe('big')
+  expect(resolveModel(config, { model: 'flag' }, 'review').model).toBe('flag')
+})
+
 test('excludes tool folders by default, and the file can replace the list', async () => {
   expect((await loadConfig(tempDirectory())).config.exclude).toEqual(['.agents', '.claude', '.engram', '.codegraph'])
   expect((await loadConfig(directoryWith('{"exclude":[]}'))).config.exclude).toEqual([])

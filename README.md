@@ -2,7 +2,7 @@
 
 A minimal development agent for the terminal. It reads your code, proposes options and changes nothing until you decide.
 
-> **Status: in development (phase 2 done).** Today `xsidian ping`, `xsidian doctor` and the classification of a request work. The rest of this README describes what comes next; see the [roadmap](#roadmap).
+> **Status: in development (phase 3 being tested).** Today `xsidian ping`, `xsidian doctor` and the classification and review of a request work. The rest of this README describes what comes next; see the [roadmap](#roadmap).
 
 ```bash
 xsidian "add a budgets screen"
@@ -47,12 +47,12 @@ The executable needs neither Bun nor Node on the machine where it runs.
 ## Commands available today
 
 ```bash
-xsidian "add a budgets screen"   # shows the area, the focuses and the tokens, then exits
+xsidian "add a budgets screen"   # classifies, reviews the code, saves the findings and exits
 xsidian doctor    # checks Git, the configuration and the visible files; calls no model
 xsidian ping --profile <profile> --region <region> --model <model-id>
 ```
 
-A request goes in quotes and has at least two words. It sends the request and the list of file names to Amazon Bedrock.
+A request goes in quotes and has at least two words. It sends the request, the list of file names and the content the reviewers read to Amazon Bedrock. One reviewer runs per focus, up to 3 in parallel. What they found is saved in `.xsidian/tasks/<id>/findings.json`; a cited file that does not exist is marked.
 
 `ping` checks the connection with Bedrock and spends tokens from your account. Its three options are optional.
 
@@ -95,7 +95,9 @@ Every field is optional. Unknown fields are rejected.
 
 A terminal option wins over this file, which wins over the default. Never put credentials here.
 
-## Generated files (from phase 3)
+## Generated files
+
+`proposals.json` and `task.md` arrive in phases 4 and 5.
 
 ```
 .xsidian/tasks/<id>/

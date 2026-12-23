@@ -2,6 +2,8 @@
 import { Agent, BedrockModel, type ToolList } from '@strands-agents/sdk'
 import type { z } from 'zod'
 import type { AgentRequest, AgentResponse, AgentRunner, Tokens } from '../../core/agent-runner.ts'
+import type { Project } from '../../core/project.ts'
+import { createTools } from './tools.ts'
 
 export interface ModelOptions {
   model: string
@@ -12,8 +14,8 @@ export interface ModelOptions {
 type StrandsRequest<T extends z.ZodType> = AgentRequest<T> & ModelOptions & { tools?: ToolList }
 
 /** The AgentRunner that phases use, bound to one Bedrock model. */
-export function createStrandsRunner(options: ModelOptions): AgentRunner {
-  return { run: (request) => runAgent({ ...request, ...options }) }
+export function createStrandsRunner(options: ModelOptions, project: Project): AgentRunner {
+  return { run: (request) => runAgent({ ...request, ...options, tools: createTools(request.access ?? 'none', project) }) }
 }
 
 /** Input is derived from the total, because some models report cached tokens outside inputTokens. */

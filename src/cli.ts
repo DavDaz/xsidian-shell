@@ -4,7 +4,9 @@ import { z } from 'zod'
 import { parseCommand } from './adapters/arguments.ts'
 import { loadConfig, resolveModel, type ModelFlags } from './adapters/config.ts'
 import { GitProject } from './adapters/git-project.ts'
+import { formatReport } from './adapters/report.ts'
 import { createStrandsRunner, runAgent } from './adapters/strands/agent.ts'
+import { saveFindings } from './adapters/task-store.ts'
 import { createAddTool } from './adapters/strands/example-tool.ts'
 import { runDoctor } from './core/doctor.ts'
 import { XsidianError } from './core/errors.ts'
@@ -20,7 +22,8 @@ Usage:
   xsidian --version
 
 doctor checks Git, the configuration and the visible files. It does not call a model.
-A request calls Bedrock: today it classifies the request and exits.
+A request calls Bedrock: it classifies the request, reviews the code and saves
+what it found in .xsidian/. It does not change your code.
 ping calls Bedrock once to check the connection.
 Both send data to your AWS account and spend its tokens.`
 
@@ -51,13 +54,21 @@ async function configRoot(): Promise<string> {
 async function request(text: string, flags: ModelFlags) {
   const project = await openProject()
   const { config } = await loadConfig(project.root)
-  const runner = createStrandsRunner(resolveModel(config, flags))
 
-  const { classification, tokens } = await runFlow({ project, runner }, text)
+  const { classification, reviews, tokens, findingsPath } = await runFlow(
+    {
+      project,
+      classifier: createStrandsRunner(resolveModel(config, flags, 'classify'), project),
+      reviewer: createStrandsRunner(resolveModel(config, flags, 'review'), project),
+      reviewTurns: config.limits.reviewTurns,
+      saveFindings: (findings) => saveFindings(project.root, findings),
+    },
+    text,
+  )
 
-  console.log(`Area:    ${classification.area}`)
-  console.log(`Focuses: ${classification.focuses.map((focus, index) => `${index + 1}. ${focus}`).join('\n         ')}`)
-  console.log(`Tokens:  ${tokens.input} input, ${tokens.output} output, ${tokens.total} total`)
+  console.log(formatReport(classification.area, reviews))
+  console.log(`\nTokens:   ${tokens.input} input, ${tokens.output} output, ${tokens.total} total`)
+  console.log(`Findings: ${findingsPath}`)
 }
 
 async function ping(flags: ModelFlags) {

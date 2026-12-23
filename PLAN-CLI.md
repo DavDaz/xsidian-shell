@@ -72,8 +72,8 @@ Configuration, `GitProject` (list, search, read) and `xsidian doctor`.
 ### Phase 3: review
 One reviewer first, then up to 3 in parallel. The project operations become Strands tools here. Saves `findings.json`.
 
-- [ ] The CLI, not the model, checks that cited files exist.
-- [ ] If a reviewer fails, the others continue and the failure is shown. If all fail, the flow stops.
+- [x] The CLI, not the model, checks that cited files exist.
+- [x] If a reviewer fails, the others continue and the failure is shown. If all fail, the flow stops.
 
 ### Phase 4: propose and choose
 3 options; choose one, ask for changes or cancel. Saves `proposals.json`.

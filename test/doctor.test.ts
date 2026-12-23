@@ -9,6 +9,7 @@ const project: Project = {
   list: async () => ({ files: ['a.ts'], total: 1, hidden: 2, excluded: 3, truncated: false }),
   search: async () => ({ matches: [], truncated: false }),
   read: async (path) => ({ path, text: '', truncated: false }),
+  exists: async () => true,
 }
 
 test('reports every check', async () => {
