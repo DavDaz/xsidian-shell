@@ -1,11 +1,26 @@
 import { expect, test } from 'bun:test'
 import { readFileSync, readdirSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join, resolve, sep } from 'node:path'
 
 const CORE = join(import.meta.dir, '../src/core')
 
 // core/ may import its own files and zod. Everything else arrives as a parameter.
-const ALLOWED_IMPORT = /^(\.\/.*|zod)$/
+function isAllowed(specifier: string, file: string): boolean {
+  if (specifier === 'zod') return true
+  return specifier.startsWith('.') && resolve(CORE, dirname(file), specifier).startsWith(CORE + sep)
+}
+
+test.each([
+  ['./errors.ts', 'flow.ts', true],
+  ['../schemas.ts', 'phases/classify.ts', true],
+  ['zod', 'schemas.ts', true],
+  ['../adapters/config.ts', 'flow.ts', false],
+  ['../../adapters/config.ts', 'phases/classify.ts', false],
+  ['../core-other/x.ts', 'flow.ts', false],
+  ['node:fs', 'flow.ts', false],
+])('import %s from %s is allowed: %p', (specifier, file, allowed) => {
+  expect(isAllowed(specifier, file)).toBe(allowed)
+})
 
 test('core does not depend on adapters, Strands, disk or terminal', () => {
   const transpiler = new Bun.Transpiler({ loader: 'ts' })
@@ -21,7 +36,7 @@ test('core does not depend on adapters, Strands, disk or terminal', () => {
     ]
     const globals = [...source.matchAll(/\b(process|Bun|console)\./g)].map((found) => found[1]!)
 
-    return [...specifiers.filter((path) => !ALLOWED_IMPORT.test(path)), ...globals].map((use) => `${file}: ${use}`)
+    return [...specifiers.filter((path) => !isAllowed(path, file)), ...globals].map((use) => `${file}: ${use}`)
   })
 
   expect(violations).toEqual([])

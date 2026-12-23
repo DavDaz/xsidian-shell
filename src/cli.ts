@@ -1,27 +1,36 @@
 #!/usr/bin/env bun
 import { parseArgs } from 'node:util'
 import { z } from 'zod'
+import { parseCommand } from './adapters/arguments.ts'
 import { loadConfig, resolveModel, type ModelFlags } from './adapters/config.ts'
 import { GitProject } from './adapters/git-project.ts'
-import { runAgent } from './adapters/strands/agent.ts'
+import { createStrandsRunner, runAgent } from './adapters/strands/agent.ts'
 import { createAddTool } from './adapters/strands/example-tool.ts'
 import { runDoctor } from './core/doctor.ts'
 import { XsidianError } from './core/errors.ts'
+import { runFlow } from './core/flow.ts'
 import pkg from '../package.json'
 
 const HELP = `xsidian ${pkg.version}
 
 Usage:
+  xsidian "<request>" [--model <id>] [--region <region>] [--profile <profile>]
   xsidian doctor
   xsidian ping [--model <id>] [--region <region>] [--profile <profile>]
   xsidian --version
 
 doctor checks Git, the configuration and the visible files. It does not call a model.
-ping calls Bedrock once and spends tokens from your account.`
+A request calls Bedrock: today it classifies the request and exits.
+ping calls Bedrock once to check the connection.
+Both send data to your AWS account and spend its tokens.`
+
+function openProject() {
+  return GitProject.open(process.cwd(), async (root) => (await loadConfig(root)).config.exclude)
+}
 
 async function doctor() {
   const checks = await runDoctor({
-    openProject: () => GitProject.open(process.cwd(), async (root) => (await loadConfig(root)).config.exclude),
+    openProject,
     findConfig: async (root) => (await loadConfig(root)).path,
   })
 
@@ -37,6 +46,18 @@ async function configRoot(): Promise<string> {
     if (error instanceof XsidianError) return process.cwd()
     throw error
   }
+}
+
+async function request(text: string, flags: ModelFlags) {
+  const project = await openProject()
+  const { config } = await loadConfig(project.root)
+  const runner = createStrandsRunner(resolveModel(config, flags))
+
+  const { classification, tokens } = await runFlow({ project, runner }, text)
+
+  console.log(`Area:    ${classification.area}`)
+  console.log(`Focuses: ${classification.focuses.map((focus, index) => `${index + 1}. ${focus}`).join('\n         ')}`)
+  console.log(`Tokens:  ${tokens.input} input, ${tokens.output} output, ${tokens.total} total`)
 }
 
 async function ping(flags: ModelFlags) {
@@ -70,14 +91,15 @@ async function main() {
       help: { type: 'boolean', short: 'h' },
     },
   })
-  const [command] = positionals
+  const command = parseCommand(positionals)
 
   if (values.version) return console.log(pkg.version)
-  if (values.help || command === undefined) return console.log(HELP)
-  if (command === 'doctor') return doctor()
-  if (command === 'ping') return ping(values)
+  if (values.help || command.name === 'help') return console.log(HELP)
+  if (command.name === 'doctor') return doctor()
+  if (command.name === 'ping') return ping(values)
+  if (command.name === 'request') return request(command.request, values)
 
-  console.error(`Unknown command: ${command}\n\n${HELP}`)
+  console.error(`Unknown command: ${command.input}\nA request goes in quotes: xsidian "add a budgets screen"\n\n${HELP}`)
   process.exitCode = 1
 }
 

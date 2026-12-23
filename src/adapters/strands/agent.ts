@@ -1,6 +1,7 @@
 // The only module that creates Strands agents and Bedrock models.
 import { Agent, BedrockModel, type ToolList } from '@strands-agents/sdk'
 import type { z } from 'zod'
+import type { AgentRequest, AgentResponse, AgentRunner, Tokens } from '../../core/agent-runner.ts'
 
 export interface ModelOptions {
   model: string
@@ -8,21 +9,23 @@ export interface ModelOptions {
   profile?: string
 }
 
-export interface AgentRequest<T extends z.ZodType> extends ModelOptions {
-  instructions: string
-  prompt: string
-  schema: T
-  tools?: ToolList
-  maxTurns: number
+type StrandsRequest<T extends z.ZodType> = AgentRequest<T> & ModelOptions & { tools?: ToolList }
+
+/** The AgentRunner that phases use, bound to one Bedrock model. */
+export function createStrandsRunner(options: ModelOptions): AgentRunner {
+  return { run: (request) => runAgent({ ...request, ...options }) }
 }
 
-export interface AgentResponse<T> {
-  data: T
-  tokens: { input: number; output: number; total: number }
+/** Input is derived from the total, because some models report cached tokens outside inputTokens. */
+export function countTokens(usage: { outputTokens: number; totalTokens: number } | undefined): Tokens {
+  const output = usage?.outputTokens ?? 0
+  const total = usage?.totalTokens ?? 0
+
+  return { input: total - output, output, total }
 }
 
 /** Runs one phase on a fresh agent and returns schema-validated data. */
-export async function runAgent<T extends z.ZodType>(request: AgentRequest<T>): Promise<AgentResponse<z.infer<T>>> {
+export async function runAgent<T extends z.ZodType>(request: StrandsRequest<T>): Promise<AgentResponse<z.infer<T>>> {
   const { model, region, profile } = request
 
   const agent = new Agent({
@@ -47,14 +50,8 @@ export async function runAgent<T extends z.ZodType>(request: AgentRequest<T>): P
     throw new Error(`The model returned no structured output (stopReason: ${result.stopReason})`)
   }
 
-  const usage = result.metrics?.accumulatedUsage
-
   return {
     data: request.schema.parse(result.structuredOutput),
-    tokens: {
-      input: usage?.inputTokens ?? 0,
-      output: usage?.outputTokens ?? 0,
-      total: usage?.totalTokens ?? 0,
-    },
+    tokens: countTokens(result.metrics?.accumulatedUsage),
   }
 }

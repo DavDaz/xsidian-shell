@@ -2,7 +2,7 @@
 
 A minimal development agent for the terminal. It reads your code, proposes options and changes nothing until you decide.
 
-> **Status: in development (phase 1 done).** Today `xsidian ping` and `xsidian doctor` work. The rest of this README describes what comes next; see the [roadmap](#roadmap).
+> **Status: in development (phase 2 done).** Today `xsidian ping`, `xsidian doctor` and the classification of a request work. The rest of this README describes what comes next; see the [roadmap](#roadmap).
 
 ```bash
 xsidian "add a budgets screen"
@@ -47,13 +47,16 @@ The executable needs neither Bun nor Node on the machine where it runs.
 ## Commands available today
 
 ```bash
+xsidian "add a budgets screen"   # shows the area, the focuses and the tokens, then exits
 xsidian doctor    # checks Git, the configuration and the visible files; calls no model
 xsidian ping --profile <profile> --region <region> --model <model-id>
 ```
 
+A request goes in quotes and has at least two words. It sends the request and the list of file names to Amazon Bedrock.
+
 `ping` checks the connection with Bedrock and spends tokens from your account. Its three options are optional.
 
-## Usage (from phase 2)
+## Usage
 
 1. Optionally, create `xsidian.config.json` at the root of your project.
 2. Add `.xsidian/` to that project's `.gitignore`.
@@ -113,7 +116,8 @@ A terminal option wins over this file, which wins over the default. Never put cr
 
 - [x] **Phase 0:** an executable that talks to Bedrock.
 - [x] **Phase 1:** configuration, safe project reading and `doctor`.
-- [ ] **Phases 2 to 4:** classify, review and propose.
+- [x] **Phase 2:** classify a request.
+- [ ] **Phases 3 and 4:** review and propose.
 - [ ] **Phase 5:** an approved `task.md`, the first useful version.
 - [ ] **Phases 6 and 7:** implement on a new branch and verify, with 3 attempts at most.
 - [ ] **Phase 8:** an HTML canvas for screens.

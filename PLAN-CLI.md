@@ -64,10 +64,10 @@ Configuration, `GitProject` (list, search, read) and `xsidian doctor`.
 - [x] `doctor` works on the trial project and leaves `git status` unchanged.
 - [x] Tests block `../`, symlinks leading outside, `.env*` and keys.
 
-### Phase 2: classify
+### Phase 2: classify (done)
 `xsidian "request"` shows the area, the focuses and the tokens, then exits.
 
-- [ ] It classifies 5 real requests well.
+- [x] It classifies 5 real requests well.
 
 ### Phase 3: review
 One reviewer first, then up to 3 in parallel. The project operations become Strands tools here. Saves `findings.json`.
