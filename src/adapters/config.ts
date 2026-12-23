@@ -1,0 +1,68 @@
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { z } from 'zod'
+import { XsidianError } from '../core/errors.ts'
+
+export const CONFIG_FILE = 'xsidian.config.json'
+export const DEFAULT_MODEL = 'global.amazon.ergo-1.0'
+
+const text = z.string().min(1)
+const model = text.default(DEFAULT_MODEL)
+const turns = (fallback: number) => z.number().int().positive().default(fallback)
+
+// Strict objects: a typo or a pasted credential is reported instead of ignored.
+const Config = z.strictObject({
+  aws: z.strictObject({ region: text.optional(), profile: text.optional() }).prefault({}),
+  models: z.strictObject({ classify: model, review: model, propose: model, work: model }).prefault({}),
+  verify: z.array(text).default([]),
+  limits: z
+    .strictObject({ reviewTurns: turns(15), proposeTurns: turns(15), workTurns: turns(40) })
+    .prefault({}),
+})
+
+export type Config = z.infer<typeof Config>
+
+export interface LoadedConfig {
+  config: Config
+  /** Undefined when the project has no config file and defaults apply. */
+  path: string | undefined
+}
+
+export async function loadConfig(root: string): Promise<LoadedConfig> {
+  const path = join(root, CONFIG_FILE)
+
+  let source: string
+  try {
+    source = await readFile(path, 'utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { config: Config.parse({}), path: undefined }
+    throw new XsidianError(`Cannot read ${path}: ${(error as Error).message}`)
+  }
+
+  let json: unknown
+  try {
+    json = JSON.parse(source)
+  } catch {
+    throw new XsidianError(`${path} is not valid JSON`)
+  }
+
+  const result = Config.safeParse(json)
+  if (!result.success) throw new XsidianError(`Invalid ${path}:\n${z.prettifyError(result.error)}`)
+
+  return { config: result.data, path }
+}
+
+export interface ModelFlags {
+  model?: string
+  region?: string
+  profile?: string
+}
+
+/** A terminal flag wins over the config file, which wins over the default. */
+export function resolveModel(config: Config, flags: ModelFlags) {
+  return {
+    model: flags.model ?? config.models.classify,
+    region: flags.region ?? config.aws.region,
+    profile: flags.profile ?? config.aws.profile,
+  }
+}

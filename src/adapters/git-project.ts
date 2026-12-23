@@ -1,0 +1,167 @@
+import { execFile } from 'node:child_process'
+import { open, realpath, stat } from 'node:fs/promises'
+import { isAbsolute, relative, resolve, sep } from 'node:path'
+import { promisify } from 'node:util'
+import { XsidianError } from '../core/errors.ts'
+import type { FileContent, FileListing, Project, SearchResult } from '../core/project.ts'
+
+const run = promisify(execFile)
+
+const MAX_FILES = 2000
+const MAX_MATCHES = 200
+const MAX_MATCH_LENGTH = 500
+const MAX_FILE_BYTES = 100_000
+const MAX_GIT_OUTPUT = 64 * 1024 * 1024
+
+/** Files that may hold secrets. Applies to list, search and read, even when tracked by Git. */
+const SENSITIVE = [
+  /(^|\/)\.env/,
+  /\.env$/,
+  /(^|\/)\.(ssh|aws|gnupg)\//,
+  /(^|\/)id_(rsa|dsa|ecdsa|ed25519)[^/]*$/,
+  /\.(pem|key|p12|pfx|jks|keystore)$/,
+  /(^|\/)\.(npmrc|netrc|pypirc|git-credentials|htpasswd)$/,
+  /(^|\/)(credentials|secrets)(\.(json|ya?ml|toml|ini|txt))?$/,
+  /(^|\/)service[-_]?account[^/]*\.json$/,
+]
+
+export function isSensitive(path: string): boolean {
+  const lower = path.toLowerCase()
+  return SENSITIVE.some((pattern) => pattern.test(lower))
+}
+
+type Inspection = { status: 'visible'; realPath: string } | { status: 'hidden' | 'missing' }
+
+export class GitProject implements Project {
+  private constructor(readonly root: string) {}
+
+  static async open(directory: string): Promise<GitProject> {
+    try {
+      const { stdout } = await run('git', ['rev-parse', '--show-toplevel'], { cwd: directory })
+      return new GitProject(await realpath(stdout.replace(/\n$/, '')))
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new XsidianError('Git is not installed')
+      throw new XsidianError(`${directory} is not inside a Git repository`)
+    }
+  }
+
+  async list(): Promise<FileListing> {
+    const { visible, hidden } = await this.scan()
+    return {
+      files: visible.slice(0, MAX_FILES),
+      total: visible.length,
+      hidden,
+      truncated: visible.length > MAX_FILES,
+    }
+  }
+
+  async search(text: string): Promise<SearchResult> {
+    if (!text) throw new XsidianError('The search text is empty')
+
+    const { visible } = await this.scan()
+    const allowed = new Set(visible)
+    const output = await this.git(
+      ['grep', '-z', '-n', '-I', '-F', '--untracked', '--no-color', '--no-column', '--no-recurse-submodules', '-e', text],
+      { noMatchExitCode: 1 },
+    )
+
+    const matches: SearchResult['matches'] = []
+    let truncated = false
+
+    // Each record is `path NUL line NUL content LF`.
+    for (const [, path = '', line, content = ''] of output.matchAll(/([^\0]+)\0(\d+)\0([^\n]*)\n/g)) {
+      if (!allowed.has(path)) continue
+      if (matches.length === MAX_MATCHES) {
+        truncated = true
+        break
+      }
+      truncated ||= content.length > MAX_MATCH_LENGTH
+      matches.push({ path, line: Number(line), text: content.slice(0, MAX_MATCH_LENGTH) })
+    }
+
+    return { matches, truncated }
+  }
+
+  async read(path: string): Promise<FileContent> {
+    const name = relative(this.root, resolve(this.root, path))
+    if (isOutside(name)) throw new XsidianError(`Path is outside the project: ${path}`)
+
+    const files = await this.gitFiles()
+    const inspection: Inspection = files.has(name) ? await this.inspect(name, files) : { status: 'missing' }
+    if (inspection.status !== 'visible') throw new XsidianError(`File is not available: ${path}`)
+
+    const handle = await open(inspection.realPath, 'r')
+    try {
+      const buffer = Buffer.alloc(MAX_FILE_BYTES + 1)
+      let length = 0
+      while (length < buffer.length) {
+        const { bytesRead } = await handle.read(buffer, length, buffer.length - length, length)
+        if (bytesRead === 0) break
+        length += bytesRead
+      }
+
+      const bytes = buffer.subarray(0, Math.min(length, MAX_FILE_BYTES))
+      if (bytes.includes(0)) throw new XsidianError(`Binary file: ${path}`)
+
+      return { path: name, text: bytes.toString('utf8'), truncated: length > MAX_FILE_BYTES }
+    } finally {
+      await handle.close()
+    }
+  }
+
+  private async scan() {
+    const files = await this.gitFiles()
+    const inspections = await Promise.all(
+      [...files].map(async (name) => ({ name, status: (await this.inspect(name, files)).status })),
+    )
+
+    return {
+      visible: inspections.filter((file) => file.status === 'visible').map((file) => file.name),
+      hidden: inspections.filter((file) => file.status === 'hidden').length,
+    }
+  }
+
+  /**
+   * A file is visible when neither its name nor its symlink target is sensitive, and the
+   * target is itself a project file. That keeps links away from `.git/` and ignored files.
+   */
+  private async inspect(name: string, files: Set<string>): Promise<Inspection> {
+    let realPath: string
+    try {
+      realPath = await realpath(resolve(this.root, name))
+      if (!(await stat(realPath)).isFile()) return { status: 'missing' }
+    } catch {
+      return { status: 'missing' }
+    }
+
+    const target = relative(this.root, realPath)
+    const safe = !isSensitive(name) && !isSensitive(target) && files.has(target)
+    return safe ? { status: 'visible', realPath } : { status: 'hidden' }
+  }
+
+  /** Tracked and untracked files that Git does not ignore. */
+  private async gitFiles(): Promise<Set<string>> {
+    const output = await this.git(['ls-files', '-z', '--cached', '--others', '--exclude-standard'])
+    return new Set(output.split('\0').filter(Boolean))
+  }
+
+  private async git(args: string[], { noMatchExitCode }: { noMatchExitCode?: number } = {}): Promise<string> {
+    try {
+      // fsmonitor is a repository setting that can run an arbitrary command.
+      const { stdout } = await run('git', ['-c', 'core.fsmonitor=false', ...args], {
+        cwd: this.root,
+        maxBuffer: MAX_GIT_OUTPUT,
+      })
+      return stdout
+    } catch (error) {
+      const { code, stderr } = error as { code?: number | string; stderr?: string }
+      if (noMatchExitCode !== undefined && code === noMatchExitCode) return ''
+      if (code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') throw new XsidianError('Too many results, narrow the search')
+      throw new XsidianError(`git ${args[0]} failed: ${stderr?.trim() || (error as Error).message}`)
+    }
+  }
+}
+
+function isOutside(path: string): boolean {
+  return path === '..' || path.startsWith(`..${sep}`) || isAbsolute(path)
+}

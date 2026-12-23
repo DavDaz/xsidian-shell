@@ -1,241 +1,236 @@
-# CLI de desarrollo propio: plan para Claude Code
+# xsidian: development plan
 
-Nombre provisional: `bolsillo`. Se cambia en un solo lugar.
+## Instructions for the coding agent
 
-## Instrucciones para Claude Code
+1. Work **one phase at a time**. Wait for approval before starting each one.
+2. This CLI lives in its own repository. The trial project is only the first project it will be used on.
+3. At the end of each phase, stop and show how to test it.
+4. If the Strands API does not match this document, the installed types in `node_modules/@strands-agents` win. Report the difference.
+5. Do not add anything from the "Out of scope" list.
+6. Everything is in English: folders, files, code, commands, configuration, output, prompts, tests and documents.
 
-1. Lee todo el documento y propón un plan **solo para la etapa 1**. No escribas código hasta que yo lo apruebe.
-2. Este CLI vive en su propio repositorio. El proyecto de prueba es solo el primer proyecto donde lo voy a usar.
-3. Haz una etapa a la vez. Al terminar cada una, detente y muéstrame cómo probarla.
-4. Si la API de Strands no coincide con este documento, mandan los tipos instalados en `node_modules/@strands-agents`. Avísame de la diferencia.
-5. No agregues nada de la lista "Fuera de alcance".
+## What it is
 
-## Qué quiero
-
-Un CLI mínimo, inspirado en el flujo de gentle-shell, que pueda llevar a cualquier máquina y hacer crecer a mi gusto. Para trabajo pesado ya uso gentle-shell y Claude Code; este no los reemplaza.
-
-```
-bolsillo "agregar una pantalla de presupuestos"
-```
-
-**Principio central: el flujo lo controla el código, no el prompt.** Las fases, los permisos, los límites y las aprobaciones son TypeScript normal. El modelo solo trabaja dentro de cada fase.
-
-## El flujo
+A minimal CLI, inspired by the gentle-shell flow, that can be carried to any machine and grown over time. gentle-shell and Claude Code remain the tools for heavy work.
 
 ```
-pedido
-  → 1. CLASIFICAR   ¿frontend, backend o ambos? ¿qué hay que revisar?
-  → 2. REVISAR      1 reviewer, o hasta 3 en paralelo si hay varios focos
-  → 3. PROPONER     3 opciones distintas
-  → [YO ELIJO]      1, 2, 3, pedir cambios o cancelar
-  → 4. TAREA        se escribe tarea.md con lo que se va a hacer
-  → [YO APRUEBO]
-  → 5. WORKER       implementa tarea.md
-  → 6. VERIFICAR    el CLI corre los comandos del proyecto; máximo 3 intentos
-  → resumen y diff; el commit lo hago yo
+xsidian "add a budgets screen"
 ```
 
-"Revisar" significa entender el código existente antes de proponer. No es un code review del resultado.
+**Core principle: code controls the flow, not the prompt.** Phases, permissions, limits and approvals are plain TypeScript. The model only works inside each phase.
 
-| Fase | Recibe | Devuelve | Puede |
+## The flow
+
+```
+request
+  → 1. CLASSIFY   frontend, backend or both? what must be reviewed?
+  → 2. REVIEW     1 reviewer, or up to 3 in parallel with several focuses
+  → 3. PROPOSE    3 different options
+  → [I CHOOSE]    1, 2, 3, ask for changes or cancel
+  → 4. TASK       task.md states what will be done
+  → [I APPROVE]
+  → 5. WORKER     implements task.md
+  → 6. VERIFY     the CLI runs the project's commands; 3 attempts at most
+  → summary and diff; I make the commit
+```
+
+"Review" means understanding the existing code before proposing. It is not a code review of the result.
+
+| Phase | Receives | Returns | May |
 |---|---|---|---|
-| Clasificar | Pedido y lista de archivos | `Clasificacion` | Nada, sin herramientas |
-| Revisar | Pedido y un foco | `Hallazgo` | Listar, buscar y leer |
-| Proponer | Pedido y hallazgos | `Propuestas` | Listar, buscar y leer |
-| Tarea | Opción elegida y hallazgos | `tarea.md` | Nada; el CLI escribe el archivo |
-| Worker | Solo `tarea.md` | Cambios en el proyecto | Leer y editar; shell con mi aprobación |
-| Verificar | Comandos de la configuración | Pasa o falla, con la salida | No usa modelo |
+| Classify | Request and file list | `Classification` | Nothing, no tools |
+| Review | Request and one focus | `Finding` | List, search, read |
+| Propose | Request and findings | `Proposals` | List, search, read |
+| Task | Chosen option and findings | `task.md` | Nothing; the CLI writes the file |
+| Worker | Only `task.md` | Project changes | Read and edit; shell with approval |
+| Verify | Configured commands | Pass or fail, with output | Uses no model |
 
-Cada fase usa un agente nuevo con contexto limpio. Entre fases solo pasan datos validados con Zod, nunca la conversación completa.
+Each phase uses a new agent with a clean context. Only Zod-validated data passes between phases, never the whole conversation.
 
-## Etapas
+## Phases
 
-### Etapa 1: revisar y proponer (empezar aquí)
+Each one ends with something that can be tested and adjusted.
 
-Fases 1 a 4. No modifica el código del proyecto, así que puedo probarla sin riesgo en el proyecto de prueba.
+### Phase 0: check the foundation (done)
+A minimal executable that calls Bedrock: an example tool, structured output and token counts (`xsidian ping`).
 
-Está lista cuando:
+- [x] The executable responds using my AWS profile and shows the tokens.
+- [x] It does not load the `.env` or `bunfig.toml` of the project where it runs.
 
-- [ ] `bolsillo "..."` clasifica, revisa, muestra 3 opciones y me deja elegir, pedir cambios o cancelar.
-- [ ] Con un solo foco lanza un reviewer; con varios, hasta 3 en paralelo. Si uno falla, los demás continúan y el fallo se me muestra.
-- [ ] Cada hallazgo cita archivos que existen. El CLI lo comprueba, no el modelo.
-- [ ] Las 3 opciones difieren en el enfoque, no solo en detalles.
-- [ ] Al elegir se genera `tarea.md`, que puedo editar a mano.
-- [ ] `git status` del proyecto queda igual que antes, salvo `.bolsillo/`.
-- [ ] Al terminar muestra los tokens usados por fase.
-- [ ] Hay tests de todo el flujo con un modelo falso, sin gastar tokens.
+### Phase 1: read a project, without a model
+Configuration, `GitProject` (list, search, read) and `xsidian doctor`.
 
-**Antes de seguir:** la uso con 3 pedidos reales. Si las propuestas no me sirven, se ajustan aquí y no se pasa a la etapa 2.
+- [ ] `doctor` works on the trial project and leaves `git status` unchanged.
+- [x] Tests block `../`, symlinks leading outside, `.env*` and keys.
 
-### Etapa 2: worker y verificación
+### Phase 2: classify
+`xsidian "request"` shows the area, the focuses and the tokens, then exits.
 
-- [ ] `bolsillo trabajar <tarea>` ejecuta una `tarea.md` aprobada.
-- [ ] Se niega a empezar si hay cambios sin commit, y trabaja en una rama nueva.
-- [ ] Editar dentro del proyecto es libre. Cada comando de shell me pide aprobación.
-- [ ] Después del worker, el CLI corre los comandos de verificación. Si fallan, le devuelve la salida, con 3 intentos como máximo.
-- [ ] Si se agotan los intentos, se detiene y me deja la rama y el error. No declara éxito.
-- [ ] Nunca hace commit, push ni borra ramas.
+- [ ] It classifies 5 real requests well.
 
-### Etapa 3: canvas para frontend
+### Phase 3: review
+One reviewer first, then up to 3 in parallel. The project operations become Strands tools here. Saves `findings.json`.
 
-Solo cuando la clasificación sea frontend. Va entre "Proponer" y "Yo elijo":
+- [ ] The CLI, not the model, checks that cited files exist.
+- [ ] If a reviewer fails, the others continue and the failure is shown. If all fail, the flow stops.
 
-1. Captura la página actual con Playwright, desde una URL local configurada.
-2. Genera 3 archivos HTML autónomos con los colores, tipografías y componentes reales del proyecto.
-3. Abre una página con las 3 versiones y elijo una en la terminal.
-4. El HTML elegido se adjunta a `tarea.md` como referencia visual. El worker lo recrea con los componentes del proyecto, no lo copia.
+### Phase 4: propose and choose
+3 options; choose one, ask for changes or cancel. Saves `proposals.json`.
 
-Por eso `Propuestas` ya tiene 3 opciones desde la etapa 1: el canvas solo cambia cómo se muestran.
+- [ ] The options differ in approach, not only in details.
+- [ ] "Ask for changes" regenerates the options from the same findings, 3 rounds at most.
+- [ ] The CLI marks which files of each option exist and which would be new.
 
-### Fuera de alcance por ahora
+### Phase 5: task.md, first useful version
+Writes `task.md`, which I can edit and approve. Builds for the platforms I use.
 
-Interfaz de terminal elaborada, memoria entre sesiones, MCP, skills, subagentes creados por el modelo, chat libre, binario único y despliegue en AWS.
+- [ ] Used with 3 real requests, `git status` changes only in `.xsidian/`.
 
-## Decisiones técnicas
+**Before going on:** if the proposals are not useful, adjust them here and do not start phase 6.
 
-- **Base:** TypeScript, Node 22 o superior, `@strands-agents/harness` y `@strands-agents/sdk`. Probado con 0.8.0 y 1.29.0. **Fijar versiones exactas**: el harness sigue en 0.x.
-- **Validación:** Zod 4.
-- **Terminal:** preguntas simples con una librería pequeña, como `@clack/prompts`.
-- **Tests:** Vitest.
-- **Distribución:** paquete npm con `bin`, para usarlo con `npx`.
+### Phase 6: worker
+`xsidian work <id>` runs an approved `task.md`.
+
+- [ ] It refuses to start with uncommitted changes and works on a new branch.
+- [ ] Editing inside the project is free. Every shell command asks for approval.
+- [ ] It never commits, pushes or deletes branches.
+
+### Phase 7: verify
+
+- [ ] After the worker, the CLI runs the verification commands. On failure it returns the output to the worker, 3 attempts at most.
+- [ ] When attempts run out it stops, keeps the branch and the error, and does not claim success.
+
+### Phase 8: canvas for frontend
+Only when the classification is frontend. It goes between "Propose" and "I choose":
+
+1. Capture the current page with Playwright, from a configured local URL.
+2. Generate 3 standalone HTML files with the project's real colors, fonts and components.
+3. Open a page with the 3 versions and choose one in the terminal.
+4. Attach the chosen HTML to `task.md` as a visual reference. The worker rebuilds it with the project's components instead of copying it.
+
+Plan it after using phase 7, because Playwright may not fit in the executable.
+
+### Out of scope for now
+
+Elaborate terminal UI, memory across sessions, MCP, skills, subagents created by the model, free chat and AWS deployment.
+
+## Technical decisions
+
+- **Base:** strict TypeScript and Bun 1.4. `@strands-agents/sdk` 1.29.0 pinned, **without the harness**: most of what it adds would have to be turned off, and its dependencies complicate the executable.
+- **Provider:** AWS Bedrock with `BedrockModel` and an AWS profile. Default model: `global.amazon.ergo-1.0`.
+- **Validation:** Zod 4.
+- **Terminal:** simple questions with a small library such as `@clack/prompts`.
+- **Tests:** `bun test`, with a fake model once phases call one.
+- **Distribution:** executable built with `bun build --compile`. The target machine needs Git, but neither Node nor Bun.
+
+## Architecture
 
 ```
 src/
-  cli.ts            argumentos y preguntas
-  flujo.ts          el orden de las fases, en un solo archivo legible
-  fases/            clasificar, revisar, proponer, tarea, trabajar, verificar
-  herramientas/     listar, buscar, leer, editar, escribir
-  esquemas.ts       contratos Zod
-  agente.ts         único lugar que llama a createHarness
-  config.ts
+  cli.ts              reads arguments, creates the adapters and connects them
+  core/               the rules of xsidian
+    project.ts        Project interface: list, search, read
+    doctor.ts         diagnostics
+    errors.ts         XsidianError: errors with a message for the user
+    flow.ts           (phase 2) phase order, readable in one file
+    schemas.ts        (phase 2) Zod contracts
+    agent-runner.ts   (phase 2) AgentRunner interface
+    phases/           (phase 2 on) one function per phase
+  adapters/           everything that touches the outside world
+    strands/          agent.ts, example-tool.ts; tools.ts (phase 3)
+    git-project.ts    GitProject class: Git, disk and safety
+    config.ts         reads and validates xsidian.config.json
+    terminal.ts       (phase 4) questions
 test/
-  modelo-falso.ts
 ```
 
-Solo `agente.ts` y `herramientas/` importan Strands. Así puedo cambiar de base sin reescribir el flujo.
+**The rule:** `core/` never imports `adapters/`, Strands, disk or terminal. It receives what it needs as a parameter. A test enforces it.
 
-### Contratos
+### SOLID
+
+| Principle | In xsidian |
+|---|---|
+| Single responsibility | One file per phase; `cli.ts` only wires things |
+| Open/closed | A new phase is a new file and one line in `flow.ts` |
+| Substitution | The fake model satisfies the same interface as the real one |
+| Interface segregation | `Project` only reads. Writing is another interface in phase 6, so a reviewer cannot edit |
+| Dependency inversion | Phases depend on interfaces, not on Strands or Git |
+
+### Patterns
+
+| Pattern | Purpose | Phase |
+|---|---|---|
+| Facade | `GitProject` hides Git, paths and safety rules | 1 |
+| Adapter | Strands behind the `AgentRunner` interface | 2 |
+| Factory | `createTools(access)` returns tools by permission: `none`, `read` or `write` | 3 |
+| Strategy | Show options in the terminal or on the canvas | 8 |
+
+Not used for now: Abstract Factory, Builder, Prototype and Singleton.
+
+### Against over-engineering
+
+1. An interface appears when it has two real implementations, the test fake included, or protects a safety boundary.
+2. Apply DRY at the third repetition.
+3. Classes only when there is state to protect. Phases are functions.
+4. No inheritance of our own (except `Error`), no dependency container, no empty folders.
+5. Each file is created in the phase that needs it.
+
+## Contracts (from phase 2)
 
 ```ts
-const Clasificacion = z.object({
-  area: z.enum(['frontend', 'backend', 'ambos']),
-  focos: z.array(z.string()).min(1).max(3), // un reviewer por foco
+const Classification = z.object({
+  area: z.enum(['frontend', 'backend', 'both']),
+  focuses: z.array(z.string()).min(1).max(3), // one reviewer per focus
 })
-const Hallazgo = z.object({
-  resumen: z.string(),
-  archivos: z.array(z.object({ ruta: z.string(), porque: z.string() })),
-  convenciones: z.array(z.string()), // patrones que hay que respetar
-  dudas: z.array(z.string()),
+const Finding = z.object({
+  summary: z.string(),
+  files: z.array(z.object({ path: z.string(), reason: z.string() })),
+  conventions: z.array(z.string()), // patterns that must be respected
+  questions: z.array(z.string()),
 })
-const Opcion = z.object({
-  titulo: z.string(),
-  enfoque: z.string(),
-  archivos: z.array(z.string()),
-  ventajas: z.array(z.string()),
-  desventajas: z.array(z.string()),
-  esfuerzo: z.enum(['bajo', 'medio', 'alto']),
+const Option = z.object({
+  title: z.string(),
+  approach: z.string(),
+  files: z.array(z.string()),
+  pros: z.array(z.string()),
+  cons: z.array(z.string()),
+  effort: z.enum(['low', 'medium', 'high']),
 })
-const Propuestas = z.object({
-  opciones: z.array(Opcion).length(3),
-  recomendada: z.number().int().min(1).max(3),
-  motivo: z.string(),
-})
-```
-
-`tarea.md` contiene: objetivo, opción elegida, archivos a tocar, convenciones, pasos, criterios de aceptación y qué no tocar.
-
-### Archivos en cada proyecto
-
-```
-bolsillo.config.json        se guarda en git
-.bolsillo/tareas/<id>/      no se guarda en git
-  hallazgos.json
-  propuestas.json
-  tarea.md
-```
-
-```json
-{
-  "modelos": { "clasificar": "...", "revisar": "...", "proponer": "...", "trabajar": "..." },
-  "verificar": ["npm run lint", "npm test"],
-  "limites": { "turnosRevisar": 15, "turnosTrabajar": 40 }
-}
-```
-
-- Los modelos son cadenas `proveedor/nombre`, por ejemplo `anthropic/claude-sonnet-5`. Uno barato para clasificar y revisar, uno más capaz para proponer y trabajar.
-- No asumas el stack del proyecto de prueba ni sus comandos: detéctalos en el repositorio y confírmalos conmigo.
-- Las credenciales salen de variables de entorno o del perfil de AWS. Nunca van en la configuración ni en el paquete.
-
-## Strands: lo que ya se comprobó
-
-Comprobado con un modelo falso (1, 2, 4 y 5) o leyendo el código del paquete (3 y 6). Falta probarlo con un modelo real:
-
-1. **Sin configurar aprobaciones, todas las herramientas se ejecutan.**
-2. **`interventions: 'ask'` por sí solo no pregunta en la terminal.** El agente se detiene con `stopReason: 'interrupt'`. Para preguntar hay que pasar un `HumanInTheLoop` con la función `ask`.
-3. **La herramienta `read` incluida no está limitada al proyecto.** Acepta cualquier ruta absoluta, y `write` y `edit` validan las rutas igual. Tampoco hay una herramienta para listar o buscar sin shell. Por eso las herramientas son propias.
-4. **Una respuesta estructurada correcta puede terminar con `stopReason: 'toolUse'`.** Valida `structuredOutput`, no esperes `endTurn`.
-5. **`limits: { turns }` corta el bucle** y devuelve `stopReason: 'limitTurns'`. Trátalo como fallo de la fase.
-6. El harness activa por defecto sesión y memoria, que escriben en `.agent/`. Hay que apagarlas.
-
-### Creación del agente
-
-```ts
-import { createHarness } from '@strands-agents/harness'
-import type { ToolList } from '@strands-agents/sdk'
-
-export const crearAgente = (model: string, instructions: string, tools: ToolList) =>
-  createHarness({
-    model, instructions, tools,
-    builtinTools: [],
-    session: false, memory: false, skills: false,
-    backgroundTasks: false, contextManager: false,
-    printer: false,
-  })
-
-const r = await agente.invoke(prompt, {
-  structuredOutputSchema: Hallazgo,
-  limits: { turns: 15 },
-})
-const hallazgo = Hallazgo.parse(r.structuredOutput)
-```
-
-En la etapa 2, revisa si conviene reactivar `contextManager` para el worker, porque sus sesiones son más largas.
-
-### Herramientas de lectura
-
-```ts
-async function dentro(raiz: string, ruta: string) {
-  const base = await realpath(raiz)
-  const real = await realpath(resolve(base, ruta)) // resuelve enlaces simbólicos
-  const rel = relative(base, real)
-  if (rel.startsWith('..') || isAbsolute(rel)) throw new Error('Ruta fuera del proyecto')
-  return real
-}
-// listar: git ls-files --cached --others --exclude-standard
-// buscar: git grep -n -F --untracked -e <texto>   (código de salida 1 = sin resultados)
-// leer:   readFile(await dentro(raiz, ruta))
-```
-
-- Usa `execFile` con argumentos separados, nunca una cadena de shell.
-- `leer` solo acepta archivos que aparezcan en `listar`, y rechaza `.env*` y claves aunque estén en git.
-- Limita el tamaño de cada resultado.
-- Al crear un archivo nuevo `realpath` falla, porque aún no existe: valida la carpeta existente más cercana.
-
-### Aprobación de la shell (etapa 2)
-
-```ts
-import { HumanInTheLoop } from '@strands-agents/sdk/vended-interventions/hitl'
-
-const interventions = new HumanInTheLoop({
-  allowedTools: ['listar', 'buscar', 'leer', 'editar', 'escribir'],
-  ask: async (pregunta) => ((await confirmar(pregunta)) ? 'y' : 'n'),
+const Proposals = z.object({
+  options: z.array(Option).length(3),
+  recommended: z.number().int().min(1).max(3),
+  reason: z.string(),
 })
 ```
 
-Un comando aprobado corre con mis permisos y puede salir del proyecto. La aprobación es la única barrera, así que debe mostrar el comando completo.
+`task.md` holds: goal, chosen option, files to touch, conventions, steps, acceptance criteria and what not to touch.
 
-## Primera prueba real
+## Files in each project
 
-En el proyecto de prueba: `bolsillo "agregar una pantalla nueva de <la que yo indique>"`.
+```
+xsidian.config.json        committed to Git
+.xsidian/tasks/<id>/       not committed
+  findings.json
+  proposals.json
+  task.md
+```
 
-Resultado esperado: reconoce que es frontend, encuentra las pantallas parecidas y sus convenciones, y me da 3 enfoques que yo aceptaría discutir.
+- Detect the stack and commands of each project and confirm them with the user. Assume nothing about the trial project.
+- Credentials come from environment variables or the AWS profile. Never from the configuration or the package.
+
+## Strands and Bun notes
+
+- **Without configured approvals, every tool runs.** The worker uses `HumanInTheLoop` with an `ask` function; without it the agent stops with `stopReason: 'interrupt'`. The question must show the full command, because an approved command can leave the project.
+- A correct structured response may end with `stopReason: 'toolUse'`. Check `structuredOutput`, not `endTurn`.
+- Reaching a limit counts as a phase failure.
+- The Bedrock client uses HTTP/2.
+- Build with `--no-compile-autoload-dotenv` and `--no-compile-autoload-bunfig`, so files of the project where xsidian runs are not loaded.
+- Run Git with `execFile` and separate arguments, never a shell string. Disable `core.fsmonitor`, a repository setting that runs commands.
+- Creating a file in phase 6: `realpath` fails for a path that does not exist, so validate the nearest existing folder.
+- In phase 6, check whether the worker needs a `contextManager`, since its sessions are longer.
+
+## First real test (phases 2 to 5)
+
+On the trial project: `xsidian "add a new screen for <what I choose>"`.
+
+Expected: it recognizes frontend work, finds similar screens and their conventions, and gives 3 approaches worth discussing.

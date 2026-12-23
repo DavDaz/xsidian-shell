@@ -1,0 +1,27 @@
+/** Read-only view of the project xsidian works on. Writing will be a separate interface. */
+export interface Project {
+  readonly root: string
+  list(): Promise<FileListing>
+  search(text: string): Promise<SearchResult>
+  read(path: string): Promise<FileContent>
+}
+
+export interface FileListing {
+  files: string[]
+  /** Visible files, including the ones cut from `files`. */
+  total: number
+  /** Files withheld because they are sensitive or lead outside the visible project. */
+  hidden: number
+  truncated: boolean
+}
+
+export interface SearchResult {
+  matches: { path: string; line: number; text: string }[]
+  truncated: boolean
+}
+
+export interface FileContent {
+  path: string
+  text: string
+  truncated: boolean
+}

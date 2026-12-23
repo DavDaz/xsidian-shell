@@ -1,120 +1,131 @@
 # xsidian-cli
 
-Un agente de desarrollo mínimo para la terminal. Entiende tu código, te propone opciones y no toca nada hasta que tú decides.
+A minimal development agent for the terminal. It reads your code, proposes options and changes nothing until you decide.
 
-> **Estado: en desarrollo.** Todavía no hay una versión publicada. Este README describe la etapa 1; consulta la [hoja de ruta](#hoja-de-ruta) para ver qué falta.
+> **Status: in development (phase 1).** Today `xsidian ping` and `xsidian doctor` work. The rest of this README describes what comes next; see the [roadmap](#roadmap).
 
 ```bash
-xsidian "agregar una pantalla de presupuestos"
+xsidian "add a budgets screen"
 ```
 
-## Por qué existe
+## Why it exists
 
-Herramientas como Claude Code o gentle-shell cubren el trabajo pesado. xsidian es la versión de bolsillo: pequeña, fácil de llevar a cualquier máquina y con un flujo que se puede leer completo en un solo archivo.
+Tools like Claude Code or gentle-shell cover the heavy work. xsidian is the pocket version: small, easy to carry to any machine, with a flow you can read in a single file.
 
-**El flujo lo controla el código, no el prompt.** Las fases, los permisos, los límites y las aprobaciones son TypeScript normal. El modelo solo trabaja dentro de cada fase.
+**Code controls the flow, not the prompt.** Phases, permissions, limits and approvals are plain TypeScript. The model only works inside each phase.
 
-## Cómo funciona
+## How it works
 
 ```
-pedido
-  → clasificar     ¿frontend, backend o ambos?
-  → revisar        de 1 a 3 reviewers leen el código existente
-  → proponer       3 opciones con enfoques distintos
-  → tú eliges      o pides cambios, o cancelas
-  → tarea.md       lo que se va a hacer, listo para editar
+request
+  → classify      frontend, backend or both?
+  → review        1 to 3 reviewers read the existing code
+  → propose       3 options with different approaches
+  → you choose    or ask for changes, or cancel
+  → task.md       what will be done, ready to edit
 ```
 
-En la etapa 1, xsidian solo lee tu código. Lo único que escribe es su carpeta `.xsidian/`.
+Up to phase 5, xsidian only reads your code. The only thing it writes is its `.xsidian/` folder.
 
-## Requisitos
+## Requirements
 
-- Node.js 22 o superior
 - Git
-- Acceso a un modelo, por ejemplo con una clave de Anthropic o un perfil de AWS con Bedrock
+- An AWS profile with access to models in Bedrock
+- [Bun](https://bun.com) 1.4 or later, only to build
 
-## Instalación para desarrollo
+## Build
 
 ```bash
-git clone <url-del-repositorio>
+git clone <repository-url>
 cd xsidian-cli
-npm install
-npm run build
-npm link
+bun install
+bun run build     # creates dist/xsidian
 ```
 
-## Uso
+The executable needs neither Bun nor Node on the machine where it runs.
 
-1. Configura las credenciales de tu proveedor:
+## Commands available today
+
+```bash
+xsidian doctor    # checks Git, the configuration and the visible files; calls no model
+xsidian ping --profile <profile> --region <region> --model <model-id>
+```
+
+`ping` checks the connection with Bedrock and spends tokens from your account. Its three options are optional.
+
+## Usage (from phase 2)
+
+1. Optionally, create `xsidian.config.json` at the root of your project.
+2. Add `.xsidian/` to that project's `.gitignore`.
+3. From that folder, describe what you need:
 
    ```bash
-   export ANTHROPIC_API_KEY="..."
+   xsidian "add a budgets screen"
    ```
 
-2. Crea `xsidian.config.json` en la raíz del proyecto donde vas a trabajar.
+## Configuration
 
-3. Agrega `.xsidian/` al `.gitignore` de ese proyecto.
-
-4. Desde esa carpeta, describe lo que necesitas:
-
-   ```bash
-   xsidian "agregar una pantalla de presupuestos"
-   ```
-
-## Configuración
+Every field is optional. Unknown fields are rejected.
 
 ```json
 {
-  "modelos": {
-    "clasificar": "proveedor/modelo-economico",
-    "revisar": "proveedor/modelo-economico",
-    "proponer": "proveedor/modelo-capaz",
-    "trabajar": "proveedor/modelo-capaz"
+  "aws": { "region": "us-east-2", "profile": "default" },
+  "models": {
+    "classify": "global.amazon.ergo-1.0",
+    "review": "global.amazon.ergo-1.0",
+    "propose": "global.amazon.ergo-1.0",
+    "work": "global.amazon.ergo-1.0"
   },
-  "verificar": ["npm run lint", "npm test"],
-  "limites": { "turnosRevisar": 15, "turnosTrabajar": 40 }
+  "verify": ["npm run lint", "npm test"],
+  "limits": { "reviewTurns": 15, "proposeTurns": 15, "workTurns": 40 }
 }
 ```
 
-| Campo | Para qué sirve |
-|---|---|
-| `modelos` | Modelo de cada fase, con el formato `proveedor/nombre` |
-| `verificar` | Comandos que comprueban el resultado (etapa 2) |
-| `limites` | Máximo de turnos del modelo por fase |
+| Field | Purpose | Default |
+|---|---|---|
+| `aws` | Region and profile | Your AWS environment |
+| `models` | Bedrock model ID for each phase. `ping` uses `classify` | `global.amazon.ergo-1.0` |
+| `verify` | Commands that check the result (phase 7) | None |
+| `limits` | Maximum model turns per phase | 15, 15, 40 |
 
-No pongas credenciales en este archivo.
+A terminal option wins over this file, which wins over the default. Never put credentials here.
 
-## Archivos que genera
+## Generated files (from phase 3)
 
 ```
-.xsidian/tareas/<id>/
-  hallazgos.json     lo que encontraron los reviewers
-  propuestas.json    las 3 opciones
-  tarea.md           la opción elegida, lista para trabajar
+.xsidian/tasks/<id>/
+  findings.json     what the reviewers found
+  proposals.json    the 3 options
+  task.md           the chosen option, ready to work on
 ```
 
-## Seguridad y privacidad
+## Security and privacy
 
-- Los agentes solo leen archivos dentro del proyecto, y nunca `.env` ni claves.
-- **El código que leen se envía al proveedor del modelo que configures.** No lo uses en repositorios donde eso no esté permitido.
-- En la etapa 2, cada comando de shell pedirá tu aprobación. Un comando aprobado corre con tus permisos.
-- xsidian nunca hace commit ni push.
+- Agents only read files inside the project that Git does not ignore.
+- Files that may hold secrets (`.env*`, private keys, `.npmrc`, credential files) are never listed, searched or read, even when tracked. The rule goes by file name: it does not detect a secret written inside a source file.
+- **The code the agents read is sent to Amazon Bedrock.** Do not use xsidian on repositories where that is not allowed.
+- From phase 6, every shell command will ask for your approval. An approved command runs with your permissions.
+- xsidian never commits or pushes.
 
-## Hoja de ruta
+## Roadmap
 
-- [ ] **Etapa 1: revisar y proponer.** Del pedido a una `tarea.md` aprobada.
-- [ ] **Etapa 2: worker.** Implementa la tarea en una rama nueva y corre las verificaciones, con 3 intentos como máximo.
-- [ ] **Etapa 3: canvas.** Muestra las 3 opciones de una pantalla como páginas HTML con el estilo real del proyecto.
+- [x] **Phase 0:** an executable that talks to Bedrock.
+- [ ] **Phase 1:** configuration, safe project reading and `doctor`.
+- [ ] **Phases 2 to 4:** classify, review and propose.
+- [ ] **Phase 5:** an approved `task.md`, the first useful version.
+- [ ] **Phases 6 and 7:** implement on a new branch and verify, with 3 attempts at most.
+- [ ] **Phase 8:** an HTML canvas for screens.
 
-El detalle está en [PLAN-CLI.md](PLAN-CLI.md).
+Details in [PLAN-CLI.md](PLAN-CLI.md).
 
-## Desarrollo
+## Development
 
 ```bash
-npm test
-npm run build
+bun test
+bun run typecheck
+bun run build
 ```
 
-Los tests usan un modelo falso, así que no gastan tokens.
+Tests spend no tokens.
 
-Construido con TypeScript y [Strands](https://github.com/strands-agents/harness-sdk). Flujo inspirado en [gentle-shell](https://github.com/Gentleman-Programming/gentle-shell).
+Built with TypeScript and [Strands](https://github.com/strands-agents/harness-sdk). Flow inspired by [gentle-shell](https://github.com/Gentleman-Programming/gentle-shell).
