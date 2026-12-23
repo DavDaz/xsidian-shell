@@ -203,6 +203,31 @@ A separate agent with a clean context checks changes that carry a high risk.
 
 - [ ] It catches a fault planted on purpose.
 
+## Resume on another machine
+
+Needs Git (with `user.name` and `user.email`), Bun 1.4.5 or later, pnpm, Engram 3.9.0 and the AWS profile `Ergo` with Bedrock access. `~/.local/bin` must be in the PATH.
+
+```bash
+mkdir -p ~/Work && cd ~/Work
+
+git clone -b feat/phase-6-large https://github.com/DavDaz/xsidian-cli.git
+cd xsidian-cli
+bun install && bun run build
+mkdir -p ~/.local/bin && ln -sf "$PWD/dist/xsidian" ~/.local/bin/xsidian
+engram sync --import
+
+cd ~/Work
+git clone -b feat/destination-notes <trial-repository-url>
+cd trial-project
+git reset HEAD~1          # once: leaves T3 uncommitted, as it was
+(cd api && pnpm install) && (cd frontend && pnpm install)
+env -u AWS_BEARER_TOKEN_BEDROCK xsidian resume destination-notes --profile Ergo
+```
+
+Answers, none of which spends tokens: "Yes, check and commit them", then **yes** to commit T3 without verification, then **no** to T4.
+
+Then, before T4: add migration `005` to `api/test/support/postgres-test-database.ts` in the trial, and set `DATABASE_URL` to a `_test` database for the e2e tests. Delete the trial repository when phase 6 is closed.
+
 ## Out of scope for now
 
 Chat sessions, parallel writers, an HTML canvas for screens, elaborate terminal UI, memory across sessions, MCP, skills, and AWS deployment.
