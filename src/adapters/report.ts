@@ -1,8 +1,10 @@
-import type { Tokens } from '../core/agent-runner.ts'
+import type { Tokens, ToolCall } from '../core/agent-runner.ts'
 import type { FlowResult, Step } from '../core/flow.ts'
+import type { LargeResult } from '../core/large.ts'
 import type { Exploration } from '../core/phases/explore.ts'
 import type { Check, Outcome } from '../core/phases/work.ts'
 import type { Question, Triage } from '../core/schemas.ts'
+import type { Task } from '../core/task-document.ts'
 
 /** Model text on one line, without control characters that could rewrite the terminal. */
 export function clean(text: string): string {
@@ -10,7 +12,7 @@ export function clean(text: string): string {
 }
 
 /** Like `clean`, for text whose lines and indentation matter. */
-function cleanLines(text: string): string {
+export function cleanLines(text: string): string {
   return text.replace(/\t/g, '  ').split(/\r?\n/).map((line) => line.replace(/\p{Cc}/gu, '')).join('\n')
 }
 
@@ -18,8 +20,19 @@ export function formatTokens({ input, output, total, cached }: Tokens): string {
   return `${input} input (${cached} cached), ${output} output, ${total} total`
 }
 
-export function formatStep({ name, tokens, turns }: Step): string {
-  return `${name.padEnd(9)} ${formatTokens(tokens)}, turns: ${turns.join(' + ')}`
+export function formatStep({ name, tokens, turns, tools }: Step): string {
+  const calls = Object.entries(tools ?? {}).map(([tool, count]) => `${tool} ${count}`)
+  const used = calls.length > 0 ? `, tools: ${calls.join(', ')}` : ''
+  return `${name.padEnd(9)} ${formatTokens(tokens)}, turns: ${turns.join(' + ')}${used}`
+}
+
+/** What a tool was asked for, without the text it writes. */
+export function formatCall({ name, input, refused }: ToolCall): string {
+  const { path, directory, text, command, from } = (input ?? {}) as Record<string, unknown>
+  const [what, where] = [text ?? command, path ?? directory].map((value) => (typeof value === 'string' ? clean(value) : ''))
+  const line = typeof from === 'number' ? ` from ${from}` : ''
+  const target = [what, where].filter(Boolean).join(' in ')
+  return `  · ${clean(name)}${target ? ` ${target}` : ''}${line}${refused ? ' (refused)' : ''}`
 }
 
 const MAX_SUMMARY = 300
@@ -52,9 +65,14 @@ function risk({ risks }: Triage): string {
 
 const OUTPUT_LINES = 20
 
+/** The last lines of what a failed check printed, safe to show. */
+export function outputTail(output: string): string {
+  return cleanLines(output.trimEnd().split('\n').slice(-OUTPUT_LINES).join('\n'))
+}
+
 function checked({ command, status, output }: Check): string {
-  const tail = output?.trimEnd().split('\n').slice(-OUTPUT_LINES).join('\n')
-  return `- ${status}: ${clean(command)}${tail ? `\n${cleanLines(tail)}` : ''}`
+  const tail = output && outputTail(output)
+  return `- ${status}: ${clean(command)}${tail ? `\n${tail}` : ''}`
 }
 
 function verdict({ status, checks, error }: Outcome): string {
@@ -66,27 +84,47 @@ function verdict({ status, checks, error }: Outcome): string {
     case 'unchanged':
       return 'Nothing was changed.'
     case 'failed':
-      return 'FAILED: the checks still fail after 3 attempts. The changes are left for you to review.'
+      return 'FAILED: a check still fails. The changes are left for you to review.'
     case 'incomplete':
       return `INCOMPLETE: the worker did not finish${error ? `: ${clean(error)}` : ''}. Review any change before keeping it.`
   }
 }
 
-function worked(work: Outcome, triage: Triage, decided: string[]): string[] {
-  const unreviewed = triage.risks.length > 0 && work.files.length > 0 ? '\nNobody else has reviewed it (phase 7).' : ''
+const UNREVIEWED = 'Nobody else has reviewed it (phase 7).'
 
+function worked(work: Outcome, decided: string[] = []): string[] {
   return [
     ...(work.summary ? [cleanLines(work.summary)] : []),
     ...decided,
     ...(work.checks.length > 0 ? [work.checks.map(checked).join('\n')] : []),
     verdict(work),
     ...(work.diff ? [`Diff:\n${cleanLines(work.diff.trimEnd())}`] : []),
-    `${risk(triage)}${unreviewed}`,
   ]
 }
 
+/** What one task of a large change did. */
+export function formatTask(task: Task, work: Outcome): string {
+  return [`${task.id}: ${clean(task.title)}`, ...worked(work)].join('\n\n')
+}
+
+/** How a large change was left. */
+export function formatLarge({ status, reason, feature, path, risk, tasks, skippedHooks }: LargeResult): string {
+  if (!feature) return clean(reason ?? '')
+
+  const list = tasks.map((task) => `- ${task.id} ${task.status}: ${clean(task.title)}`)
+  const next = status === 'finished' ? 'All tasks are done.' : `Run \`xsidian resume ${clean(feature)}\` to continue.`
+  const unreviewed = risk && !risk.startsWith('none') && tasks.some((task) => task.status === 'done')
+
+  return [
+    [`Feature: ${clean(path ?? feature)}`, ...list].join('\n'),
+    [...(reason ? [clean(reason)] : []), `${next}${status === 'failed' || reason ? '' : ' Nothing was pushed.'}`].join('\n'),
+    ...(skippedHooks.length > 0 ? [`Commit hooks not run: ${skippedHooks.join(', ')}.`] : []),
+    ...(unreviewed ? [`Risk: ${clean(risk!)} ${UNREVIEWED}`] : []),
+  ].join('\n\n')
+}
+
 /** What comes after the route and the findings, which depends on where the flow ended. */
-function ending({ route, triage, answers, unanswered, work, blocked }: FlowResult): string[] {
+function ending({ route, triage, answers, unanswered, work, blocked, large }: FlowResult): string[] {
   const decisions = answers.map(({ question, answer }) => `- ${clean(question)} ${clean(answer)}`)
   const decided = decisions.length > 0 ? [['Decisions:', ...decisions].join('\n')] : []
 
@@ -96,13 +134,15 @@ function ending({ route, triage, answers, unanswered, work, blocked }: FlowResul
     return [...decided, `Missing: ${missing.join('; ') || cleanLines(triage.summary)}`]
   }
 
-  if (work) return worked(work, triage, decided)
+  if (work) {
+    const unreviewed = triage.risks.length > 0 && work.files.length > 0 ? `\n${UNREVIEWED}` : ''
+    return [...worked(work, decided), `${risk(triage)}${unreviewed}`]
+  }
 
   const summary = cleanLines(triage.summary)
   if (blocked) return [summary, ...decided, `${risk(triage)}\n${blocked}`]
-  if (route.name !== 'small' && route.name !== 'large') return [summary, ...decided]
 
-  return [summary, ...decided, `${risk(triage)}\nxsidian cannot do large changes yet: this route arrives in phase 6.`]
+  return [summary, ...decided, ...(large ? [formatLarge(large)] : [])]
 }
 
 export function formatReport(result: FlowResult): string {

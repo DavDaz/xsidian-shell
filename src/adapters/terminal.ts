@@ -1,10 +1,12 @@
 // Questions to the person at the terminal.
 import * as clack from '@clack/prompts'
+import type { Decision, LargeDependencies } from '../core/large.ts'
 import type { Question } from '../core/schemas.ts'
-import { clean } from './report.ts'
+import { clean, cleanLines, outputTail } from './report.ts'
 
 export type Prompts = Pick<typeof clack, 'select' | 'text' | 'isCancel'>
 export type ApprovePrompts = Pick<typeof clack, 'confirm' | 'isCancel'>
+export type ReviewPrompts = Pick<typeof clack, 'select' | 'text' | 'isCancel'>
 
 /** Every character of a command must be seen, so control and invisible ones are escaped, not removed. */
 function visible(command: string): string {
@@ -46,6 +48,83 @@ export function createApprove(
     if (!interactive) return false
 
     const answer = await prompts.confirm({ message: `Run this command?\n${visible(command)}`, initialValue: false })
+    return !prompts.isCancel(answer) && answer === true
+  }
+}
+
+/** A yes or no about the work itself. Says no when nobody can be asked. */
+export function createConfirm(
+  interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY),
+  prompts: ApprovePrompts = clack,
+): LargeDependencies['confirm'] {
+  return async (question, defaultYes) => {
+    if (!interactive) return false
+
+    const answer = await prompts.confirm({ message: clean(question), initialValue: defaultYes })
+    return !prompts.isCancel(answer) && answer === true
+  }
+}
+
+/** Shows the feature document and takes the decision on it. */
+export function createReview(
+  interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY),
+  prompts: ReviewPrompts = clack,
+  print: (text: string) => void = console.log,
+): LargeDependencies['review'] {
+  return async ({ path, text, canChange }): Promise<Decision> => {
+    if (!interactive) return { kind: 'stop' }
+
+    print(`\n${cleanLines(text)}`)
+    const choice = await prompts.select<Decision['kind']>({
+      message: `Approve ${clean(path)}? You can edit the file before answering.`,
+      options: [
+        { value: 'approve', label: 'Approve', hint: 'commit it and start' },
+        ...(canChange ? [{ value: 'change' as const, label: 'Change it', hint: 'say what, and it is planned again' }] : []),
+        { value: 'stop', label: 'Not now', hint: 'keep the file and leave' },
+      ],
+      initialValue: 'approve',
+    })
+    if (prompts.isCancel(choice) || choice === 'stop') return { kind: 'stop' }
+    if (choice === 'approve') return { kind: 'approve' }
+
+    const comment = await prompts.text({ message: 'What should change?', validate: (value) => (value?.trim() ? undefined : 'Write what to change') })
+    return prompts.isCancel(comment) ? { kind: 'stop' } : { kind: 'change', comment: String(comment).trim() }
+  }
+}
+
+/** Asks what to do with the changes resume found. Stops, touching nothing, when nobody can be asked. */
+export function createLeftovers(
+  interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY),
+  prompts: Pick<ReviewPrompts, 'select' | 'isCancel'> = clack,
+): LargeDependencies['leftovers'] {
+  return async (task, files) => {
+    if (!interactive) return 'stop'
+
+    const listed = files.map((file) => `- ${clean(file)}`).join('\n')
+    const choice = await prompts.select<'check' | 'continue' | 'stop'>({
+      message: `These files are not committed:\n${listed}\nAre they the work of ${task.id}: ${clean(task.title)}?`,
+      options: [
+        { value: 'check', label: 'Yes, check and commit them', hint: 'no model' },
+        { value: 'continue', label: 'Yes, let the worker finish', hint: 'spends tokens' },
+        { value: 'stop', label: 'No, stop here', hint: 'touches nothing' },
+      ],
+      initialValue: 'stop',
+    })
+    return prompts.isCancel(choice) ? 'stop' : choice
+  }
+}
+
+/** Shows how a check failed and asks whether to spend another attempt on it. */
+export function createRetry(
+  interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY),
+  prompts: ApprovePrompts = clack,
+  print: (text: string) => void = console.log,
+): LargeDependencies['retry'] {
+  return async ({ command, output }) => {
+    if (!interactive) return false
+
+    print(`\nFailed: ${clean(command)}\n${outputTail(output ?? '')}`)
+    const answer = await prompts.confirm({ message: 'Let the worker try to fix it?', initialValue: true })
     return !prompts.isCancel(answer) && answer === true
   }
 }

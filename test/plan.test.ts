@@ -1,0 +1,51 @@
+import { expect, test } from 'bun:test'
+import { plan, planBrief, revisionBrief } from '../src/core/phases/plan.ts'
+import { taskBrief } from '../src/core/phases/work.ts'
+import { fakeRunner } from './fake-runner.ts'
+import { triageData } from './triage-data.ts'
+
+const reply = {
+  feature: 'budgets',
+  title: 'Budgets',
+  objective: 'Add budgets.',
+  specs: ['It lists budgets'],
+  tasks: [{ title: 'Add it', specs: [1], files: ['a.ts'], commit: 'feat: add budgets' }],
+}
+
+test('plans with read access and a bounded reading budget', async () => {
+  const { runner, requests } = fakeRunner(reply)
+  const brief = planBrief({
+    request: 'add a budgets screen',
+    context: 'NOTES',
+    answers: [{ question: 'Format?', answer: 'CSV' }],
+    explorations: [],
+    triage: triageData({ summary: 'SUMMARY' }),
+    files: ['src/a.ts'],
+  })
+
+  const response = await plan(runner, brief, 8)
+
+  expect(response.data).toEqual(reply)
+  expect(requests[0]?.instructions).toContain('one layer')
+  expect(requests[0]).toMatchObject({ access: 'read', maxTurns: 8, readBudget: 40_000 - brief.length })
+  for (const part of ['add a budgets screen', 'NOTES', 'CSV', 'SUMMARY', 'src/a.ts']) expect(requests[0]?.prompt).toContain(part)
+})
+
+test('a revision is planned from the document and the comment', () => {
+  const brief = revisionBrief({ context: 'NOTES', document: '# Doc', comment: 'one task only', files: [] })
+
+  for (const part of ['NOTES', '# Doc', 'one task only']) expect(brief).toContain(part)
+})
+
+test('a task brief carries the document and names the task alone', () => {
+  const brief = taskBrief({
+    context: 'NOTES',
+    path: 'odd/tasks/budgets.md',
+    document: `# Budgets\n${'x'.repeat(30_000)}END`,
+    task: { id: 'T2', specs: ['S1'], title: 'Add the screen', files: ['a.ts'], commit: 'feat: x', status: 'pending' },
+  })
+
+  for (const part of ['NOTES', 'odd/tasks/budgets.md', 'T2 (S1): Add the screen', 'a.ts']) expect(brief).toContain(part)
+  expect(brief).not.toContain('END')
+  expect(brief.length).toBeLessThan(21_000)
+})

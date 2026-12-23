@@ -2,7 +2,8 @@
 export interface Project {
   readonly root: string
   list(): Promise<FileListing>
-  search(text: string): Promise<SearchResult>
+  /** In the whole project, or only in the file or folder given. */
+  search(text: string, path?: string): Promise<SearchResult>
   read(path: string): Promise<FileContent>
   /** True only for a file that list, search and read would show. */
   exists(path: string): Promise<boolean>
@@ -40,6 +41,37 @@ export interface Workspace {
   edit(path: string, from: string, to: string): Promise<void>
   /** What `changes` lists, as a patch. */
   diff(): Promise<string>
+  /** Starts again from the current commit: what was changed before it no longer counts. */
+  checkpoint(): Promise<void>
+}
+
+/** The feature documents, odd/tasks/<feature>.md. */
+export interface Documents {
+  /** Feature names, in order. */
+  list(): Promise<string[]>
+  /** Where the document is, from the project root. */
+  path(feature: string): string
+  exists(feature: string): Promise<boolean>
+  read(feature: string): Promise<string>
+  write(feature: string, text: string): Promise<void>
+}
+
+/** The branches and commits of a large change. It never pushes or deletes, and the worker gets none of it. */
+export interface History {
+  /** Undefined when no branch is checked out. */
+  branch(): Promise<string | undefined>
+  isDefault(branch: string): Promise<boolean>
+  hasBranch(name: string): Promise<boolean>
+  /** Creates the branch and switches to it. */
+  startBranch(name: string): Promise<void>
+  /** Why a commit cannot be made. */
+  blocker(): Promise<string | undefined>
+  /** True when the file is as in the last commit. */
+  isCommitted(path: string): Promise<boolean>
+  /** Commits these files only. It fails on one that may hold secrets. */
+  commit(paths: string[], message: string, body: string): Promise<void>
+  /** Commit hooks of the project, which these commits do not run. */
+  skippedHooks(): Promise<string[]>
 }
 
 export type CommandResult = { approved: false } | { approved: true; exitCode: number; output: string }

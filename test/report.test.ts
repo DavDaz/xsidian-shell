@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { formatReport, formatStep, formatTokens } from '../src/adapters/report.ts'
+import { formatCall, formatLarge, formatReport, formatStep, formatTask, formatTokens } from '../src/adapters/report.ts'
 import type { FlowResult } from '../src/core/flow.ts'
 import { FAKE_TOKENS } from './fake-runner.ts'
 import { triageData } from './triage-data.ts'
@@ -38,16 +38,84 @@ test('a small change that could not start says why', () => {
   )
 })
 
-test('a large change lists its risks and the phase that brings it', () => {
+type Large = NonNullable<FlowResult['large']>
+
+const task = { specs: ['S1'], files: [], commit: 'feat: x' }
+
+function large(overrides: Partial<Large> = {}): string {
+  const result_: Large = {
+    status: 'paused',
+    feature: 'budgets',
+    path: 'odd/tasks/budgets.md',
+    risk: 'none.',
+    tasks: [
+      { ...task, id: 'T1', title: 'Add the table', status: 'done' },
+      { ...task, id: 'T2', title: 'Add the screen', status: 'pending' },
+    ],
+    skippedHooks: [],
+    tokens: FAKE_TOKENS,
+    ...overrides,
+  }
+  return formatLarge(result_)
+}
+
+test('a paused feature lists its tasks and how to continue', () => {
+  expect(large()).toBe(
+    [
+      'Feature: odd/tasks/budgets.md\n- T1 done: Add the table\n- T2 pending: Add the screen',
+      'Run `xsidian resume budgets` to continue. Nothing was pushed.',
+    ].join('\n\n'),
+  )
+})
+
+test('a finished one says so, with the skipped hooks and the unreviewed risk', () => {
+  const report = large({ status: 'finished', risk: 'item 1 (new table).', skippedHooks: ['pre-commit'] })
+
+  expect(report).toContain('All tasks are done. Nothing was pushed.')
+  expect(report).toContain('Commit hooks not run: pre-commit.')
+  expect(report).toContain('Risk: item 1 (new table). Nobody else has reviewed it (phase 7).')
+  expect(report).not.toContain('resume')
+})
+
+test('one that could not start says only why', () => {
+  const report = large({ status: 'blocked', reason: 'There is nothing to resume.', feature: undefined, path: undefined, tasks: [], risk: undefined })
+
+  expect(report).toBe('There is nothing to resume.')
+})
+
+test('a stopped one gives the reason before the next step', () => {
+  expect(large({ status: 'failed', reason: 'T2 still fails its checks.' })).toContain(
+    'T2 still fails its checks.\nRun `xsidian resume budgets` to continue.',
+  )
+})
+
+test('the flow report ends with the feature', () => {
   const report = formatReport(
     result({
       route: { name: 'large', reason: 'Because.' },
-      triage: triageData({ risks: [{ item: 6, reason: 'no test' }, { item: 2, reason: 'permissions' }] }),
+      large: {
+        status: 'paused',
+        reason: 'The document is not approved yet.',
+        feature: 'budgets',
+        path: 'odd/tasks/budgets.md',
+        tasks: [],
+        skippedHooks: [],
+        tokens: FAKE_TOKENS,
+      },
     }),
   )
 
-  expect(report).toContain('Risk: item 6 (no test), item 2 (permissions)')
-  expect(report).toContain('phase 6')
+  expect(report).toContain('Feature: odd/tasks/budgets.md')
+  expect(report).toContain('not approved')
+})
+
+test('shows what a task did, like a small change', () => {
+  const report = formatTask(
+    { ...task, id: 'T1', title: 'Add the table', status: 'pending' },
+    { status: 'verified', summary: 'Added it', checks: [{ command: 'bun test', status: 'passed' }], files: ['a.ts'], diff: '+x\n' },
+  )
+
+  expect(report).toBe(['T1: Add the table', 'Added it', '- passed: bun test', 'Verified: every check passed.', 'Diff:\n+x'].join('\n\n'))
 })
 
 test('an answer is only the route and the answer, keeping its lines', () => {
@@ -170,7 +238,7 @@ test.each([
   [{ status: 'unverified', checks: [] }, 'Not verified: there is no command'],
   [{ status: 'unverified', checks: [{ command: 'x', status: 'declined' }] }, 'Not verified: you refused'],
   [{ status: 'unchanged', files: [], diff: '' }, 'Nothing was changed.'],
-  [{ status: 'failed' }, 'FAILED: the checks still fail after 3 attempts'],
+  [{ status: 'failed' }, 'FAILED: a check still fails.'],
   [{ status: 'incomplete', error: 'limitTurns' }, 'INCOMPLETE: the worker did not finish: limitTurns'],
 ] as const)('says when the change is not proven: %o', (outcome, message) => {
   const report = done(outcome as unknown as Partial<Outcome>)
@@ -197,4 +265,23 @@ test('says why it stopped before asking', () => {
   const report = formatReport(result({ route: { name: 'ask', reason: 'Because.' }, blocked: 'There are uncommitted changes.' }))
 
   expect(report).toContain('There are uncommitted changes.')
+})
+
+test('shows which tools a step used', () => {
+  expect(formatStep({ name: 'work', turns: [19], tokens: FAKE_TOKENS, tools: { read_file: 9, edit_file: 8 } })).toBe(
+    'work      10 input (4 cached), 5 output, 15 total, turns: 19, tools: read_file 9, edit_file 8',
+  )
+})
+
+test.each([
+  [{ name: 'read_file', input: { path: 'a.ts' } }, '  · read_file a.ts'],
+  [{ name: 'read_file', input: { path: 'a.ts', from: 401 } }, '  · read_file a.ts from 401'],
+  [{ name: 'search_code', input: { text: 'note\n\u001b[2J' } }, '  · search_code note [2J'],
+  [{ name: 'search_code', input: { text: 'note', path: 'a.ts' } }, '  · search_code note in a.ts'],
+  [{ name: 'edit_file', input: { path: 'a.ts', old_text: 'x', new_text: 'y' } }, '  · edit_file a.ts'],
+  [{ name: 'run_command', input: { command: 'ls' } }, '  · run_command ls'],
+  [{ name: 'list_files', input: {} }, '  · list_files'],
+  [{ name: 'read_file', input: { path: 'a.ts' }, refused: true }, '  · read_file a.ts (refused)'],
+])('shows a tool call on one line: %o', (call, line) => {
+  expect(formatCall(call)).toBe(line)
 })

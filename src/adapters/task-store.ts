@@ -6,7 +6,7 @@ import { XsidianError } from '../core/errors.ts'
 export const DATA_FOLDER = '.xsidian'
 
 /** Creates the folder, or accepts it only when it is a real one and not a link. */
-async function folder(path: string): Promise<string> {
+export async function folder(path: string): Promise<string> {
   await mkdir(path).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== 'EEXIST') throw new XsidianError(`Cannot create ${path}: ${error.message}`)
   })

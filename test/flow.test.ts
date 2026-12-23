@@ -17,6 +17,7 @@ function setup(triages: unknown[], answer: (question: Question) => string | unde
   const asked: Question[] = []
   const saved: unknown[] = []
   const steps: string[] = []
+  const handed: unknown[] = []
   const dependencies: FlowDependencies = {
     project: fakeProject(['src/a.ts', 'README.md'], { 'README.md': 'uses tabs' }),
     triager: triager.runner,
@@ -29,9 +30,11 @@ function setup(triages: unknown[], answer: (question: Question) => string | unde
         create: async () => {},
         edit: async () => {},
         diff: async () => 'THE DIFF',
+        checkpoint: async () => {},
       },
       shell: { run: async () => ({ approved: true, exitCode: 0, output: '' }) },
       verify: [],
+      retry: async () => true,
       get interactive() {
         return tree.interactive
       },
@@ -45,9 +48,13 @@ function setup(triages: unknown[], answer: (question: Question) => string | unde
       return '/repo/.xsidian/tasks/1/findings.json'
     },
     onStep: (step) => steps.push(`${step.name} ${step.turns.join('+')}`),
+    large: async (input) => {
+      handed.push(input)
+      return { status: 'finished', tasks: [], skippedHooks: [], tokens: FAKE_TOKENS }
+    },
   }
 
-  return { dependencies, triager, explorer, worker, tree, asked, saved, steps }
+  return { dependencies, triager, explorer, worker, tree, asked, saved, steps, handed }
 }
 
 test('a small change takes one triage, then the worker does it', async () => {
@@ -166,12 +173,26 @@ test.each([
   expect(result.work).toBeUndefined()
 })
 
-test('a large change does not start the worker', async () => {
-  const { dependencies, worker } = setup([triageData({ resumable: false })])
+test('a large change is handed to the large route, with what was learned', async () => {
+  const observed = triageData({ resumable: false })
+  const { dependencies, worker, handed } = setup([observed])
 
-  await runFlow(dependencies, 'rewrite it all')
+  const result = await runFlow(dependencies, 'rewrite it all')
 
   expect(worker.requests).toHaveLength(0)
+  expect(handed).toEqual([{ request: 'rewrite it all', context: expect.stringContaining('uses tabs'), answers: [], explorations: [], triage: observed }])
+  expect(result.large?.status).toBe('finished')
+  expect(result.tokens.total).toBe(FAKE_TOKENS.total * 2)
+})
+
+test('with uncommitted changes, a large change is not planned', async () => {
+  const { dependencies, tree, handed } = setup([triageData({ resumable: false })])
+  tree.dirty = ['x.ts']
+
+  const result = await runFlow(dependencies, 'rewrite it all')
+
+  expect(handed).toEqual([])
+  expect(result.blocked).toContain('uncommitted')
 })
 
 test.each([

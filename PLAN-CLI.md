@@ -33,7 +33,7 @@ request
        a question            → answer it, write nothing
        an open decision      → ask, with options
        resumable from a diff → SMALL: do it and verify it
-       not resumable         → LARGE: task document, then task by task
+       2+ layers, or not resumable → LARGE: task document, then task by task
   high risk, on top of any change → a separate agent verifies it
 ```
 
@@ -61,6 +61,7 @@ const Triage = z.object({
     }),
   ),
   resumable: z.boolean(), // the request and `git diff` are enough to finish it
+  layers: z.array(z.string()), // two or more take the large route
   risks: z.array(z.object({ item: z.number().int().min(1).max(6), reason: z.string() })),
   summary: z.string(), // what will be done, or the answer to a question
 })
@@ -71,6 +72,8 @@ An unclear request puts its one clarification in `openQuestions`.
 ### Size
 
 The only test is whether someone could finish the work from the original request and `git diff` alone. The number of files or lines never decides it.
+
+One exception: a change across two or more layers is large, since one worker cannot hold it.
 
 ### High risk
 
@@ -167,9 +170,33 @@ The worker, approvals, the `verify` commands and the diff.
 ### Phase 6: large route
 Task document, tasks, commits and `resume`.
 
+- Commits and branch changes run with `core.hooksPath=/dev/null`, as every Git command of xsidian does. It names the commit hooks it skipped.
+- An approved document is a committed one. That is the only record of the approval.
+- The task status and its log entry travel in the commit of the task. The hash is not written; the commit body names the task.
+- A new branch is created only on the default one, and an existing branch or document is never reused.
+- `resume` does not switch branches.
+- The worker has no `contextManager`: each task uses a new agent with the limits of a small change. Revisit with real runs.
+- First real run (2026-12-23): a change across database, API and frontend was sized `small` and spent 159k tokens without writing, out of its 60,000 characters of reading. It also tried to read with a command. The worker was given 150,000 and told not to read with commands, and the planner keeps each task to one layer when it can.
+- Second run of the same request: 870k tokens, out of the 20 turns with 1 of 3 layers done. So triage now reports the layers a change touches, and two or more take the large route, whatever the resume test says. The worker reads 100,000 and is told to read several files in a turn.
+- Third run: the route was `large`, the plan had 4 tasks and T1 wrote a correct migration (643k tokens, 19 of 20 turns, 94% cached). With its commands refused it stayed uncommitted, and `resume` refused the dirty tree: a dead end.
+- So `resume` now asks what to do with uncommitted changes (check and commit, finish, or stop), a new attempt after a failed check is asked for first, and commits take only the given paths.
+- The worker is told to make its edits in one turn and not to offer formatting commands as checks. Each work step shows its tool calls, to find where the turns go. Limits are unchanged until that is measured.
+- Fourth run: `resume` committed T1 without the model; T2 passed its checks and was committed, at 894k tokens (835k input, 752k cached) over 18 turns and 35 tool calls, 27 of them to read or search.
+- So the worker is given the files of its task in the first message, whole and up to 60,000 characters, out of its reading budget. To measure on T3.
+- Fifth run: T3 ran out of its 20 turns (692k tokens) even with the files given; a failed worker printed no `work` line, so the cause is unknown. Its two large files (101k characters) did not fit. Each tool call of the worker is now shown live, and failed attempts report turns and tools.
+- Sixth run: the live calls showed the cause on T3. `search_code` could not look inside one file, so the worker read a large spec in jumps and then asked to run `grep`; about 20 calls without an edit, stopped by hand. It now takes a file or folder.
+- Seventh run: still 25 calls without an edit, and it read again 2 files it had been given. Ergo is the only model available, so the code now limits reading: after 6 turns without an attempt to edit, only editing is left, and a given file is not read again until edited. If T3 still does not finish, it is a known limit: a task with very large files is too much for this model.
+- Eighth run: with the write deadline T3 finished its 8 files (869k tokens, 20 turns, 28 edits). The unit tests and the build passed; 202 of 206 e2e tests failed in setup, most likely because `DATABASE_URL` was not set (the harness requires it, the shown output did not reach the cause).
+
+Pending from these runs:
+
+- A check that fails because of the environment still offers another attempt, and the 20 lines shown may not include the cause.
+- The planner left `api/test/support/postgres-test-database.ts` out of every task, so the e2e database does not apply the new migration.
+- A task still costs 643k to 894k tokens.
+
 - [ ] A real feature is finished across two runs.
 - [ ] The document can be resumed by gentle-shell.
-- [ ] It never pushes or deletes branches.
+- [x] It never pushes or deletes branches.
 
 ### Phase 7: verifier
 A separate agent with a clean context checks changes that carry a high risk.
@@ -201,13 +228,17 @@ src/
     schemas.ts        Zod contracts
     agent-runner.ts   AgentRunner interface and token counts
     flow.ts           the flow, readable in one file
+    large.ts          the large route: plan, approval, task by task, resume
+    task-document.ts  writes and reads odd/tasks/<feature>.md
     route.ts          triage data to route
     context.ts        project notes and file outline for the prompts
-    phases/           one function per step: triage, explore, work, verify
+    phases/           one function per step: triage, explore, plan, work, verify
   adapters/           everything that touches the outside world
     strands/          agent.ts, tools.ts
     git-project.ts    GitProject class: Git, disk and safety
-    git-workspace.ts  GitWorkspace class: the only module that edits files
+    git-workspace.ts  GitWorkspace class: the only module that edits files for the worker
+    git-history.ts    GitHistory class: the only module that branches and commits
+    task-documents.ts reads and writes odd/tasks/
     shell.ts          the only module that runs commands, with approval
     config.ts         reads and validates xsidian.config.json
     arguments.ts      reads the command line
@@ -252,10 +283,10 @@ Not used for now: Abstract Factory, Builder, Prototype and Singleton.
 ```json
 {
   "aws": { "region": "us-east-2", "profile": "default" },
-  "models": { "triage": "…", "explore": "…", "work": "…", "verify": "…" },
+  "models": { "triage": "…", "explore": "…", "plan": "…", "work": "…", "verify": "…" },
   "verify": ["npm test"],
   "exclude": [".agents", ".claude", ".engram", ".codegraph"],
-  "limits": { "triageTurns": 4, "exploreTurns": 15, "workTurns": 20 }
+  "limits": { "triageTurns": 4, "exploreTurns": 15, "planTurns": 8, "workTurns": 20 }
 }
 ```
 
@@ -278,7 +309,8 @@ odd/tasks/<feature>.md       large work only, committed
 - Agents reach only project files that Git does not ignore. Files that may hold secrets are never listed, searched or read.
 - Writing (phase 5) refuses paths outside the project, inside `.git/`, sensitive files and links that lead out.
 - File contents can steer a model, so no permission depends on what a model says.
-- A commit runs the project's Git hooks, and the worker can edit files they call. Settle this before phase 6 commits.
+- A commit would run the project's Git hooks, and the worker can edit files they call, so xsidian runs no hook.
+- Only `adapters/git-history.ts` creates branches and commits. The worker has no tool for it.
 
 ## Strands and Bun notes
 
@@ -294,4 +326,3 @@ odd/tasks/<feature>.md       large work only, committed
 - Build with `--no-compile-autoload-dotenv` and `--no-compile-autoload-bunfig`, so files of the project where xsidian runs are not loaded.
 - Run Git with `execFile` and separate arguments, never a shell string. Disable `core.fsmonitor`, a repository setting that runs commands.
 - Creating a file: `realpath` fails for a path that does not exist, so validate the nearest existing folder.
-- In phase 6, check whether the worker needs a `contextManager`, since its sessions are longer.

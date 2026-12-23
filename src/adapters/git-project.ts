@@ -71,13 +71,21 @@ export class GitProject implements Project {
     }
   }
 
-  async search(text: string): Promise<SearchResult> {
+  async search(text: string, path?: string): Promise<SearchResult> {
     if (!text) throw new XsidianError('The search text is empty')
+    const within = path === undefined ? '' : this.nameOf(path)
+    if (isOutside(within)) throw new XsidianError(`Path is outside the project: ${path}`)
 
     const { visible } = await this.scan()
     const allowed = new Set(visible)
     const output = await this.git(
-      ['grep', '-z', '-n', '-I', '-F', '--untracked', '--no-color', '--no-column', '--no-recurse-submodules', '-e', text],
+      [
+        '--literal-pathspecs',
+        'grep',
+        ...['-z', '-n', '-I', '-F', '--untracked', '--no-color', '--no-column', '--no-recurse-submodules'],
+        ...['-e', text],
+        ...(within ? ['--', within] : []),
+      ],
       { noMatchExitCode: 1 },
     )
 
@@ -189,11 +197,13 @@ export class GitProject implements Project {
 export async function runGit(
   root: string,
   args: string[],
-  { noMatchExitCode }: { noMatchExitCode?: number } = {},
+  { noMatchExitCode, keepHooksPath }: { noMatchExitCode?: number; keepHooksPath?: boolean } = {},
 ): Promise<string> {
   try {
-    // fsmonitor is a repository setting that can run an arbitrary command.
-    const { stdout } = await run('git', ['-c', 'core.fsmonitor=false', ...args], { cwd: root, maxBuffer: MAX_GIT_OUTPUT })
+    // fsmonitor and hooks are repository settings that can run an arbitrary command.
+    // `keepHooksPath` is only for asking where the hooks are, never for a command that runs them.
+    const safe = ['-c', 'core.fsmonitor=false', ...(keepHooksPath ? [] : ['-c', 'core.hooksPath=/dev/null'])]
+    const { stdout } = await run('git', [...safe, ...args], { cwd: root, maxBuffer: MAX_GIT_OUTPUT })
     return stdout
   } catch (error) {
     const { code, stderr, stdout } = error as { code?: number | string; stderr?: string; stdout?: string }

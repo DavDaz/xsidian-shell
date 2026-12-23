@@ -30,6 +30,9 @@ export const Triage = z.object({
   resumable: z
     .boolean()
     .describe('Someone could finish the work from the original request and `git diff` alone'),
+  layers: z
+    .array(z.string().min(1))
+    .describe('Separately built parts the change has to touch, such as database, API or interface. Empty when nothing changes'),
   risks: z
     .array(z.object({ item: z.number().int().min(1).max(6).describe('Number in the high-risk list'), reason: z.string() }))
     .describe('High-risk items that apply to the change'),
@@ -45,3 +48,28 @@ export const Work = z.object({
 })
 
 export type Work = z.infer<typeof Work>
+
+export const Plan = z.object({
+  feature: z.string().min(1).describe('Short name of the feature, 2 to 4 words, used for the file and the branch'),
+  title: z.string().min(1),
+  objective: z.string().min(1).describe('One sentence'),
+  specs: z
+    .array(z.string().min(1))
+    .min(1)
+    .max(20)
+    .describe('Requirements the result must meet. Quote the exact strings and examples of the person. Add none they did not ask for'),
+  tasks: z
+    .array(
+      z.object({
+        title: z.string().min(1).describe('What this task does'),
+        specs: z.array(z.number().int().min(1)).min(1).describe('Positions in specs, starting at 1'),
+        files: z.array(z.string().min(1)).max(12).describe('Files to change or create'),
+        commit: z.string().min(1).describe('Conventional commit message, such as "feat: add budgets table"'),
+      }),
+    )
+    .min(1)
+    .max(10)
+    .describe('In the order to do them. Each one is a commit that leaves the project working'),
+})
+
+export type Plan = z.infer<typeof Plan>

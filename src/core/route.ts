@@ -14,7 +14,7 @@ export interface Progress {
 }
 
 /** The first line that applies wins. */
-export function route({ intent, evidence, openQuestions, resumable }: Triage, done: Progress): Route {
+export function route({ intent, evidence, openQuestions, resumable, layers }: Triage, done: Progress): Route {
   if (intent === 'unclear') {
     return done.clarified
       ? { name: 'stop', reason: 'The request is still unclear.' }
@@ -25,6 +25,8 @@ export function route({ intent, evidence, openQuestions, resumable }: Triage, do
   }
   if (intent === 'question') return { name: 'answer', reason: 'It is a question, so nothing changes.' }
   if (openQuestions.length > 0 && !done.decided) return { name: 'ask', reason: 'There is a decision to make first.' }
+
+  if (layers.length > 1) return { name: 'large', reason: `It touches ${layers.join(', ')}: too much for one worker.` }
 
   return resumable
     ? { name: 'small', reason: 'The request and the diff are enough to finish it.' }

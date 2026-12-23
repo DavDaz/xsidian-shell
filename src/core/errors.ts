@@ -12,6 +12,8 @@ export class AgentError extends XsidianError {
   constructor(
     message: string,
     readonly tokens: Tokens,
+    readonly turns = 0,
+    readonly tools?: Record<string, number>,
   ) {
     super(message)
   }

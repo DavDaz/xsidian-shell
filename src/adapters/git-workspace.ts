@@ -46,6 +46,11 @@ export class GitWorkspace implements Workspace {
     this.written.add(name)
   }
 
+  async checkpoint(): Promise<void> {
+    this.start = undefined
+    this.written.clear()
+  }
+
   async changes(): Promise<string[]> {
     const base = await this.base()
     const [tracked, untracked] = await Promise.all([this.names(['diff', '--name-only', '--no-renames', base, '--']), this.untracked()])

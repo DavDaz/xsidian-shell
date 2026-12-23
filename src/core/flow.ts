@@ -1,9 +1,10 @@
-// The flow: triage, let the code pick the route, take that step, until the route is final. A small change is then done.
+// The flow: triage, let the code pick the route, take that step, until the route is final. A change is then made.
 import { addTokens, type AgentRunner, type Tokens } from './agent-runner.ts'
 import { projectContext } from './context.ts'
+import type { LargeInput, LargeResult } from './large.ts'
 import { exploreAll, type Exploration } from './phases/explore.ts'
 import { triage, type Answer } from './phases/triage.ts'
-import { work, type Outcome, type WorkDependencies } from './phases/work.ts'
+import { smallBrief, work, type Outcome, type WorkDependencies } from './phases/work.ts'
 import type { Project } from './project.ts'
 import { route, type Route } from './route.ts'
 import type { Question, Triage } from './schemas.ts'
@@ -16,10 +17,12 @@ export interface Findings {
 }
 
 export interface Step {
-  name: 'triage' | 'explore' | 'work'
+  name: 'triage' | 'explore' | 'plan' | 'work'
   tokens: Tokens
   /** One entry per agent. */
   turns: number[]
+  /** Calls made to each tool, on work steps. */
+  tools?: Record<string, number>
 }
 
 export interface FlowDependencies {
@@ -28,7 +31,7 @@ export interface FlowDependencies {
   explorer: AgentRunner
   limits: { triageTurns: number; exploreTurns: number; workTurns: number }
   /** What the small route writes with. */
-  writer: Pick<WorkDependencies, 'worker' | 'workspace' | 'shell' | 'verify'> & {
+  writer: Pick<WorkDependencies, 'worker' | 'workspace' | 'shell' | 'verify' | 'retry'> & {
     /** Whether the person can be asked to approve commands. */
     interactive: boolean
   }
@@ -38,6 +41,8 @@ export interface FlowDependencies {
   saveFindings(findings: Findings): Promise<string>
   /** Called as each step ends, so its cost is known even if a later one fails. */
   onStep(step: Step): void
+  /** The large route, which reports its own steps. */
+  large(input: LargeInput): Promise<LargeResult>
 }
 
 export interface FlowResult {
@@ -49,8 +54,10 @@ export interface FlowResult {
   unanswered?: Question
   /** What the worker did, on the small route. */
   work?: Outcome
-  /** Why the worker was not started. */
+  /** Why nothing was changed. */
   blocked?: string
+  /** What the large route did. */
+  large?: LargeResult
   findingsPath?: string
   tokens: Tokens
 }
@@ -58,7 +65,7 @@ export interface FlowResult {
 const ANY_CLARIFICATION: Question = { question: 'What do you want xsidian to do?', options: [] }
 
 export async function runFlow(dependencies: FlowDependencies, request: string): Promise<FlowResult> {
-  const { project, triager, explorer, limits, writer, ask, saveFindings, onStep } = dependencies
+  const { project, triager, explorer, limits, writer, ask, saveFindings, onStep, large } = dependencies
   const listing = await project.list()
   const context = await projectContext(project)
 
@@ -96,7 +103,7 @@ export async function runFlow(dependencies: FlowDependencies, request: string): 
   }
 
   async function doSmall(observed: Triage): Promise<Outcome> {
-    const { worker, workspace, shell, verify } = writer
+    const { worker, workspace, shell, verify, retry } = writer
     const { tokens, ...outcome } = await work(
       {
         project,
@@ -105,10 +112,11 @@ export async function runFlow(dependencies: FlowDependencies, request: string): 
         shell,
         verify,
         maxTurns: limits.workTurns,
+        retry,
         // Counted from the outcome, which also has what a failed attempt spent.
-        onAttempt: (tokens, turns) => onStep({ name: 'work', tokens, turns: [turns] }),
+        onAttempt: (tokens, turns, tools) => onStep({ name: 'work', tokens, turns: [turns], tools }),
       },
-      { request, context, answers, explorations, triage: observed },
+      smallBrief({ request, context, answers, explorations, triage: observed }),
     )
     spent.push(tokens)
     return outcome
@@ -159,6 +167,10 @@ export async function runFlow(dependencies: FlowDependencies, request: string): 
       }
       const outcome = await doSmall(observed)
       return { ...result(), work: outcome }
+    } else if (next.name === 'large') {
+      const done = await large({ request, context, answers, explorations, triage: observed })
+      spent.push(done.tokens)
+      return { ...result(), large: done }
     } else {
       return result()
     }

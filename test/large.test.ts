@@ -1,0 +1,397 @@
+import { expect, test } from 'bun:test'
+import { resumeLarge, startLarge, type Decision, type LargeDependencies, type LargeInput } from '../src/core/large.ts'
+import { AgentError, XsidianError } from '../src/core/errors.ts'
+import type { AgentRunner } from '../src/core/agent-runner.ts'
+import type { CommandResult } from '../src/core/project.ts'
+import { parseDocument, renderDocument } from '../src/core/task-document.ts'
+import { fakeProject } from './fake-project.ts'
+import { FAKE_TOKENS, fakeRunner } from './fake-runner.ts'
+import { triageData } from './triage-data.ts'
+
+const plan = {
+  feature: 'Budgets',
+  title: 'Budgets',
+  objective: 'Add budgets.',
+  specs: ['It lists budgets'],
+  tasks: [
+    { title: 'Add the table', specs: [1], files: ['a.sql'], commit: 'feat: add table' },
+    { title: 'Add the screen', specs: [1], files: ['b.ts'], commit: 'feat: add screen' },
+  ],
+}
+const done = { done: true, summary: 'Added it', checks: ['bun test'] }
+const PATH = 'odd/tasks/budgets.md'
+
+function setup({
+  decisions = [{ kind: 'approve' }] as Decision[],
+  confirms = [true] as boolean[],
+  replies = [done] as unknown[],
+  result = { approved: true, exitCode: 0, output: '' } as CommandResult,
+  files = ['a.sql'],
+  branch = 'main' as string | null,
+  documents = {} as Record<string, string>,
+  worker = undefined as AgentRunner | undefined,
+  leftovers = 'stop' as 'check' | 'continue' | 'stop',
+} = {}) {
+  const planner = fakeRunner(plan, { ...plan, tasks: [plan.tasks[0]] })
+  const fake = fakeRunner(...replies)
+  const state = {
+    branch: branch ?? undefined,
+    branches: ['main'] as string[],
+    documents: new Map(Object.entries(documents).map(([name, text]) => [name, text])),
+    committed: new Map<string, string>(),
+    commits: [] as { paths: string[]; message: string; body: string }[],
+    dirty: [] as string[],
+    blocker: undefined as string | undefined,
+    interactive: true,
+    failCommit: false,
+    asked: [] as { question: string; defaultYes: boolean }[],
+    reviewed: [] as { text: string; canChange: boolean }[],
+    tasks: [] as string[],
+    steps: [] as string[],
+    checkpoints: 0,
+    found: [] as { task: string; files: string[] }[],
+  }
+  /** Worker runs at the last checkpoint: only later ones leave changes in the tree. */
+  let before = 0
+  const name = (path: string) => path.replace(/^odd\/tasks\/|\.md$/g, '')
+
+  const dependencies: LargeDependencies = {
+    project: fakeProject(['src/a.ts']),
+    planner: planner.runner,
+    worker: worker ?? fake.runner,
+    workspace: {
+      changes: async () => (fake.requests.length > before ? files : state.dirty),
+      create: async () => {},
+      edit: async () => {},
+      diff: async () => 'THE DIFF',
+      checkpoint: async () => {
+        state.checkpoints++
+        before = fake.requests.length
+      },
+    },
+    shell: { run: async () => result },
+    history: {
+      branch: async () => state.branch,
+      isDefault: async (other) => other === 'main',
+      hasBranch: async (other) => state.branches.includes(other),
+      startBranch: async (other) => {
+        state.branches.push(other)
+        state.branch = other
+      },
+      blocker: async () => state.blocker,
+      isCommitted: async (path) => state.committed.get(path) === state.documents.get(name(path)),
+      commit: async (paths, message, body) => {
+        if (state.failCommit && body) throw new XsidianError('git commit failed')
+        state.commits.push({ paths, message, body })
+        for (const path of paths) {
+          const text = state.documents.get(name(path))
+          if (path.startsWith('odd/') && text !== undefined) state.committed.set(path, text)
+        }
+      },
+      skippedHooks: async () => ['pre-commit'],
+    },
+    documents: {
+      path: (feature) => `odd/tasks/${feature}.md`,
+      list: async () => [...state.documents.keys()],
+      exists: async (feature) => state.documents.has(feature),
+      read: async (feature) => state.documents.get(feature)!,
+      write: async (feature, text) => void state.documents.set(feature, text),
+    },
+    verify: [],
+    limits: { planTurns: 8, workTurns: 20 },
+    interactive: true,
+    today: '2026-12-23',
+    review: async ({ text, canChange }) => {
+      state.reviewed.push({ text, canChange })
+      return decisions[Math.min(state.reviewed.length, decisions.length) - 1]!
+    },
+    confirm: async (question, defaultYes) => {
+      state.asked.push({ question, defaultYes })
+      return confirms[Math.min(state.asked.length, confirms.length) - 1]!
+    },
+    retry: async () => true,
+    leftovers: async (task, files) => {
+      state.found.push({ task: task.id, files })
+      return leftovers
+    },
+    onStep: (step) => state.steps.push(step.name),
+    onTask: (task, outcome) => state.tasks.push(`${task.id} ${outcome.status}`),
+  }
+  const input: LargeInput = {
+    request: 'add a budgets screen',
+    context: 'NOTES',
+    answers: [],
+    explorations: [],
+    triage: triageData({ resumable: false }),
+  }
+  const statuses = () => parseDocument(state.documents.get('budgets')!).tasks.map((task) => task.status)
+
+  return {
+    dependencies,
+    state,
+    planner,
+    worker: fake,
+    statuses,
+    start: () => startLarge(dependencies, input),
+    resume: (feature?: string) => resumeLarge(dependencies, feature),
+  }
+}
+
+test('plans, branches, asks for approval, then commits each task on its own', async () => {
+  const { start, state, worker, statuses } = setup()
+
+  const result = await start()
+
+  expect(result.status).toBe('finished')
+  expect([result.feature, result.path, state.branch]).toEqual(['budgets', PATH, 'feat/budgets'])
+  expect(state.commits).toEqual([
+    { paths: [PATH], message: 'docs(odd): plan budgets', body: '' },
+    { paths: ['a.sql', PATH], message: 'feat: add table', body: `Task: T1 of ${PATH}` },
+    { paths: ['a.sql', PATH], message: 'feat: add screen', body: `Task: T2 of ${PATH}` },
+  ])
+  expect(statuses()).toEqual(['done', 'done'])
+  expect(state.documents.get('budgets')).toContain('- L2 (2026-12-23, T1): verified with `bun test`. Added it')
+  expect(worker.requests.map((request) => request.prompt.match(/Your task: (T\d)/)?.[1])).toEqual(['T1', 'T2'])
+  expect(state.asked).toEqual([{ question: 'Continue with T2: Add the screen?', defaultYes: true }])
+  expect(state.steps).toEqual(['plan', 'work', 'work'])
+  expect(state.checkpoints).toBe(2)
+  expect(result.tokens.total).toBe(FAKE_TOKENS.total * 3)
+  expect(result.skippedHooks).toEqual(['pre-commit'])
+  expect(result.tasks.map((task) => task.status)).toEqual(['done', 'done'])
+})
+
+test('stays on a branch that is not the default one', async () => {
+  const { start, state } = setup({ branch: 'feat/mine' })
+
+  await start()
+
+  expect(state.branch).toBe('feat/mine')
+  expect(state.documents.get('budgets')).toContain('Branch `feat/mine`')
+})
+
+test.each([
+  ['the document', { documents: { budgets: 'kept' } }],
+  ['the branch', {}],
+])('never reuses a name taken by %s', async (_, options) => {
+  const { start, state } = setup({ ...options, confirms: [false] })
+  if (!('documents' in options)) state.branches.push('feat/budgets')
+
+  const result = await start()
+
+  expect([result.feature, state.branch]).toEqual(['budgets-2', 'feat/budgets-2'])
+  if ('documents' in options) expect(state.documents.get('budgets')).toBe('kept')
+})
+
+test('without approval the document stays, uncommitted, and nothing is built', async () => {
+  const { start, state, worker } = setup({ decisions: [{ kind: 'stop' }] })
+
+  const result = await start()
+
+  expect(result.status).toBe('paused')
+  expect(result.reason).toContain('not approved')
+  expect([state.commits.length, worker.requests.length, state.documents.size]).toEqual([0, 0, 1])
+})
+
+test('a requested change plans again, and the new plan is what gets approved', async () => {
+  const { start, state, planner } = setup({ decisions: [{ kind: 'change', comment: 'one task' }, { kind: 'approve' }] })
+
+  const result = await start()
+
+  expect(planner.requests[1]?.prompt).toContain('one task')
+  expect(planner.requests[1]?.prompt).toContain('Add the screen')
+  expect(state.reviewed[1]?.text).not.toContain('Add the screen')
+  expect(result.tasks).toHaveLength(1)
+  expect(state.commits).toHaveLength(2)
+})
+
+test('approves what is in the file at that moment, not what was shown', async () => {
+  const { start, state, dependencies } = setup()
+  dependencies.review = async ({ text }) => {
+    state.documents.set('budgets', text.replace('Add the table.', 'Add the view.'))
+    return { kind: 'approve' }
+  }
+
+  const result = await start()
+
+  expect(result.tasks[0]?.title).toBe('Add the view')
+})
+
+test.each([
+  ['no terminal', { interactive: false }, 'terminal'],
+  ['no Git identity', { blocker: 'Git does not know who you are.' }, 'who you are'],
+])('with %s it stops before planning', async (_, change, message) => {
+  const { start, state, planner, dependencies } = setup()
+  if ('interactive' in change) dependencies.interactive = false
+  else state.blocker = change.blocker
+
+  const result = await start()
+
+  expect(result.status).toBe('blocked')
+  expect(result.reason).toContain(message)
+  expect(planner.requests).toHaveLength(0)
+})
+
+test.each([
+  ['its checks still fail', { result: { approved: true, exitCode: 1, output: 'BOOM' } as CommandResult }, 'T1 failed'],
+  ['the worker does not finish', { replies: [{ ...done, done: false }] }, 'T1 incomplete'],
+])('when %s, nothing is committed and the document is untouched', async (_, options, reported) => {
+  const { start, state, statuses } = setup(options)
+
+  const result = await start()
+
+  expect(result.status).toBe('failed')
+  expect(state.tasks).toEqual([reported])
+  expect(state.commits).toHaveLength(1)
+  expect(statuses()).toEqual(['pending', 'pending'])
+})
+
+test.each([
+  ['an unverified task', { result: { approved: false } as CommandResult }, 'not verified', 'committed without verification'],
+  ['a task that changed nothing', { files: [] }, 'changed nothing', 'nothing to change'],
+])('asks before recording %s, with no as the default', async (_, options, question, logged) => {
+  const refused = setup({ ...options, confirms: [false] })
+  expect((await refused.start()).status).toBe('paused')
+  expect(refused.state.asked[0]).toMatchObject({ defaultYes: false })
+  expect(refused.state.asked[0]?.question).toContain(question)
+  expect(refused.statuses()).toEqual(['pending', 'pending'])
+  expect(refused.state.commits).toHaveLength(1)
+
+  const accepted = setup(options)
+  expect((await accepted.start()).status).toBe('finished')
+  expect(accepted.state.documents.get('budgets')).toContain(logged)
+})
+
+test('a commit that fails leaves the task pending', async () => {
+  const { start, state, statuses } = setup()
+  state.failCommit = true
+
+  const result = await start()
+
+  expect(result.status).toBe('failed')
+  expect(result.reason).toContain('git commit failed')
+  expect(statuses()).toEqual(['pending', 'pending'])
+})
+
+test('a failed planner throws with its tokens, and writes nothing', async () => {
+  const { start, state, dependencies } = setup()
+  dependencies.planner = {
+    run: async () => {
+      throw new AgentError('limitTurns', FAKE_TOKENS)
+    },
+  }
+
+  await expect(start()).rejects.toThrow('limitTurns')
+  expect([state.documents.size, state.branch]).toEqual([0, 'main'])
+})
+
+test('stops between tasks, and resume finishes without asking approval again', async () => {
+  const { start, resume, state, statuses } = setup({ confirms: [false] })
+  expect((await start()).status).toBe('paused')
+  expect(statuses()).toEqual(['done', 'pending'])
+
+  const result = await resume()
+
+  expect(result.status).toBe('finished')
+  expect(state.reviewed).toHaveLength(1)
+  expect(statuses()).toEqual(['done', 'done'])
+})
+
+test('resume asks approval again for a document that is not committed as it is', async () => {
+  const { start, resume, state } = setup({ confirms: [false], decisions: [{ kind: 'approve' }, { kind: 'stop' }] })
+  await start()
+  state.documents.set('budgets', `${state.documents.get('budgets')}by hand\n`)
+
+  const result = await resume('budgets')
+
+  expect(result.status).toBe('paused')
+  // A task is already done, so the plan cannot be replaced.
+  expect(state.reviewed[1]?.canChange).toBe(false)
+})
+
+const written = (branch: string, title = 'Budgets') =>
+  renderDocument({ plan: { ...plan, title }, branch, request: 'r', tests: [], risks: [], decisions: [], date: '2026-12-23' })
+
+test.each([
+  ['there is no document', {}, undefined, 'nothing to resume'],
+  ['the name is unknown', {}, 'nope', 'odd/tasks/nope.md'],
+  ['it belongs to another branch', { documents: { budgets: written('feat/budgets') } }, undefined, 'git switch feat/budgets'],
+  ['it is named but on another branch', { documents: { budgets: written('feat/budgets') } }, 'budgets', 'git switch feat/budgets'],
+  ['two fit', { branch: 'feat/x', documents: { a: written('feat/x'), b: written('feat/x') } }, undefined, 'a, b'],
+  ['no branch is checked out', { branch: null, documents: { a: written('feat/x') } }, 'a', 'branch'],
+])('resume is blocked when %s', async (_, options, feature, message) => {
+  const { resume, worker } = setup(options)
+
+  const result = await resume(feature)
+
+  expect(result.status).toBe('blocked')
+  expect(result.reason).toContain(message)
+  expect(worker.requests).toHaveLength(0)
+})
+
+test('resume takes the document of this branch and skips the ones it cannot read', async () => {
+  const { resume } = setup({
+    branch: 'feat/budgets',
+    documents: { old: '# Old\n## Tasks\n- [x] done\n', budgets: written('feat/budgets') },
+    files: ['a.sql'],
+  })
+
+  const result = await resume()
+
+  expect([result.status, result.feature]).toEqual(['finished', 'budgets'])
+})
+
+test('resume refuses other uncommitted changes, not the document itself', async () => {
+  const blocked = setup({ branch: 'feat/x', documents: { budgets: written('feat/x') } })
+  blocked.state.dirty = [PATH, 'src/a.ts']
+  expect((await blocked.resume()).reason).toContain('src/a.ts')
+  expect(blocked.worker.requests).toHaveLength(0)
+
+  const fine = setup({ branch: 'feat/x', documents: { budgets: written('feat/x') } })
+  fine.state.dirty = [PATH]
+  expect((await fine.resume()).status).toBe('finished')
+})
+
+const unfinished = (leftovers: 'check' | 'continue' | 'stop', confirms = [true, false]) => {
+  const all = setup({ branch: 'feat/x', documents: { budgets: written('feat/x') }, leftovers, confirms })
+  all.state.dirty = [PATH, 'src/a.ts']
+  return all
+}
+
+test('resume can check and commit what was left in the tree, without the model', async () => {
+  const { resume, state, worker, statuses } = unfinished('check')
+
+  const result = await resume()
+
+  expect(result.status).toBe('paused')
+  expect(state.found).toEqual([{ task: 'T1', files: ['src/a.ts'] }])
+  expect(worker.requests).toHaveLength(0)
+  expect(state.commits.at(-1)).toMatchObject({ paths: [PATH, 'src/a.ts', PATH].filter((path, index, all) => all.indexOf(path) === index) })
+  expect(state.asked[0]?.question).toContain('not verified')
+  expect(statuses()).toEqual(['done', 'pending'])
+})
+
+test('resume can hand what was left to the worker, only for the first task', async () => {
+  const { resume, worker } = unfinished('continue', [true])
+
+  await resume()
+
+  expect(worker.requests[0]?.prompt).toContain('not committed')
+  expect(worker.requests[1]?.prompt).not.toContain('not committed')
+})
+
+test('resume asks nothing about a clean tree', async () => {
+  const { resume, state } = setup({ branch: 'feat/x', documents: { budgets: written('feat/x') } })
+
+  await resume()
+
+  expect(state.found).toEqual([])
+})
+
+test('hands each task the files it names', async () => {
+  const { start, worker, dependencies } = setup({ confirms: [false] })
+  dependencies.project = fakeProject(['a.sql'], { 'a.sql': 'CREATE TABLE a;' })
+
+  await start()
+
+  expect(worker.requests[0]?.prompt).toContain('--- a.sql ---\nCREATE TABLE a;')
+})

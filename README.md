@@ -2,7 +2,7 @@
 
 A minimal development agent for the terminal. It sizes each request and does what that request needs: answer it, make a small change, or plan a large one.
 
-> **Status: in development (phase 5 done).** Today xsidian sizes a request, asks, explores, answers and makes small changes; it does not do large ones yet. See [what works today](#what-works-today) and the [roadmap](#roadmap).
+> **Status: in development (phase 6 built, not yet tried on a real project).** Today xsidian sizes a request, asks, explores, answers and makes small and large changes; nobody reviews them yet. See [what works today](#what-works-today) and the [roadmap](#roadmap).
 
 ```bash
 xsidian "add a budgets screen"
@@ -16,7 +16,7 @@ Tools like Claude Code or gentle-shell cover long conversations. xsidian is the 
 
 ## How it works
 
-The large route arrives in phase 6: today xsidian says it would take it and stops. The separate check of high-risk changes arrives in phase 7.
+The separate check of high-risk changes arrives in phase 7.
 
 ```
 request
@@ -25,11 +25,11 @@ request
   → not understood?        explorers read the code
   → only a question?       answers it
   → a decision to make?    asks you, with options
-  → resumable from a diff? small: does it and verifies it
+  → one layer, resumable?  small: does it and verifies it
   → otherwise              large: writes a task document you approve, then works task by task
 ```
 
-High-risk changes are also checked by a separate agent. The sizing follows the ODD workflow of [gentle-shell](https://github.com/Gentleman-Programming/gentle-shell).
+From phase 7, high-risk changes are also checked by a separate agent. The sizing follows the ODD workflow of [gentle-shell](https://github.com/Gentleman-Programming/gentle-shell).
 
 ## Requirements
 
@@ -51,8 +51,9 @@ The executable needs neither Bun nor Node on the machine where it runs.
 ## What works today
 
 ```bash
-xsidian "add a budgets screen"   # sizes it, asks or explores if needed, does it if it is small
+xsidian "add a budgets screen"   # sizes it, asks or explores if needed, then does it
 xsidian "where is the session checked?"   # answers it
+xsidian resume                   # continues the large change of this branch
 xsidian doctor                   # checks Git, the configuration and the visible files; calls no model
 ```
 
@@ -72,12 +73,33 @@ To keep the cost down:
 
 A worker makes the change, then commands check it. It needs a terminal and a clean Git tree, so the diff at the end holds only what xsidian did. With uncommitted changes, a request for a change stops right after it is sized, before asking anything.
 
+- Each file the worker reads or edits is shown as it happens, so you can stop a run that is getting nowhere with Ctrl-C.
 - Files are edited without asking. **Every command asks for your approval**, showing it in full. The default answer is no.
-- The checks are the `verify` commands of the configuration. Without them, the worker proposes up to 3. A failed check goes back to a new worker, 3 attempts in all.
+- The checks are the `verify` commands of the configuration. Without them, the worker proposes up to 3. When one fails, xsidian shows the end of its output and asks before giving it to a new worker, 3 attempts in all.
 - It ends with the diff and one of: verified, not verified, nothing changed, failed or incomplete. The last two exit with code 1, as does a change that could not start.
 - It never commits or pushes. To drop a change, use Git (`git restore` and, for new files, `git clean`).
 
 The output of a failed check, up to its last 10,000 characters, is sent to Amazon Bedrock with the next attempt.
+
+## Large changes
+
+A large change touches two or more layers, such as a database and an API, or could not be resumed from the request and the diff alone. It also needs a terminal and a clean Git tree.
+
+1. A planner reads a little and writes `odd/tasks/<feature>.md`: specs, tasks and a log, in the format of gentle-shell. On your default branch, xsidian creates `feat/<feature>` first.
+2. You approve it, ask for a change, or leave it for later. You can edit the file before approving. Approving commits it.
+3. Each task is done by a new worker, checked like a small change, and committed together with the updated document. Then xsidian asks whether to go on. The worker gets the files the task names with its first message, up to 60,000 characters in all, so it does not have to ask for them one by one. It is not handed them twice, and after 6 turns without trying to edit it can no longer read.
+
+```bash
+xsidian resume            # the feature with pending tasks on this branch
+xsidian resume budgets    # odd/tasks/budgets.md
+```
+
+- A task whose checks fail, or that is not finished, is not committed: its changes stay in the tree and the document is untouched.
+- With uncommitted changes, `resume` lists them and asks whether they are the work of the next task. It can check and commit them without calling the model, let a worker finish them, or stop.
+- A task that was not verified, or changed nothing, is recorded only if you say so.
+- `resume` does not switch branches. It asks for approval again if the document is not committed as it is.
+- **Commits and branches run no Git hooks**, because the worker can edit what they call. xsidian names the hooks it skipped. Put what they check in `verify`, or leave it to CI.
+- xsidian never pushes, deletes a branch or rewrites history.
 
 ## Configuration
 
@@ -89,11 +111,12 @@ The output of a failed check, up to its last 10,000 characters, is sent to Amazo
   "models": {
     "triage": "global.amazon.ergo-1.0",
     "explore": "global.amazon.ergo-1.0",
+    "plan": "global.amazon.ergo-1.0",
     "work": "global.amazon.ergo-1.0"
   },
   "verify": ["npm test"],
   "exclude": [".agents", ".claude", ".engram", ".codegraph"],
-  "limits": { "triageTurns": 4, "exploreTurns": 15, "workTurns": 20 }
+  "limits": { "triageTurns": 4, "exploreTurns": 15, "planTurns": 8, "workTurns": 20 }
 }
 ```
 
@@ -103,7 +126,7 @@ The output of a failed check, up to its last 10,000 characters, is sent to Amazo
 | `models` | Bedrock model ID for each step | `global.amazon.ergo-1.0` |
 | `verify` | Commands that check a change. Each run asks for approval | None: the worker proposes them |
 | `exclude` | Folders or files xsidian never reads. A name matches at any depth; a value with `/` is a path from the root. It replaces the default list | `.agents`, `.claude`, `.engram`, `.codegraph` |
-| `limits` | Maximum model turns per agent | `triageTurns` 4, `exploreTurns` 15, `workTurns` 20 |
+| `limits` | Maximum model turns per agent | `triageTurns` 4, `exploreTurns` 15, `planTurns` 8, `workTurns` 20 |
 
 A terminal option wins over this file, which wins over the default. Never put credentials here.
 
@@ -112,9 +135,9 @@ A terminal option wins over this file, which wins over the default. Never put cr
 - Agents only read files inside the project that Git does not ignore.
 - Files that may hold secrets (`.env*`, private keys, `.npmrc`, credential files) are never listed, searched or read, even when tracked. The rule goes by file name: it does not detect a secret written inside a source file.
 - **The code the agents read is sent to Amazon Bedrock.** Do not use xsidian on repositories where that is not allowed.
-- A small change edits files without asking, only on a clean Git tree. It cannot write outside the project, through links, in `.git/`, or in files that are sensitive, excluded, ignored by Git or `xsidian.config.json`.
+- A change edits files without asking, only on a clean Git tree. It cannot write outside the project, through links, in `.git/`, or in files that are sensitive, excluded, ignored by Git or `xsidian.config.json`.
 - Every command asks for your approval. An approved command runs with your permissions and can do anything you can, including reading your credentials.
-- Large work (phase 6) will commit each task on a branch. xsidian never pushes.
+- A large change commits on a branch other than the default one, without running Git hooks. xsidian never pushes.
 
 ## Roadmap
 
@@ -124,7 +147,7 @@ A terminal option wins over this file, which wins over the default. Never put cr
 - [x] **Phase 3:** review the code per focus.
 - [x] **Phase 4:** triage and routes, read only.
 - [x] **Phase 5:** small changes, the first useful version.
-- [ ] **Phase 6:** large work: task document, commits and `resume`.
+- [ ] **Phase 6:** large work: task document, commits and `resume`. Built; the real trial is pending.
 - [ ] **Phase 7:** a separate verifier for high-risk changes.
 
 Details in [PLAN-CLI.md](PLAN-CLI.md).

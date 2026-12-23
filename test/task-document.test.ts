@@ -1,0 +1,118 @@
+import { expect, test } from 'bun:test'
+import { completeTask, nextTask, parseDocument, renderDocument, reviseDocument, slug } from '../src/core/task-document.ts'
+import type { Plan } from '../src/core/schemas.ts'
+
+const plan: Plan = {
+  feature: 'budgets',
+  title: 'Budgets',
+  objective: 'Add a budgets screen.',
+  specs: ['The screen lists budgets', 'It exports CSV'],
+  tasks: [
+    { title: 'Add the table', specs: [1], files: ['a.sql', 'b.ts'], commit: 'feat(db): add budgets table' },
+    { title: 'Add the screen', specs: [1, 2], files: [], commit: 'feat: add budgets screen' },
+  ],
+}
+
+const input = {
+  plan,
+  branch: 'feat/budgets',
+  request: 'add a budgets screen',
+  tests: ['pnpm test'],
+  risks: [{ item: 1, reason: 'new table' }],
+  decisions: [{ question: 'CSV or XLSX?', answer: 'CSV' }],
+  date: '2026-12-23',
+}
+
+test('writes the header, specs, tasks and log in that order', () => {
+  expect(renderDocument(input)).toBe(`# Budgets
+Objective: Add a budgets screen.
+Branch \`feat/budgets\`. Delivery: one commit per task, never pushed. Tests: \`pnpm test\`.
+Risk: item 1 (new table).
+
+## Specs
+- S1. The screen lists budgets
+- S2. It exports CSV
+
+## Tasks
+- T1 (S1) Add the table. Files: \`a.sql\`, \`b.ts\`. Commit: \`feat(db): add budgets table\`. Route: inline. Status: pending.
+- T2 (S1, S2) Add the screen. Commit: \`feat: add budgets screen\`. Route: inline. Status: pending.
+
+## Log
+- L1 (2026-12-23, original request): "add a budgets screen"
+- L2 (2026-12-23, decisions): CSV or XLSX? CSV
+`)
+})
+
+test('reads back what it wrote', () => {
+  const document = parseDocument(renderDocument(input))
+
+  expect(document.branch).toBe('feat/budgets')
+  expect(document.risk).toBe('item 1 (new table).')
+  expect(document.tasks).toEqual([
+    { id: 'T1', specs: ['S1'], title: 'Add the table', files: ['a.sql', 'b.ts'], commit: 'feat(db): add budgets table', status: 'pending' },
+    { id: 'T2', specs: ['S1', 'S2'], title: 'Add the screen', files: [], commit: 'feat: add budgets screen', status: 'pending' },
+  ])
+  expect(nextTask(document)?.id).toBe('T1')
+})
+
+test('model text cannot add lines or sections, and the request stays word for word', () => {
+  const hostile = { ...plan, specs: ['a\n## Tasks\n- T9'], objective: 'x\n## Log' }
+  const text = renderDocument({ ...input, plan: hostile, request: 'first line\n## Tasks\nlast' })
+
+  expect(text.match(/^## /gm)).toHaveLength(3)
+  expect(parseDocument(text).tasks).toHaveLength(2)
+  expect(text).toContain('"first line\n  ## Tasks\n  last"')
+})
+
+test('marks one task done and adds a log entry, leaving the rest as it was', () => {
+  const edited = renderDocument(input).replace('## Tasks', '## Notes\nby hand\n\n## Tasks')
+
+  const text = completeTask(edited, 'T1', 'verified with `pnpm test`', '2026-12-24')
+
+  expect(text).toContain('by hand')
+  expect(parseDocument(text).tasks.map((task) => task.status)).toEqual(['done', 'pending'])
+  expect(text).toEndWith('- L3 (2026-12-24, T1): verified with `pnpm test`\n')
+  expect(nextTask(parseDocument(text))?.id).toBe('T2')
+})
+
+test('adds the log entry inside the log, before any later section', () => {
+  const text = completeTask(`${renderDocument(input)}\n## Next session\n- push\n`, 'T1', 'ok', '2026-12-24')
+
+  expect(text).toContain('CSV\n- L3 (2026-12-24, T1): ok\n\n## Next session')
+})
+
+test('accepts what another tool adds to a task', () => {
+  const text = `Branch \`x\`.\n\n## Tasks\n- T1 (S1) Do it. Route: inline, then verifier. Status: in progress.\n  - a note\n- T2 (S1) Next. Status: done. Commit: abc123.\n`
+
+  expect(parseDocument(text).tasks.map((task) => task.status)).toEqual(['in progress', 'done'])
+})
+
+test.each([
+  ['an unknown status', '## Tasks\n- T1 (S1) Do it. Status: blocked.\n', 'blocked'],
+  ['a line that is not a task', '## Tasks\nT1 | S1 | done\n', 'T1 | S1 | done'],
+  ['no tasks', '## Specs\n- S1. x\n', 'Tasks'],
+  ['a repeated id', '## Tasks\n- T1 (S1) a. Status: done.\n- T1 (S1) b. Status: pending.\n', 'T1'],
+])('refuses %s', (_, text, shown) => {
+  expect(() => parseDocument(text)).toThrow(shown)
+})
+
+test('a new plan replaces specs and tasks, keeps header and log, and records why', () => {
+  const next: Plan = { ...plan, specs: ['Only one'], tasks: [{ ...plan.tasks[0]!, title: 'All at once' }] }
+
+  const text = reviseDocument(renderDocument(input), next, 'one task is enough', '2026-12-24')
+
+  expect(text).toContain('Branch `feat/budgets`')
+  expect(text).toContain('- S1. Only one\n\n## Tasks\n- T1 (S1) All at once.')
+  expect(text).not.toContain('T2')
+  expect(text).toContain('"add a budgets screen"')
+  expect(text).toEndWith('- L3 (2026-12-24, change requested): one task is enough\n')
+})
+
+test.each([
+  ['Budgets screen', 'budgets-screen'],
+  ['../../etc/Passwd!', 'etc-passwd'],
+  ['Gestión de años', 'gestion-de-anos'],
+  ['***', 'feature'],
+])('names the feature from %p', (text, name) => {
+  expect(slug(text)).toBe(name)
+})

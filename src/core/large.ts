@@ -1,0 +1,294 @@
+// The large route: plan the request into a feature document, get it approved, then do one task and one commit at a time.
+import { addTokens, type AgentRunner, type Tokens } from './agent-runner.ts'
+import { projectContext } from './context.ts'
+import { XsidianError } from './errors.ts'
+import type { Step } from './flow.ts'
+import { plan, planBrief, revisionBrief } from './phases/plan.ts'
+import type { Exploration } from './phases/explore.ts'
+import type { Answer } from './phases/triage.ts'
+import { taskBrief, work, type Leftovers, type Outcome, type WorkDependencies } from './phases/work.ts'
+import type { Documents, History, Project } from './project.ts'
+import type { Triage } from './schemas.ts'
+import { completeTask, nextTask, parseDocument, renderDocument, reviseDocument, slug, type Task, type TaskDocument } from './task-document.ts'
+
+export type Decision = { kind: 'approve' } | { kind: 'change'; comment: string } | { kind: 'stop' }
+
+export interface LargeDependencies extends Pick<WorkDependencies, 'worker' | 'workspace' | 'shell' | 'verify' | 'retry'> {
+  project: Project
+  planner: AgentRunner
+  history: History
+  documents: Documents
+  limits: { planTurns: number; workTurns: number }
+  /** Whether the person can be asked anything. */
+  interactive: boolean
+  /** The date written in the log. */
+  today: string
+  /** Shows the document and takes the decision on it. `canChange` is false once a task is done. */
+  review(document: { path: string; text: string; canChange: boolean }): Promise<Decision>
+  /** False when the person cancels. */
+  confirm(question: string, defaultYes: boolean): Promise<boolean>
+  /** What to do with uncommitted changes found by resume, if they belong to this task. */
+  leftovers(task: Task, files: string[]): Promise<Leftovers | 'stop'>
+  onStep(step: Step): void
+  onTask(task: Task, outcome: Outcome): void
+}
+
+export interface LargeInput {
+  request: string
+  context: string
+  answers: Answer[]
+  explorations: Exploration[]
+  triage: Triage
+}
+
+export interface LargeResult {
+  status: 'finished' | 'paused' | 'failed' | 'blocked'
+  /** Why it did not finish. */
+  reason?: string
+  feature?: string
+  path?: string
+  risk?: string
+  /** The tasks of the document, as it was left. */
+  tasks: Task[]
+  skippedHooks: string[]
+  tokens: Tokens
+}
+
+const NO_TERMINAL = 'There is no terminal to approve the plan and the commands, so xsidian changes nothing.'
+
+type End = Pick<LargeResult, 'status' | 'reason'>
+
+/** One run over a large change: what it spent and how it ends. */
+class Run {
+  private readonly spent: Tokens[] = []
+  private feature?: string
+  private document?: TaskDocument
+
+  constructor(private readonly dependencies: LargeDependencies) {}
+
+  async end({ status, reason }: End): Promise<LargeResult> {
+    return {
+      status,
+      reason,
+      feature: this.feature,
+      path: this.feature && this.dependencies.documents.path(this.feature),
+      risk: this.document?.risk,
+      tasks: this.document?.tasks ?? [],
+      skippedHooks: this.feature ? await this.dependencies.history.skippedHooks() : [],
+      tokens: addTokens(...this.spent),
+    }
+  }
+
+  private async newPlan(brief: string) {
+    const { planner, limits, onStep } = this.dependencies
+    const { data, tokens, turns } = await plan(planner, brief, limits.planTurns)
+    this.spent.push(tokens)
+    onStep({ name: 'plan', tokens, turns: [turns] })
+    return data
+  }
+
+  /** A name no document or branch has: nothing is ever overwritten. */
+  private async freeName(wanted: string): Promise<string> {
+    const { documents, history } = this.dependencies
+    for (let number = 1; ; number++) {
+      const name = number === 1 ? wanted : `${wanted}-${number}`
+      if (!(await documents.exists(name)) && !(await history.hasBranch(`feat/${name}`))) return name
+    }
+  }
+
+  async start({ request, context, answers, explorations, triage }: LargeInput): Promise<LargeResult> {
+    const { project, history, documents, verify, interactive, today } = this.dependencies
+    if (!interactive) return this.end({ status: 'blocked', reason: NO_TERMINAL })
+    const blocker = await history.blocker()
+    if (blocker) return this.end({ status: 'blocked', reason: blocker })
+
+    const { files } = await project.list()
+    const planned = await this.newPlan(planBrief({ request, context, answers, explorations, triage, files }))
+
+    const name = await this.freeName(slug(planned.feature))
+    const current = await history.branch()
+    let branch = current
+    if (!branch || (await history.isDefault(branch))) {
+      branch = `feat/${name}`
+      await history.startBranch(branch)
+    }
+    const text = renderDocument({ plan: planned, branch, request, tests: verify, risks: triage.risks, decisions: answers, date: today })
+    await documents.write(name, text)
+
+    return this.run(name, context)
+  }
+
+  async resume(wanted?: string): Promise<LargeResult> {
+    const { project, history, documents, workspace, interactive, leftovers } = this.dependencies
+    const blocked = (reason: string) => this.end({ status: 'blocked', reason })
+
+    if (!interactive) return blocked(NO_TERMINAL)
+    const blocker = await history.blocker()
+    if (blocker) return blocked(blocker)
+    const current = await history.branch()
+    if (!current) return blocked('No branch is checked out. Switch to the branch of the feature and run xsidian again.')
+
+    const names = await documents.list()
+    if (wanted && !names.includes(wanted)) return blocked(`There is no ${documents.path(wanted)}.`)
+    const picked = wanted ? { name: wanted } : await this.pick(names, current)
+    if (picked.name === undefined) return blocked(picked.reason)
+
+    const { name } = picked
+    const document = parseDocument(await documents.read(name))
+    this.feature = name
+    this.document = document
+    const next = nextTask(document)
+    if (!next) return this.end({ status: 'finished' })
+    if (document.branch && document.branch !== current) return blocked(`Run \`git switch ${document.branch}\` first.`)
+    if (!document.branch && (await history.isDefault(current))) {
+      return blocked('The document names no branch. Switch to the branch of the feature and run xsidian again.')
+    }
+
+    await workspace.checkpoint()
+    const others = (await workspace.changes()).filter((file) => file !== documents.path(name))
+    const found = others.length > 0 ? await leftovers(next, others) : undefined
+    if (found === 'stop') return blocked(`There are uncommitted changes: ${others.join(', ')}. Commit or discard them first.`)
+
+    return this.run(name, await projectContext(project), found)
+  }
+
+  /** The one document with pending tasks on this branch. Documents of another format are left alone. */
+  private async pick(names: string[], current: string): Promise<{ name: string } | { name?: undefined; reason: string }> {
+    const { documents, history } = this.dependencies
+    const onDefault = await history.isDefault(current)
+    const pending: { name: string; branch?: string }[] = []
+
+    for (const name of names) {
+      try {
+        const document = parseDocument(await documents.read(name))
+        if (nextTask(document)) pending.push({ name, branch: document.branch })
+      } catch (error) {
+        if (!(error instanceof XsidianError)) throw error
+      }
+    }
+
+    const here = pending.filter(({ branch }) => (branch ? branch === current : !onDefault))
+    if (here.length === 1) return { name: here[0]!.name }
+    if (here.length > 1) {
+      return { reason: `More than one feature has pending tasks here: ${here.map(({ name }) => name).join(', ')}. Name one: xsidian resume <feature>` }
+    }
+    const elsewhere = pending.flatMap(({ name, branch }) => (branch ? [`${name} (git switch ${branch})`] : []))
+    return {
+      reason: elsewhere.length > 0 ? `No pending feature belongs to this branch. Elsewhere: ${elsewhere.join(', ')}` : 'There is nothing to resume.',
+    }
+  }
+
+  private async run(name: string, context: string, leftovers?: Leftovers): Promise<LargeResult> {
+    const { documents, history } = this.dependencies
+    this.feature = name
+
+    if (!(await history.isCommitted(documents.path(name)))) {
+      const refused = await this.approval(name, context)
+      if (refused) return this.end(refused)
+    }
+
+    for (;;) {
+      const stopped = await this.task(name, context, leftovers)
+      if (stopped) return this.end(stopped)
+      leftovers = undefined
+    }
+  }
+
+  /** The approved document is committed, which is how a later run knows it was approved. */
+  private async approval(name: string, context: string): Promise<End | undefined> {
+    const { documents, history, project, review, today } = this.dependencies
+    const path = documents.path(name)
+    let text = await documents.read(name)
+
+    for (;;) {
+      this.document = parseDocument(text)
+      const canChange = this.document.tasks.every((task) => task.status === 'pending')
+      const decision = await review({ path, text, canChange })
+
+      if (decision.kind === 'stop') return { status: 'paused', reason: 'The document is not approved yet.' }
+      if (decision.kind === 'approve') break
+
+      const { files } = await project.list()
+      const planned = await this.newPlan(revisionBrief({ context, document: text, comment: decision.comment, files }))
+      text = reviseDocument(text, planned, decision.comment, today)
+      await documents.write(name, text)
+    }
+
+    // The person may have edited the file before approving.
+    this.document = parseDocument(await documents.read(name))
+    await history.commit([path], `docs(odd): plan ${name}`, '')
+  }
+
+  /** Does the next task and commits it. Returns how the run ends, if it does. */
+  private async task(name: string, context: string, leftovers?: Leftovers): Promise<End | undefined> {
+    const { project, worker, workspace, shell, verify, retry, documents, history, limits, today, confirm, onStep, onTask } = this.dependencies
+    const path = documents.path(name)
+    const text = await documents.read(name)
+    this.document = parseDocument(text)
+    const task = nextTask(this.document)
+    if (!task) return { status: 'finished' }
+
+    await workspace.checkpoint()
+    const { tokens, ...outcome } = await work(
+      {
+        project,
+        worker,
+        workspace,
+        shell,
+        verify,
+        maxTurns: limits.workTurns,
+        retry,
+        onAttempt: (tokens, turns, tools) => onStep({ name: 'work', tokens, turns: [turns], tools }),
+      },
+      taskBrief({ context, path, document: text, task }),
+      leftovers,
+      task.files,
+    )
+    this.spent.push(tokens)
+    onTask(task, outcome)
+
+    const { status } = outcome
+    if (status === 'failed' || status === 'incomplete') {
+      const how = status === 'failed' ? 'still fails its checks' : 'was not finished'
+      return { status: 'failed', reason: `${task.id} ${how}. Its changes are left in the tree and the document is untouched.` }
+    }
+    if (status === 'unverified' && !(await confirm(`${task.id} was not verified. Commit it anyway?`, false))) {
+      return { status: 'paused', reason: `${task.id} is not committed. Its changes are left in the tree.` }
+    }
+    if (status === 'unchanged' && !(await confirm(`${task.id} changed nothing. Mark it done?`, false))) {
+      return { status: 'paused', reason: `${task.id} is still pending.` }
+    }
+
+    const commands = outcome.checks.map((check) => `\`${check.command}\``).join(', ')
+    const entry = {
+      verified: `verified with ${commands}`,
+      unverified: 'committed without verification',
+      unchanged: 'nothing to change',
+    }[status]
+    const done = completeTask(text, task.id, `${entry}. ${outcome.summary}`, today)
+    await documents.write(name, done)
+
+    try {
+      const files = [...new Set([...outcome.files, path])]
+      await history.commit(files, task.commit || `chore: complete ${task.id} of ${name}`, `Task: ${task.id} of ${path}`)
+    } catch (error) {
+      if (!(error instanceof XsidianError)) throw error
+      await documents.write(name, text)
+      return { status: 'failed', reason: error.message }
+    }
+
+    this.document = parseDocument(done)
+    const next = nextTask(this.document)
+    if (!next) return { status: 'finished' }
+    if (!(await confirm(`Continue with ${next.id}: ${next.title}?`, true))) return { status: 'paused' }
+  }
+}
+
+export function startLarge(dependencies: LargeDependencies, input: LargeInput): Promise<LargeResult> {
+  return new Run(dependencies).start(input)
+}
+
+/** Continues the feature named, or the one with pending tasks on this branch. */
+export function resumeLarge(dependencies: LargeDependencies, feature?: string): Promise<LargeResult> {
+  return new Run(dependencies).resume(feature)
+}

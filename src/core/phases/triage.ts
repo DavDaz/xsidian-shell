@@ -18,6 +18,7 @@ openQuestions: only product or design decisions that the code cannot settle. Do 
 Give each decision 2 to 4 options and mark the recommended one, so the person can take it without knowing the code. Only a clarification may be open.
 When the person answered that they do not know, choose what you would recommend, say so in summary and treat it as decided.
 resumable: true when someone could finish the work from the original request and \`git diff\` alone. The number of files or lines never decides it.
+layers: the separately built parts the change has to touch, such as database, API, interface or command line. Tests and documentation are not layers, and a change inside one part lists only that one.
 risks: a mistake would be hard to detect, hard to undo, or reaches beyond the change:
 1. Data or irreversible effects: migrations, rewriting or deleting stored data, format changes.
 2. Security: authentication, permissions, credentials, secrets.

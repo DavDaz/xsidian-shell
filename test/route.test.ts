@@ -43,3 +43,14 @@ test('does not ask again once decided', () => {
 test('every route says why it was taken', () => {
   expect(route(triageData({}), fresh).reason).toContain('diff')
 })
+
+test('a change across two layers is large, even if it could be resumed', () => {
+  const chosen = route(triageData({ layers: ['database', 'API'] }), fresh)
+
+  expect(chosen.name).toBe('large')
+  expect(chosen.reason).toContain('database, API')
+})
+
+test('one layer stays small', () => {
+  expect(route(triageData({ layers: ['API'] }), fresh).name).toBe('small')
+})

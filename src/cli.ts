@@ -1,31 +1,40 @@
 #!/usr/bin/env bun
 import { parseArgs } from 'node:util'
 import { parseCommand } from './adapters/arguments.ts'
-import { loadConfig, resolveModel, type ModelFlags } from './adapters/config.ts'
+import { loadConfig, resolveModel, type Config, type ModelFlags } from './adapters/config.ts'
+import { GitHistory } from './adapters/git-history.ts'
 import { GitProject } from './adapters/git-project.ts'
 import { GitWorkspace } from './adapters/git-workspace.ts'
-import { formatReport, formatStep, formatTokens } from './adapters/report.ts'
+import { formatCall, formatLarge, formatReport, formatStep, formatTask, formatTokens } from './adapters/report.ts'
 import { createStrandsRunner } from './adapters/strands/agent.ts'
 import { createShell } from './adapters/shell.ts'
+import { TaskDocuments } from './adapters/task-documents.ts'
 import { saveFindings } from './adapters/task-store.ts'
-import { createApprove, createAsk } from './adapters/terminal.ts'
+import { createApprove, createAsk, createConfirm, createLeftovers, createRetry, createReview } from './adapters/terminal.ts'
 import { runDoctor } from './core/doctor.ts'
 import { AgentError, XsidianError } from './core/errors.ts'
 import { runFlow } from './core/flow.ts'
+import { resumeLarge, startLarge, type LargeResult } from './core/large.ts'
 import pkg from '../package.json'
 
 const HELP = `xsidian ${pkg.version}
 
 Usage:
   xsidian "<request>" [--model <id>] [--region <region>] [--profile <profile>]
+  xsidian resume [feature] [--model <id>] [--region <region>] [--profile <profile>]
   xsidian doctor
   xsidian --version
 
 doctor checks Git, the configuration and the visible files. It does not call a model.
 A request calls Bedrock: xsidian sizes it, asks what only you can decide, explores
-the code when needed and answers questions. A small change is made directly, on a
-clean Git tree: files are edited without asking, every command asks for your
-approval, and nothing is committed. What it explored is saved in .xsidian/.
+the code when needed and answers questions. Changes need a clean Git tree: files
+are edited without asking and every command asks for your approval.
+A small change is made directly and is not committed. A large one is planned in
+odd/tasks/<feature>.md, which you approve, then done task by task with one commit
+each, on a new branch when you are on the default one. Commit hooks are not run.
+resume continues the feature of the current branch, and can take the changes a
+task left uncommitted. xsidian never pushes.
+What it explored is saved in .xsidian/.
 It sends data to your AWS account and spends its tokens.`
 
 const loadExclusions = async (root: string) => (await loadConfig(root)).config.exclude
@@ -44,34 +53,68 @@ async function doctor() {
   if (checks.some((check) => !check.ok)) process.exitCode = 1
 }
 
-async function request(text: string, flags: ModelFlags) {
+const isInteractive = () => Boolean(process.stdin.isTTY && process.stdout.isTTY)
+
+/** What a run that may write is made of. */
+async function openRun(flags: ModelFlags) {
   const project = await openProject()
   const { config } = await loadConfig(project.root)
+  const interactive = isInteractive()
+  const workspace = new GitWorkspace(project.root, loadExclusions)
+  const shell = createShell(project.root, createApprove(interactive))
+  const runner = (phase: keyof Config['models']) => createStrandsRunner(resolveModel(config, flags, phase), project)
+  const worker = createStrandsRunner(resolveModel(config, flags, 'work'), project, undefined, { workspace, shell }, (call) =>
+    console.log(formatCall(call)),
+  )
+  const onStep = (step: Parameters<typeof formatStep>[0]) => console.log(formatStep(step))
 
-  const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY)
+  const retry = createRetry(interactive)
+
+  const large = {
+    project,
+    planner: runner('plan'),
+    worker,
+    workspace,
+    shell,
+    history: new GitHistory(project.root),
+    documents: new TaskDocuments(project.root),
+    verify: config.verify,
+    limits: config.limits,
+    interactive,
+    // The local date, as year-month-day.
+    today: new Intl.DateTimeFormat('en-CA').format(new Date()),
+    review: createReview(interactive),
+    confirm: createConfirm(interactive),
+    retry,
+    leftovers: createLeftovers(interactive),
+    onStep,
+    onTask: (...done: Parameters<typeof formatTask>) => console.log(`\n${formatTask(...done)}\n`),
+  }
+
+  return { project, config, interactive, workspace, shell, worker, runner, retry, onStep, large }
+}
+
+const stopped = (large: LargeResult | undefined) => large?.status === 'failed' || large?.status === 'blocked'
+
+async function request(text: string, flags: ModelFlags) {
+  const { project, config, interactive, workspace, shell, worker, runner, retry, onStep, large } = await openRun(flags)
+
   // Said before spending tokens. The flow checks again before it writes.
   if (interactive && (await new GitWorkspace(project.root, loadExclusions).changes()).length > 0) {
     console.log('Note: there are uncommitted changes, so this run will not change files.\n')
   }
 
-  const workspace = new GitWorkspace(project.root, loadExclusions)
-  const shell = createShell(project.root, createApprove(interactive))
   const result = await runFlow(
     {
       project,
-      triager: createStrandsRunner(resolveModel(config, flags, 'triage'), project),
-      explorer: createStrandsRunner(resolveModel(config, flags, 'explore'), project),
+      triager: runner('triage'),
+      explorer: runner('explore'),
       limits: config.limits,
-      writer: {
-        worker: createStrandsRunner(resolveModel(config, flags, 'work'), project, undefined, { workspace, shell }),
-        workspace,
-        shell,
-        verify: config.verify,
-        interactive,
-      },
+      writer: { worker, workspace, shell, verify: config.verify, retry, interactive },
       ask: createAsk(),
       saveFindings: (findings) => saveFindings(project.root, findings),
-      onStep: (step) => console.log(formatStep(step)),
+      onStep,
+      large: (input) => startLarge(large, input),
     },
     text,
   )
@@ -81,7 +124,16 @@ async function request(text: string, flags: ModelFlags) {
   if (result.findingsPath) console.log(`Findings: ${result.findingsPath}`)
 
   const status = result.work?.status
-  if (result.blocked || status === 'failed' || status === 'incomplete') process.exitCode = 1
+  if (result.blocked || status === 'failed' || status === 'incomplete' || stopped(result.large)) process.exitCode = 1
+}
+
+async function resume(feature: string | undefined, flags: ModelFlags) {
+  const { large } = await openRun(flags)
+  const result = await resumeLarge(large, feature)
+
+  console.log(`\n${formatLarge(result)}`)
+  console.log(`\nTokens:   ${formatTokens(result.tokens)}`)
+  if (stopped(result)) process.exitCode = 1
 }
 
 async function main() {
@@ -101,6 +153,7 @@ async function main() {
   if (values.help || command.name === 'help') return console.log(HELP)
   if (command.name === 'doctor') return doctor()
   if (command.name === 'request') return request(command.request, values)
+  if (command.name === 'resume') return resume(command.feature, values)
 
   console.error(`Unknown command: ${command.input}\nA request goes in quotes: xsidian "add a budgets screen"\n\n${HELP}`)
   process.exitCode = 1

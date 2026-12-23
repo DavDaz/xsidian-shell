@@ -211,3 +211,23 @@ describe('project questions', () => {
     expect(project.read('.xsidian/tasks/1/findings.json')).rejects.toThrow('not available')
   })
 })
+
+describe('search within one path', () => {
+  const files = { 'a/[id].ts': 'needle\n', 'a/i.ts': 'needle\n', 'b.ts': 'x\nneedle\n', '.env': 'needle\n' }
+  const paths = async (path: string) => (await (await GitProject.open(tempRepo(files))).search('needle', path)).matches
+
+  test('gives only the lines of that file, its name taken literally', async () => {
+    expect(await paths('b.ts')).toEqual([{ path: 'b.ts', line: 2, text: 'needle' }])
+    expect((await paths('a/[id].ts')).map((match) => match.path)).toEqual(['a/[id].ts'])
+  })
+
+  test('takes a folder, and the root as everything', async () => {
+    expect((await paths('a/')).map((match) => match.path).sort()).toEqual(['a/[id].ts', 'a/i.ts'])
+    expect(await paths('.')).toHaveLength(3)
+  })
+
+  test('opens nothing that is hidden or outside', async () => {
+    expect(await paths('.env')).toEqual([])
+    expect(paths('../other')).rejects.toThrow('outside')
+  })
+})

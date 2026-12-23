@@ -12,6 +12,10 @@ export interface AgentRequest<T extends z.ZodType> {
   maxTurns: number
   /** Characters the tools may hand over in all. */
   readBudget?: number
+  /** Turns a writing agent may take without trying to edit. After them it can no longer read. */
+  writeBy?: number
+  /** Files whose content is already in the prompt, so they are not read again. */
+  given?: string[]
 }
 
 export interface Tokens {
@@ -34,11 +38,21 @@ export function addTokens(...all: Tokens[]): Tokens {
   )
 }
 
+/** A tool the model asked for. */
+export interface ToolCall {
+  name: string
+  input: unknown
+  /** The code did not let it run. */
+  refused?: boolean
+}
+
 export interface AgentResponse<T> {
   data: T
   tokens: Tokens
   /** Model turns taken. Each one sends the whole conversation again. */
   turns: number
+  /** Calls made to each tool. */
+  tools?: Record<string, number>
 }
 
 /** The turns in which an agent may use its tools. The last 2 are kept for the answer, and there is always one to read in. */

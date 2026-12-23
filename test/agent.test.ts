@@ -101,3 +101,74 @@ test('a writing agent runs the tools of a turn one at a time', async () => {
 
   expect(most).toBe(1)
 })
+
+test('counts the calls of each tool, not the structured answer', async () => {
+  expect((await run(greedy(), 5)).tools).toEqual({ add: 3 })
+})
+
+test('tells each tool call as it happens, not the structured answer', async () => {
+  const calls: unknown[] = []
+  const project = fakeProject(['a.ts'], { 'a.ts': 'content' })
+  const read = { name: 'read_file', input: { path: 'a.ts' } }
+  const model = new ScriptedModel((self) => (self.results.length > 0 ? report : read))
+
+  await createStrandsRunner({ model: 'unused' }, project, model, undefined, (call) => calls.push(call)).run({
+    access: 'read',
+    instructions: 'i',
+    prompt: 'p',
+    schema: z.object({ done: z.boolean() }),
+    maxTurns: 5,
+  })
+
+  expect(calls).toEqual([read])
+})
+
+test('a failed run also says its turns and tool calls', async () => {
+  const error = await run(new ScriptedModel(() => add), 3).catch((thrown: unknown) => thrown)
+
+  expect(error).toMatchObject({ turns: 3, tools: { add: 1 } })
+})
+
+/** A writing agent whose tools only count how often they ran. */
+function gated(model: ScriptedModel, writeBy: number, calls: unknown[] = []) {
+  const ran: string[] = []
+  const tools = ['read_file', 'edit_file'].map((name) =>
+    tool({
+      name,
+      description: name,
+      inputSchema: z.object({}),
+      callback: () => {
+        ran.push(name)
+        if (name === 'edit_file') throw new Error('Text not found')
+        return 'ok'
+      },
+    }),
+  )
+  const request = { model: 'unused', instructions: 'i', prompt: 'p', schema: z.object({ done: z.boolean() }), tools, maxTurns: 10, writeBy }
+  return { ran, run: () => runAgent({ ...request, access: 'write', onToolCall: (call) => calls.push(call) }, model) }
+}
+
+const readIt = { name: 'read_file', input: {} }
+const editIt = { name: 'edit_file', input: {} }
+
+test('refuses to read more once the time to write has passed without an edit', async () => {
+  const calls: unknown[] = []
+  const model = new ScriptedModel((self) => (self.results.at(-1)?.includes('Stop reading') ? report : readIt))
+  const { ran, run } = gated(model, 2, calls)
+
+  await run()
+
+  expect(ran).toEqual(['read_file', 'read_file'])
+  expect(model.results.at(-1)).toContain('make the change now')
+  expect(calls.at(-1)).toEqual({ ...readIt, refused: true })
+})
+
+test('an attempt to edit opens reading again, even if it fails', async () => {
+  const turns = [readIt, editIt, readIt]
+  const model = new ScriptedModel((self) => turns[self.turns - 1] ?? report)
+  const { ran, run } = gated(model, 1)
+
+  await run()
+
+  expect(ran).toEqual(['read_file', 'edit_file', 'read_file'])
+})

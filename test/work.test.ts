@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { work, type WorkDependencies, type WorkInput } from '../src/core/phases/work.ts'
+import { smallBrief, work, type WorkDependencies, type WorkInput } from '../src/core/phases/work.ts'
 import { AgentError } from '../src/core/errors.ts'
 import type { AgentRunner } from '../src/core/agent-runner.ts'
 import type { CommandResult } from '../src/core/project.ts'
@@ -18,18 +18,24 @@ function setup({
   files = ['src/a.ts'] as string[],
   visible = undefined as string[] | undefined,
   worker = undefined as AgentRunner | undefined,
+  retries = true,
+  leftovers = undefined as 'check' | 'continue' | undefined,
+  contents = {} as Record<string, string>,
+  given = [] as string[],
 } = {}) {
   const fake = fakeRunner(...replies)
   const commands: string[] = []
   const attempts: number[] = []
+  const offered: string[] = []
   const dependencies: WorkDependencies = {
-    project: fakeProject(visible ?? files),
+    project: fakeProject(visible ?? files, contents),
     worker: worker ?? fake.runner,
     workspace: {
       changes: async () => files,
       create: async () => {},
       edit: async () => {},
       diff: async () => (files.length ? 'THE DIFF' : ''),
+      checkpoint: async () => {},
     },
     shell: {
       run: async (command) => {
@@ -39,6 +45,7 @@ function setup({
     },
     verify,
     maxTurns: 20,
+    retry: async (check) => (offered.push(check.command), retries),
     onAttempt: (_, turns) => attempts.push(turns),
   }
   const input: WorkInput = {
@@ -49,7 +56,7 @@ function setup({
     triage: triageData({ summary: 'PLAN' }),
   }
 
-  return { run: () => work(dependencies, input), requests: fake.requests, commands, attempts }
+  return { run: () => work(dependencies, smallBrief(input), leftovers, given), requests: fake.requests, commands, attempts, offered }
 }
 
 test('the worker writes, and a passing check verifies the change', async () => {
@@ -60,7 +67,11 @@ test('the worker writes, and a passing check verifies the change', async () => {
   expect(outcome).toMatchObject({ status: 'verified', summary: 'Added it', files: ['src/a.ts'], diff: 'THE DIFF' })
   expect(outcome.checks).toEqual([{ command: 'bun test', status: 'passed' }])
   expect(commands).toEqual(['bun test'])
-  expect(requests[0]).toMatchObject({ access: 'write', maxTurns: 20, readBudget: 60_000 })
+  expect(requests[0]).toMatchObject({ access: 'write', maxTurns: 20, readBudget: 100_000 })
+  expect(requests[0]?.instructions).toContain('in the same turn')
+  expect(requests[0]?.instructions).toContain('Never use a command to read or search files')
+  expect(requests[0]?.instructions).toContain('make every edit')
+  expect(requests[0]?.instructions).toContain('git diff --check')
   for (const part of ['add an alias', 'NOTES', 'ALIAS', 'PLAN']) expect(requests[0]?.prompt).toContain(part)
   expect(attempts).toEqual([3])
   expect(outcome.tokens).toEqual(FAKE_TOKENS)
@@ -154,4 +165,138 @@ test('file names the model may not read are not sent back to it', async () => {
 
   expect(requests[1]?.prompt).toContain('src/a.ts')
   expect(requests[1]?.prompt).not.toContain('.env')
+})
+
+test('a new attempt is asked for first, and a no leaves the failure as it is', async () => {
+  const { run, requests, offered } = setup({ results: [failed], retries: false })
+
+  const outcome = await run()
+
+  expect(outcome.status).toBe('failed')
+  expect(offered).toEqual(['bun test'])
+  expect(requests).toHaveLength(1)
+})
+
+test('nothing is asked after the last attempt', async () => {
+  const { run, offered } = setup({ results: [failed] })
+
+  await run()
+
+  expect(offered).toHaveLength(2)
+})
+
+test('checking the changes in the tree runs the commands without the model', async () => {
+  const { run, requests, commands } = setup({ leftovers: 'check', verify: ['npm test'] })
+
+  const outcome = await run()
+
+  expect(outcome).toMatchObject({ status: 'verified', files: ['src/a.ts'], summary: 'The changes were already in the tree.' })
+  expect([requests.length, commands]).toEqual([0, ['npm test']])
+})
+
+test('checking without commands leaves the change unverified', async () => {
+  const { run, requests } = setup({ leftovers: 'check' })
+
+  expect((await run()).status).toBe('unverified')
+  expect(requests).toHaveLength(0)
+})
+
+test('a failed check of the changes in the tree goes to the worker', async () => {
+  const { run, requests } = setup({ leftovers: 'check', verify: ['npm test'], results: [failed, passed] })
+
+  expect((await run()).status).toBe('verified')
+  expect(requests).toHaveLength(1)
+  for (const part of ['add an alias', 'npm test', 'BOOM', 'src/a.ts']) expect(requests[0]?.prompt).toContain(part)
+})
+
+test('a worker that continues is told what is already in the tree', async () => {
+  const { run, requests } = setup({ leftovers: 'continue', files: ['.env', 'src/a.ts'], visible: ['src/a.ts'] })
+
+  await run()
+
+  expect(requests[0]?.prompt).toContain('not committed')
+  expect(requests[0]?.prompt).toContain('src/a.ts')
+  expect(requests[0]?.prompt).not.toContain('.env')
+})
+
+test('reports the tools each attempt used', async () => {
+  const used: unknown[] = []
+  const worker: AgentRunner = {
+    run: async (request) => ({ data: request.schema.parse(done) as never, tokens: FAKE_TOKENS, turns: 3, tools: { read_file: 2 } }),
+  }
+
+  await work(
+    {
+      project: fakeProject(['src/a.ts']),
+      worker,
+      workspace: { changes: async () => ['src/a.ts'], create: async () => {}, edit: async () => {}, diff: async () => '', checkpoint: async () => {} },
+      shell: { run: async () => passed },
+      verify: [],
+      maxTurns: 20,
+      retry: async () => true,
+      onAttempt: (_, __, tools) => used.push(tools),
+    },
+    'brief',
+  )
+
+  expect(used).toEqual([{ read_file: 2 }])
+})
+
+test('the files of a task go in the brief, and count against the reading', async () => {
+  const { run, requests } = setup({ given: ['src/a.ts', 'new.ts', 'src/'], contents: { 'src/a.ts': 'const a = 1' } })
+
+  await run()
+
+  expect(requests[0]?.prompt).toContain('--- src/a.ts ---\nconst a = 1')
+  expect(requests[0]?.prompt).not.toContain('--- new.ts')
+  expect(requests[0]?.readBudget).toBe(100_000 - 'const a = 1'.length)
+})
+
+test('a file that does not fit is left out whole, and the smaller ones after it still go', async () => {
+  const contents = { big: 'x'.repeat(60_001), small: 'kept' }
+  const { run, requests } = setup({ given: ['big', 'small'], files: ['big', 'small'], contents })
+
+  await run()
+
+  expect(requests[0]?.prompt).not.toContain('--- big ---')
+  expect(requests[0]?.prompt).toContain('--- small ---\nkept')
+  expect(requests[0]?.readBudget).toBe(100_000 - 4)
+})
+
+test('each attempt gets the files as they are by then', async () => {
+  let reads = 0
+  const contents = {
+    get 'src/a.ts'() {
+      return ++reads === 1 ? 'before' : 'after'
+    },
+  }
+  const { run, requests } = setup({ given: ['src/a.ts'], contents, results: [failed, passed] })
+
+  await run()
+
+  expect(requests[0]?.prompt).toContain('--- src/a.ts ---\nbefore')
+
+  expect(requests[1]?.prompt).toContain('--- src/a.ts ---\nafter')
+})
+
+test('a failed attempt is reported with its turns and tools', async () => {
+  const worker: AgentRunner = {
+    run: async () => {
+      throw new AgentError('limitTurns', FAKE_TOKENS, 20, { read_file: 9 })
+    },
+  }
+  const { run, attempts } = setup({ worker })
+
+  await run()
+
+  expect(attempts).toEqual([20])
+})
+
+test('the worker has a turn to start writing by, and knows which files it was given', async () => {
+  const { run, requests } = setup({ given: ['src/a.ts', 'new.ts'], contents: { 'src/a.ts': 'const a = 1' } })
+
+  await run()
+
+  expect(requests[0]).toMatchObject({ writeBy: 6, given: ['src/a.ts'] })
+  expect(requests[0]?.instructions).toContain('after 6 turns without an edit')
 })

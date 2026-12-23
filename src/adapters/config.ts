@@ -13,12 +13,12 @@ const turns = (fallback: number) => z.number().int().positive().default(fallback
 // Strict objects: a typo or a pasted credential is reported instead of ignored.
 const Config = z.strictObject({
   aws: z.strictObject({ region: text.optional(), profile: text.optional() }).prefault({}),
-  models: z.strictObject({ triage: model, explore: model, work: model, verify: model }).prefault({}),
+  models: z.strictObject({ triage: model, explore: model, plan: model, work: model, verify: model }).prefault({}),
   verify: z.array(text).default([]),
   // Folders of coding tools: not part of the application, and they may hold private notes.
   exclude: z.array(text).default(['.agents', '.claude', '.engram', '.codegraph']),
   limits: z
-    .strictObject({ triageTurns: turns(4), exploreTurns: turns(15), workTurns: turns(20) })
+    .strictObject({ triageTurns: turns(4), exploreTurns: turns(15), planTurns: turns(8), workTurns: turns(20) })
     .prefault({}),
 })
 

@@ -8,6 +8,7 @@ export function triageData(overrides: Partial<Triage> = {}): Triage {
     focuses: [],
     openQuestions: [],
     resumable: true,
+    layers: [],
     risks: [],
     summary: 'Add an alias',
     ...overrides,

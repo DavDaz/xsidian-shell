@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { createApprove, createAsk, type ApprovePrompts, type Prompts } from '../src/adapters/terminal.ts'
+import { createApprove, createAsk, createConfirm, createLeftovers, createRetry, createReview, type ApprovePrompts, type Prompts, type ReviewPrompts } from '../src/adapters/terminal.ts'
 
 const cancelled = Symbol('cancelled')
 
@@ -99,4 +99,104 @@ test('recommends the first option when none is given, so there is always a defau
     { value: 'a', label: 'a', hint: 'recommended' },
     { value: 'b', label: 'b' },
   ])
+})
+
+function fakeReview(choice: string | symbol, comment: string | symbol = 'one task') {
+  const shown: any[] = []
+  const printed: string[] = []
+  const prompts = {
+    select: async (options: object) => (shown.push(options), choice),
+    text: async () => comment,
+    isCancel: (value: unknown) => value === cancelled,
+  } as unknown as ReviewPrompts
+
+  return { review: createReview(true, prompts, (text) => printed.push(text)), shown, printed }
+}
+
+const document = { path: 'odd/tasks/a.md', text: '# A\u001b[2J\n\n## Specs\n', canChange: true }
+
+test('shows the document with its lines, then takes the decision', async () => {
+  const { review, shown, printed } = fakeReview('approve')
+
+  expect(await review(document)).toEqual({ kind: 'approve' })
+  expect(printed.join('\n')).toContain('# A[2J\n\n## Specs')
+  expect(shown[0].message).toContain('odd/tasks/a.md')
+  expect(shown[0].initialValue).toBe('approve')
+  expect(shown[0].options.map((option: { value: string }) => option.value)).toEqual(['approve', 'change', 'stop'])
+})
+
+test('asks what to change, and offers no change once work has started', async () => {
+  expect(await fakeReview('change').review(document)).toEqual({ kind: 'change', comment: 'one task' })
+
+  const { review, shown } = fakeReview('stop')
+  await review({ ...document, canChange: false })
+  expect(shown[0].options.map((option: { value: string }) => option.value)).toEqual(['approve', 'stop'])
+})
+
+test.each([
+  ['the choice is cancelled', cancelled, 'x'],
+  ['the comment is cancelled', 'change', cancelled],
+])('stops when %s', async (_, choice, comment) => {
+  expect(await fakeReview(choice, comment).review(document)).toEqual({ kind: 'stop' })
+})
+
+test('without a terminal nothing is approved or confirmed', async () => {
+  expect(await createReview(false)(document)).toEqual({ kind: 'stop' })
+  expect(await createConfirm(false)('Continue?', true)).toBe(false)
+})
+
+test('confirms with the default it is given, and cancelling is a no', async () => {
+  const yes = fakeConfirm(true)
+  expect(await createConfirm(true, yes.prompts)('Continue with \u001b[2JT2?', true)).toBe(true)
+  expect(yes.shown[0]).toEqual({ message: 'Continue with [2JT2?', initialValue: true })
+  expect(await createConfirm(true, fakeConfirm(cancelled).prompts)('Continue?', true)).toBe(false)
+})
+
+const task = { id: 'T1', specs: ['S1'], title: 'Add \u001b[2Jtable', files: [], commit: 'feat: x', status: 'pending' as const }
+
+test('asks what to do with the files left in the tree, stopping by default', async () => {
+  const shown: any[] = []
+  const prompts = {
+    select: async (options: object) => (shown.push(options), 'check'),
+    isCancel: (value: unknown) => value === cancelled,
+  } as unknown as ReviewPrompts
+
+  expect(await createLeftovers(true, prompts)(task, ['a.sql', 'b\u0007.ts'])).toBe('check')
+  expect(shown[0].message).toContain('T1: Add [2Jtable')
+  expect(shown[0].message).toContain('- a.sql\n- b.ts')
+  expect(shown[0].initialValue).toBe('stop')
+  expect(shown[0].options.map((option: { value: string }) => option.value)).toEqual(['check', 'continue', 'stop'])
+})
+
+test.each([
+  ['cancelled', true, cancelled],
+  ['there is no terminal', false, 'check'],
+])('leaves the files alone when %s', async (_, interactive, reply) => {
+  const prompts = { select: async () => reply, isCancel: (value: unknown) => value === cancelled } as unknown as ReviewPrompts
+
+  expect(await createLeftovers(interactive, prompts)(task, ['a.sql'])).toBe('stop')
+})
+
+test('shows the end of a failed check before asking for another attempt', async () => {
+  const { prompts, shown } = fakeConfirm(true)
+  const printed: string[] = []
+  const output = Array.from({ length: 30 }, (_, index) => `line ${index}\u001b`).join('\n')
+
+  const retry = createRetry(true, prompts, (text) => printed.push(text))
+
+  expect(await retry({ command: 'npm test', status: 'failed', output })).toBe(true)
+  expect(printed.join('\n')).toContain('line 29')
+  expect(printed.join('\n')).not.toContain('line 9\n')
+  expect(printed.join('\n')).not.toContain('\u001b')
+  expect(shown[0]).toEqual({ message: 'Let the worker try to fix it?', initialValue: true })
+})
+
+test.each([
+  ['refused', true, false],
+  ['cancelled', true, cancelled],
+  ['there is no terminal', false, true],
+])('tries no more when %s', async (_, interactive, reply) => {
+  const retry = createRetry(interactive, fakeConfirm(reply).prompts, () => {})
+
+  expect(await retry({ command: 'x', status: 'failed', output: 'BOOM' })).toBe(false)
 })

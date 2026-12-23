@@ -8,7 +8,7 @@ import {
   type Model,
 } from '@strands-agents/sdk'
 import type { z } from 'zod'
-import { toolTurns, type AgentRequest, type AgentResponse, type AgentRunner, type Tokens } from '../../core/agent-runner.ts'
+import { toolTurns, type AgentRequest, type AgentResponse, type AgentRunner, type Tokens, type ToolCall } from '../../core/agent-runner.ts'
 import { AgentError } from '../../core/errors.ts'
 import type { Project } from '../../core/project.ts'
 import { createTools, type Writer } from './tools.ts'
@@ -19,14 +19,21 @@ export interface ModelOptions {
   profile?: string
 }
 
-type StrandsRequest<T extends z.ZodType> = AgentRequest<T> & ModelOptions & { tools?: InvokableTool<never, unknown>[] }
+type StrandsRequest<T extends z.ZodType> = AgentRequest<T> &
+  ModelOptions & { tools?: InvokableTool<never, unknown>[]; onToolCall?: (call: ToolCall) => void }
 
 /** The AgentRunner that phases use, bound to one Bedrock model. */
-export function createStrandsRunner(options: ModelOptions, project: Project, model?: Model, writer?: Writer): AgentRunner {
+export function createStrandsRunner(
+  options: ModelOptions,
+  project: Project,
+  model?: Model,
+  writer?: Writer,
+  onToolCall?: (call: ToolCall) => void,
+): AgentRunner {
   return {
     run: (request) => {
-      const tools = createTools(request.access ?? 'none', project, request.readBudget, writer)
-      return runAgent({ ...request, ...options, tools }, model)
+      const tools = createTools(request.access ?? 'none', project, request.readBudget, writer, request.given)
+      return runAgent({ ...request, ...options, tools, onToolCall }, model)
     },
   }
 }
@@ -50,6 +57,27 @@ function bedrock({ model, region, profile }: ModelOptions): Model {
   })
 }
 
+const EDITING = new Set(['edit_file', 'create_file'])
+
+/**
+ * A model may keep reading until its turns run out. Once `writeBy` turns pass without
+ * an attempt to edit, only editing is left. A failed attempt counts, so it can read again to fix it.
+ */
+function requireWriting(agent: Agent, tools: InvokableTool<never, unknown>[], writeBy: number): void {
+  const names = new Set(tools.map((tool) => tool.name))
+  let turn = 0
+  let tried = false
+
+  agent.addHook(BeforeModelCallEvent, () => {
+    turn++
+  })
+  agent.addHook(BeforeToolCallEvent, (event) => {
+    const { name } = event.toolUse
+    if (EDITING.has(name)) tried = true
+    else if (!tried && turn > writeBy && names.has(name)) event.cancel = 'Stop reading: make the change now with what you have.'
+  })
+}
+
 /**
  * Refuses the tools in the last two turns, so the agent answers with what it has
  * instead of hitting the limit and losing its work. The first turn is never refused.
@@ -67,6 +95,12 @@ function reserveLastTurns(agent: Agent, tools: InvokableTool<never, unknown>[], 
   })
 }
 
+/** Without the tool Strands adds to take the structured answer. */
+function toolCalls(agent: Agent, tools: InvokableTool<never, unknown>[]): Record<string, number> {
+  const used = agent.metrics.toolMetrics
+  return Object.fromEntries(tools.flatMap(({ name }) => (used[name] ? [[name, used[name].callCount]] : [])))
+}
+
 /** Runs one phase on a fresh agent and returns schema-validated data. Tests pass their own model. */
 export async function runAgent<T extends z.ZodType>(
   request: StrandsRequest<T>,
@@ -81,9 +115,16 @@ export async function runAgent<T extends z.ZodType>(
     // Edits and approvals must not overlap.
     ...(request.access === 'write' ? { toolExecutor: 'sequential' as const } : {}),
   })
+  // Before the last turns, whose refusal says more.
+  if (request.writeBy !== undefined) requireWriting(agent, tools, request.writeBy)
   reserveLastTurns(agent, tools, request.maxTurns)
+  const names = new Set(tools.map((tool) => tool.name))
+  agent.addHook(BeforeToolCallEvent, ({ toolUse: { name, input }, cancel }) => {
+    if (names.has(name)) request.onToolCall?.({ name, input, ...(cancel ? { refused: true } : {}) })
+  })
 
-  const fail = (message: string) => new AgentError(message, countTokens(agent.metrics.accumulatedUsage))
+  const fail = (message: string) =>
+    new AgentError(message, countTokens(agent.metrics.accumulatedUsage), agent.metrics.cycleCount, toolCalls(agent, tools))
 
   const result = await agent
     .invoke(request.prompt, {
@@ -104,5 +145,6 @@ export async function runAgent<T extends z.ZodType>(
     data: request.schema.parse(result.structuredOutput),
     tokens: countTokens(agent.metrics.accumulatedUsage),
     turns: agent.metrics.cycleCount,
+    tools: toolCalls(agent, tools),
   }
 }

@@ -4,7 +4,7 @@ import { GitProject } from '../src/adapters/git-project.ts'
 import { GitWorkspace } from '../src/adapters/git-workspace.ts'
 import { createShell } from '../src/adapters/shell.ts'
 import { createStrandsRunner } from '../src/adapters/strands/agent.ts'
-import { work } from '../src/core/phases/work.ts'
+import { smallBrief, work } from '../src/core/phases/work.ts'
 import { ScriptedModel } from './scripted-model.ts'
 import { git, tempRepo } from './temp-repo.ts'
 import { triageData } from './triage-data.ts'
@@ -32,9 +32,10 @@ test('a scripted worker writes a real file, an approved command checks it, and n
       shell,
       verify: [],
       maxTurns: 6,
+      retry: async () => true,
       onAttempt: () => {},
     },
-    { request: 'add b', context: '', answers: [], explorations: [], triage: triageData() },
+    smallBrief({ request: 'add b', context: '', answers: [], explorations: [], triage: triageData() }),
   )
 
   expect(outcome).toMatchObject({ status: 'verified', files: ['b.ts'] })

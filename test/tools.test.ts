@@ -82,6 +82,7 @@ function writer() {
       create: async (path: string, content: string) => void calls.push(`create ${path} ${content}`),
       edit: async (path: string, from: string, to: string) => void calls.push(`edit ${path} ${from}>${to}`),
       diff: async () => '',
+      checkpoint: async () => {},
     },
     shell: {
       run: async (command: string) =>
@@ -111,4 +112,33 @@ test('the writing tools call the workspace and the shell', async () => {
   expect(to.calls).toEqual(['create a b', 'edit a b>c'])
   expect(await use('run_command', { command: 'ls' })).toBe('Exit code 2\nout')
   expect(await use('run_command', { command: 'no' })).toContain('refused')
+})
+
+test('search_code can look in one file', async () => {
+  expect(await call('search_code', { text: 'b', path: 'web/b.ts' })).toBe('web/b.ts:1: b')
+  expect(await call('search_code', { text: 'needle', path: 'web/b.ts' })).toBe('No matches')
+})
+
+test('a file the worker was given is not read again until it edits it', async () => {
+  const project = await GitProject.open(tempRepo(files))
+  const tools = createTools('write', project, 10_000, writer(), ['src/a.ts'])
+  const use = (name: string, input: object) => tools.find((tool) => tool.name === name)!.invoke(input as never)
+
+  expect(await use('read_file', { path: './src/a.ts', from: 1 })).toContain('given this file above')
+  expect(await use('read_file', { path: 'web/b.ts' })).toBe('b\n')
+
+  await use('edit_file', { path: 'src/a.ts', old_text: '1', new_text: '2' })
+
+  expect(await use('read_file', { path: 'src/a.ts' })).toBe('const needle = 1\n')
+})
+
+test('after a command, the given files may have changed, so they can be read', async () => {
+  const project = await GitProject.open(tempRepo(files))
+  const tools = createTools('write', project, 10_000, writer(), ['src/a.ts'])
+  const use = (name: string, input: object) => tools.find((tool) => tool.name === name)!.invoke(input as never)
+
+  await use('run_command', { command: 'no' })
+  expect(await use('read_file', { path: 'src/a.ts' })).toContain('given this file above')
+  await use('run_command', { command: 'format' })
+  expect(await use('read_file', { path: 'src/a.ts' })).toBe('const needle = 1\n')
 })

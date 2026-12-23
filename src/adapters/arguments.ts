@@ -1,6 +1,7 @@
 export type Command =
   | { name: 'help' }
   | { name: 'doctor' }
+  | { name: 'resume'; feature?: string }
   | { name: 'request'; request: string }
   | { name: 'unknown'; input: string }
 
@@ -11,6 +12,7 @@ export type Command =
 export function parseCommand(positionals: string[]): Command {
   const [first, ...rest] = positionals
   if (first === undefined) return { name: 'help' }
+  if (first === 'resume' && rest.length <= 1) return { name: 'resume', ...(rest[0] ? { feature: rest[0] } : {}) }
 
   if (rest.length === 0) {
     if (first === 'doctor') return { name: first }

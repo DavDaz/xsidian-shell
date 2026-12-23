@@ -30,7 +30,8 @@ export interface Writer {
   shell: Shell
 }
 
-function writingTools({ workspace, shell }: Writer) {
+/** `edited` hears of each file written, and of commands, which may write any. */
+function writingTools({ workspace, shell }: Writer, edited: (path?: string) => void) {
   const path = z.string().describe('Path from the project root')
 
   const createFile = tool({
@@ -39,6 +40,7 @@ function writingTools({ workspace, shell }: Writer) {
     inputSchema: z.object({ path, content: z.string() }),
     callback: async ({ path, content }) => {
       await workspace.create(path, content)
+      edited(path)
       return `Created ${path}`
     },
   })
@@ -49,6 +51,7 @@ function writingTools({ workspace, shell }: Writer) {
     inputSchema: z.object({ path, old_text: z.string(), new_text: z.string() }),
     callback: async ({ path, old_text, new_text }) => {
       await workspace.edit(path, old_text, new_text)
+      edited(path)
       return `Edited ${path}`
     },
   })
@@ -60,6 +63,7 @@ function writingTools({ workspace, shell }: Writer) {
     callback: async ({ command }) => {
       const result = await shell.run(command)
       if (!result.approved) return 'The person refused to run it. Do not ask for it again.'
+      edited()
       return `Exit code ${result.exitCode}\n${result.output}`
     },
   })
@@ -72,10 +76,15 @@ export function createTools(
   project: Project,
   budget = MAX_READ,
   writer?: Writer,
+  given: string[] = [],
 ): InvokableTool<never, string>[] {
   if (access === 'none') return []
 
   let left = budget
+
+  const unchanged = new Set(given)
+  const plain = (path: string) => path.replace(/^(\.\/)+/, '')
+  const edited = (path?: string) => (path === undefined ? unchanged.clear() : void unchanged.delete(plain(path)))
 
   /** Takes from the agent's allowance what `lines` use, and says how many went in. */
   function take(lines: string[]): { text: string; count: number } {
@@ -104,10 +113,11 @@ export function createTools(
 
   const searchCode = tool({
     name: 'search_code',
-    description: 'Searches a literal text, not a pattern, in the project files.',
-    inputSchema: z.object({ text: z.string() }),
-    callback: async ({ text }) => {
-      const { matches, truncated } = await project.search(text)
+    description:
+      'Searches a literal text, not a pattern, in the project files. To find a part of a large file, search in it and read from the line found.',
+    inputSchema: z.object({ text: z.string(), path: z.string().optional().describe('File or folder to search in') }),
+    callback: async ({ text, path }) => {
+      const { matches, truncated } = await project.search(text, path)
       const lines = matches.map((match) => `${match.path}:${match.line}: ${match.text}`)
       return list(lines, 'No matches', truncated)
     },
@@ -121,6 +131,7 @@ export function createTools(
       from: z.number().int().positive().optional().describe('First line to read, 1 by default'),
     }),
     callback: async ({ path, from = 1 }) => {
+      if (unchanged.has(plain(path))) return 'You were given this file above.'
       if (left < MIN_READ) return SPENT
       const { text, truncated } = await project.read(path)
       const lines = text.split('\n')
@@ -133,6 +144,6 @@ export function createTools(
     },
   })
 
-  const writing = access === 'write' && writer ? writingTools(writer) : []
+  const writing = access === 'write' && writer ? writingTools(writer, edited) : []
   return [listFiles, searchCode, readFile, ...writing] as InvokableTool<never, string>[]
 }
