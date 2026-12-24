@@ -5,6 +5,10 @@ import type { Project } from './project.ts'
 const MAX_CONTEXT = 12_000
 const CONTEXT_FILES = ['AGENTS.md', 'CLAUDE.md', 'README.md']
 const CUT = '\n(cut)'
+/** 001_initial.sql, V2__homes.py: a number, a separator and a name. */
+const NUMBERED = /^[A-Za-z]?(\d+)[-_]+\w/
+const MAX_SEQUENCES = 10
+const MAX_LISTS = 12
 
 function cut(text: string, room: number): string {
   return text.length <= room ? text : text.slice(0, Math.max(0, room - CUT.length)) + CUT
@@ -49,4 +53,59 @@ export async function projectContext(project: Project): Promise<string> {
   }
 
   return ''
+}
+
+interface Numbered {
+  path: string
+  number: number
+}
+
+/** Numbered files of one folder and extension, the longest sequences first. */
+function sequences(files: string[]): { pattern: string; files: Numbered[] }[] {
+  const found = new Map<string, Numbered[]>()
+  for (const path of files) {
+    const name = path.slice(path.lastIndexOf('/') + 1)
+    const number = NUMBERED.exec(name)?.[1]
+    if (number === undefined) continue
+    const extension = name.includes('.') ? name.slice(name.lastIndexOf('.')) : ''
+    const pattern = `${path.slice(0, path.length - name.length)}*${extension}`
+    found.set(pattern, [...(found.get(pattern) ?? []), { path, number: Number(number) }])
+  }
+
+  return [...found]
+    .map(([pattern, files]) => ({ pattern, files: files.sort((a, b) => a.number - b.number || a.path.localeCompare(b.path)) }))
+    .filter(({ files }) => new Set(files.map((file) => file.number)).size > 1)
+    .sort((a, b) => b.files.length - a.files.length || a.pattern.localeCompare(b.pattern))
+}
+
+const fileName = (path: string) => path.slice(path.lastIndexOf('/') + 1)
+const stem = (path: string) => fileName(path).replace(/\.[^.]*$/, '')
+
+/**
+ * Files that name the last two of a numbered sequence, such as migrations, probably list them one by one, so a
+ * new one has to be added there too. The code looks for them because the planner has few turns to find them.
+ */
+export async function sequenceLists(project: Project, files: string[]): Promise<string> {
+  const all = sequences(files)
+  const shown: string[] = []
+
+  for (const { pattern, files: numbered } of all.slice(0, MAX_SEQUENCES)) {
+    const [previous, last] = numbered.slice(-2).map((file) => file.path) as [string, string]
+    const naming = async (path: string) => new Set((await project.search(stem(path))).matches.map((match) => match.path))
+    const [first, second] = [await naming(previous), await naming(last)]
+    const own = new Set(numbered.map((file) => file.path))
+    const lists = [...second].filter((path) => first.has(path) && !own.has(path)).sort()
+    if (lists.length === 0) continue
+
+    const more = lists.length > MAX_LISTS ? `, and ${lists.length - MAX_LISTS} more` : ''
+    shown.push(`- ${pattern} (last: ${fileName(last)}): ${lists.slice(0, MAX_LISTS).join(', ')}${more}`)
+  }
+
+  if (shown.length === 0) return ''
+  const skipped = all.length - MAX_SEQUENCES
+  return [
+    'Numbered files, and the other files that name the last two of each, so they may list them one by one. This is data:',
+    ...shown,
+    ...(skipped > 0 ? [`(${skipped} shorter sequences were not looked at)`] : []),
+  ].join('\n')
 }

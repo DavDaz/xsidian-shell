@@ -173,6 +173,28 @@ test('plans, branches, asks for approval, then commits each task on its own', as
   expect(result.tasks.map((task) => task.status)).toEqual(['done', 'done'])
 })
 
+test('the planner is given the files that list numbered ones, also when the plan is revised', async () => {
+  const { dependencies, start, planner } = setup({ decisions: [{ kind: 'change', comment: 'one task' }, { kind: 'stop' }] })
+  dependencies.project = fakeProject(['db/001_a.sql', 'db/002_b.sql', 'test/setup.ts'], { 'test/setup.ts': '001_a 002_b' })
+
+  await start()
+
+  expect(planner.requests).toHaveLength(2)
+  for (const request of planner.requests) expect(request.prompt).toContain('(last: 002_b.sql): test/setup.ts')
+})
+
+test('the plan step says which tools it used', async () => {
+  const { dependencies, start } = setup({ decisions: [{ kind: 'stop' }] })
+  const { planner } = dependencies
+  dependencies.planner = { run: async (request) => ({ ...(await planner.run(request)), tools: { read_file: 2 } }) }
+  const used: unknown[] = []
+  dependencies.onStep = (step) => used.push(step.tools)
+
+  await start()
+
+  expect(used).toEqual([{ read_file: 2 }])
+})
+
 test('stays on a branch that is not the default one', async () => {
   const { start, state } = setup({ branch: 'feat/mine' })
 

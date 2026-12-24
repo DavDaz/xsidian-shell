@@ -16,6 +16,7 @@ You can use the tools for ${toolTurns(maxTurns)} turns at most. Read only what y
 specs: what the result must meet, one requirement each. Quote the exact strings, messages, commands and examples of the person in their own words. Do not add requirements they did not ask for.
 What the project notes ask of every change, such as a changelog entry, is not an extra: put it in the task that makes the change.
 tasks: as few as the work allows. In files, name each file, never a folder: only files can be given to the agent. Each is done by a new agent that has only this plan and one task, is checked by the tests of the project and becomes one commit. So each must leave the project working and carry its own tests and documentation.
+When a task adds the next file of a numbered sequence, put in the same task the files listing them that need the new one, such as the setup of the tests.
 A task has a limited amount to read, so keep it small: one layer, such as the database, the API or the interface, when that leaves the project working.
 commit: a conventional commit message.
 risks: the numbers of this list that apply to what that task changes. A mistake there would be hard to detect, hard to undo, or reaches beyond the change, so another agent checks that task.
@@ -35,9 +36,11 @@ export interface PlanBriefInput {
   explorations: Exploration[]
   triage: Triage
   files: string[]
+  /** Files that list numbered ones, from `sequenceLists`. */
+  sequences?: string
 }
 
-export function planBrief({ request, context, answers, explorations, triage, files }: PlanBriefInput): string {
+export function planBrief({ request, context, answers, explorations, triage, files, sequences }: PlanBriefInput): string {
   const answered = listAnswers(answers)
 
   return [
@@ -49,6 +52,7 @@ export function planBrief({ request, context, answers, explorations, triage, fil
     openDecisions(triage.openQuestions),
     triage.risks.length > 0 && `High risks seen:\n${triage.risks.map(({ item, reason }) => `item ${item} (${reason})`).join('\n')}`,
     projectFiles(files),
+    sequences,
   ]
     .filter(Boolean)
     .join('\n\n')
@@ -59,13 +63,15 @@ export function revisionBrief({
   document,
   comment,
   files,
+  sequences,
 }: {
   context: string
   document: string
   comment: string
   files: string[]
+  sequences?: string
 }): string {
-  return [context, `The plan so far, as a document:\n${document}`, `The person asked for this change to the plan:\n${comment}`, projectFiles(files)]
+  return [context, `The plan so far, as a document:\n${document}`, `The person asked for this change to the plan:\n${comment}`, projectFiles(files), sequences]
     .filter(Boolean)
     .join('\n\n')
 }

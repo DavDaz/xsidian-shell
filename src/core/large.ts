@@ -1,6 +1,6 @@
 // The large route: plan the request into a feature document, get it approved, then do one task and one commit at a time.
 import { addTokens, type AgentRunner, type Tokens } from './agent-runner.ts'
-import { projectContext } from './context.ts'
+import { projectContext, sequenceLists } from './context.ts'
 import { XsidianError } from './errors.ts'
 import type { Step } from './flow.ts'
 import { plan, planBrief, revisionBrief } from './phases/plan.ts'
@@ -81,9 +81,9 @@ class Run {
 
   private async newPlan(brief: string) {
     const { planner, limits, onStep } = this.dependencies
-    const { data, tokens, turns, ms } = await plan(planner, brief, limits.planTurns)
+    const { data, tokens, turns, tools, ms } = await plan(planner, brief, limits.planTurns)
     this.spent.push(tokens)
-    onStep({ name: 'plan', tokens, turns: [turns], ms })
+    onStep({ name: 'plan', tokens, turns: [turns], tools, ms })
     return data
   }
 
@@ -103,7 +103,8 @@ class Run {
     if (blocker) return this.end({ status: 'blocked', reason: blocker })
 
     const { files } = await project.list()
-    const planned = await this.newPlan(planBrief({ request, context, answers, explorations, triage, files }))
+    const sequences = await sequenceLists(project, files)
+    const planned = await this.newPlan(planBrief({ request, context, answers, explorations, triage, files, sequences }))
 
     const name = await this.freeName(slug(planned.feature))
     const current = await history.branch()
@@ -209,7 +210,8 @@ class Run {
       if (decision.kind === 'approve') break
 
       const { files } = await project.list()
-      const planned = await this.newPlan(revisionBrief({ context, document: text, comment: decision.comment, files }))
+      const sequences = await sequenceLists(project, files)
+      const planned = await this.newPlan(revisionBrief({ context, document: text, comment: decision.comment, files, sequences }))
       text = reviseDocument(text, planned, decision.comment, today)
       await documents.write(name, text)
     }

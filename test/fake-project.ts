@@ -5,7 +5,12 @@ export function fakeProject(files: string[] = ['src/a.ts'], contents: Record<str
   return {
     root: '/repo',
     list: async () => ({ files, total: files.length, hidden: 0, excluded: 0, truncated: false }),
-    search: async () => ({ matches: [], truncated: false }),
+    search: async (text) => ({
+      matches: files.flatMap((path) =>
+        (contents[path] ?? '').split('\n').flatMap((line, index) => (line.includes(text) ? [{ path, line: index + 1, text: line }] : [])),
+      ),
+      truncated: false,
+    }),
     read: async (path) => ({ path, text: contents[path] ?? '', truncated: false }),
     exists: async (path) => files.includes(path),
   }

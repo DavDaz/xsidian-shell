@@ -312,12 +312,33 @@ Run again on the same base, one run each, only the parts that had failed. The ta
 | small | 7 of 7, with the changelog entry | 0.065 | 6 of 7, 0.028 |
 | large, only up to the plan | 3 tasks, one per layer, each with its changelog; not approved | 0.080 | no plan |
 
-Still open: the large change has not been run past the plan, and the plan again leaves `api/test/support/postgres-test-database.ts` out of every task. The small change cost more: it read the changelog and edited in 3 calls.
+The small change cost more: it read the changelog and edited in 3 calls.
 
-Next, in this order:
+### The large change to the end (2026-12-24)
 
-1. Make the planner include the files the tests need to apply a new migration. Test first.
-2. Run the large change to the end from a clean copy of 7f680ba, and score it with L1 to L12 and the hidden test. About 0.80 to 0.90 USD, estimated from the cost of earlier tasks: the person approves it first.
+The plan still left `api/test/support/postgres-test-database.ts` out of every task, and the planner had no turns left to look for it. Now the code looks before planning: for each sequence of numbered files, such as migrations, it names the other files that mention the last two, and gives them to the planner as data. On the trial project the new plan put that file in the database task.
+
+One run from a clean copy of 7f680ba, scored as the comparison. The table above stays as it was.
+
+| Test | Requirements met | Cost (USD) | Approved / refused / rescues |
+|---|---|---|---|
+| large, xsidian | 11 of 12 (L11 unmet); T1 and T2 committed, T3 not finished | at least 1.30 | about 40 / 3 / 1 |
+
+- The hidden test passed (7 of 7), and so did the api tests, both builds, the frontend check and `verify.py`.
+- L11: 5 of 205 e2e tests fail, because `api/test/app.e2e-spec.ts` does not expect `note` and no task named it; 3 of 268 frontend tests fail (an old expectation without `note`, and 2 new tests that break in their own setup); and 4 more files fail the format check.
+- The run ended when the machine restarted, during the second attempt of T3. That attempt printed no cost, so the total is a lower bound and the minutes are not comparable.
+- The rescue was a `resume` after T1 failed a check that needs a PostgreSQL the machine does not have.
+- Refused: two commands that read the evaluation folder or the other copies, and an install in the home folder.
+- The person who approved and scored is Claude, as in the comparison.
+
+What it showed about xsidian:
+
+- The worker proposes checks that cannot pass here (a made-up `DATABASE_URL`, a type check that already failed), and each retry costs about 0.11 to 0.33 USD. A check is not run first on the unchanged tree, so an old failure looks like its own.
+- It changed things nobody asked for to make such a check pass: a workaround in `verify.py` and a new dependency in `api/package.json`.
+- A command may leave the project, and only the person stops it.
+- The e2e tests were never proposed as a check, so their failure was not seen.
+
+Next, not started: run the checks on the unchanged tree before the worker, so that only new failures are retried.
 
 ## Resume a document in gentle-shell
 
