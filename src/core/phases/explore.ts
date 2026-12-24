@@ -1,5 +1,6 @@
 import { addTokens, toolTurns, type AgentResponse, type AgentRunner, type Tokens } from '../agent-runner.ts'
 import { AgentError } from '../errors.ts'
+import { outline } from '../context.ts'
 import type { Project } from '../project.ts'
 import { Finding } from '../schemas.ts'
 
@@ -8,6 +9,8 @@ const MAX = { files: 8, conventions: 5, questions: 3 }
 
 /** Everything read is sent again on each later turn: this is what an exploration mostly costs. */
 const READ_BUDGET = 40_000
+/** The file names each explorer starts with, so it does not spend turns finding them. */
+const MAX_NAMES = 10_000
 
 function instructions(maxTurns: number): string {
   return `You explore the existing code of a project, to answer a request or before a change is made.
@@ -33,10 +36,11 @@ function explore(
   focus: string,
   maxTurns: number,
   context: string,
+  names: string,
 ): Promise<AgentResponse<Finding>> {
   return runner.run({
     instructions: instructions(maxTurns),
-    prompt: [context, `Request:\n${request}`, `Your focus:\n${focus}`].filter(Boolean).join('\n\n'),
+    prompt: [context, `Request:\n${request}`, `Your focus:\n${focus}`, `Project files:\n${names}`].filter(Boolean).join('\n\n'),
     schema: Finding,
     access: 'read',
     readBudget: READ_BUDGET,
@@ -64,8 +68,9 @@ export async function exploreAll(
   focuses: string[],
   maxTurns: number,
   context = '',
-): Promise<{ explorations: Exploration[]; tokens: Tokens; turns: number[] }> {
-  const outcomes = await Promise.allSettled(focuses.map((focus) => explore(runner, request, focus, maxTurns, context)))
+): Promise<{ explorations: Exploration[]; tokens: Tokens; turns: number[]; ms: number }> {
+  const names = outline((await project.list()).files, MAX_NAMES)
+  const outcomes = await Promise.allSettled(focuses.map((focus) => explore(runner, request, focus, maxTurns, context, names)))
   const tokens = addTokens(
     ...outcomes.map((outcome) => {
       if (outcome.status === 'fulfilled') return outcome.value.tokens
@@ -74,6 +79,9 @@ export async function exploreAll(
   )
 
   const turns = outcomes.flatMap((outcome) => (outcome.status === 'fulfilled' ? [outcome.value.turns] : []))
+
+  // They run at the same time, so the step takes as long as the slowest one.
+  const ms = Math.max(0, ...outcomes.map((outcome) => (outcome.status === 'fulfilled' ? (outcome.value.ms ?? 0) : 0)))
 
   const explorations = await Promise.all(
     outcomes.map(async (outcome, index): Promise<Exploration> => {
@@ -92,5 +100,5 @@ export async function exploreAll(
     throw new AgentError(`Every explorer failed:\n${reasons}`, tokens)
   }
 
-  return { explorations, tokens, turns }
+  return { explorations, tokens, turns, ms }
 }

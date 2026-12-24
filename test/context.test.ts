@@ -51,3 +51,10 @@ test('marks the context as data and cuts it to size', async () => {
 test('is empty when the project has neither file', async () => {
   expect(await projectContext(fakeProject())).toBe('')
 })
+
+test('reads CLAUDE.md when there is no AGENTS.md, before the README', async () => {
+  const project = fakeProject(['CLAUDE.md', 'README.md'], { 'CLAUDE.md': 'use tabs', 'README.md': 'a readme' })
+
+  expect(await projectContext(project)).toContain('use tabs')
+  expect(await projectContext(project)).not.toContain('a readme')
+})

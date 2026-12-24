@@ -5,6 +5,7 @@ import { loadConfig, resolveModel, type Config, type ModelFlags } from './adapte
 import { GitHistory } from './adapters/git-history.ts'
 import { GitProject } from './adapters/git-project.ts'
 import { GitWorkspace } from './adapters/git-workspace.ts'
+import { createMeter } from './adapters/pricing.ts'
 import { formatCall, formatLarge, formatReport, formatStep, formatTask, formatTokens } from './adapters/report.ts'
 import { createStrandsRunner } from './adapters/strands/agent.ts'
 import { createShell } from './adapters/shell.ts'
@@ -66,7 +67,8 @@ async function openRun(flags: ModelFlags) {
   const worker = createStrandsRunner(resolveModel(config, flags, 'work'), project, undefined, { workspace, shell }, (call) =>
     console.log(formatCall(call)),
   )
-  const onStep = (step: Parameters<typeof formatStep>[0]) => console.log(formatStep(step))
+  const meter = createMeter((phase) => resolveModel(config, flags, phase).model)
+  const onStep = (step: Parameters<typeof formatStep>[0]) => console.log(formatStep(step, meter.add(step.name, step.tokens)))
 
   const retry = createRetry(interactive)
 
@@ -91,13 +93,13 @@ async function openRun(flags: ModelFlags) {
     onTask: (...done: Parameters<typeof formatTask>) => console.log(`\n${formatTask(...done)}\n`),
   }
 
-  return { project, config, interactive, workspace, shell, worker, runner, retry, onStep, large }
+  return { project, config, interactive, workspace, shell, worker, runner, retry, meter, onStep, large }
 }
 
 const stopped = (large: LargeResult | undefined) => large?.status === 'failed' || large?.status === 'blocked'
 
 async function request(text: string, flags: ModelFlags) {
-  const { project, config, interactive, workspace, shell, worker, runner, retry, onStep, large } = await openRun(flags)
+  const { project, config, interactive, workspace, shell, worker, runner, retry, meter, onStep, large } = await openRun(flags)
 
   // Said before spending tokens. The flow checks again before it writes.
   if (interactive && (await new GitWorkspace(project.root, loadExclusions).changes()).length > 0) {
@@ -120,7 +122,7 @@ async function request(text: string, flags: ModelFlags) {
   )
 
   console.log(`\n${formatReport(result)}`)
-  console.log(`\nTokens:   ${formatTokens(result.tokens)}`)
+  console.log(`\nTokens:   ${formatTokens(result.tokens, meter.total())}`)
   if (result.findingsPath) console.log(`Findings: ${result.findingsPath}`)
 
   const status = result.work?.status
@@ -128,11 +130,11 @@ async function request(text: string, flags: ModelFlags) {
 }
 
 async function resume(feature: string | undefined, flags: ModelFlags) {
-  const { large } = await openRun(flags)
+  const { large, meter } = await openRun(flags)
   const result = await resumeLarge(large, feature)
 
   console.log(`\n${formatLarge(result)}`)
-  console.log(`\nTokens:   ${formatTokens(result.tokens)}`)
+  console.log(`\nTokens:   ${formatTokens(result.tokens, meter.total())}`)
   if (stopped(result)) process.exitCode = 1
 }
 

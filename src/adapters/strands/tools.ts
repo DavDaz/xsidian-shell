@@ -6,6 +6,7 @@ import type { Project, Shell, Workspace } from '../../core/project.ts'
 
 const CUT = '\n(cut: there is more)'
 const SPENT = 'Nothing left to read: report now.'
+const UNREADABLE = '\n(cut: the rest of this file is too large to read, search_code can still find lines in it)'
 
 // Every result is sent again on each later turn, so what an agent reads is bounded.
 const MAX_LINES = 400
@@ -153,7 +154,7 @@ export function createTools(
 
       const next = from + taken.count
       if (next <= lines.length) return `${taken.text}\n(cut: read again with from: ${next})`
-      return taken.text + (truncated ? CUT : '')
+      return taken.text + (truncated ? UNREADABLE : '')
     },
   })
 

@@ -5,7 +5,7 @@ import type { Project, Shell, Workspace } from '../project.ts'
 import { Work, type Triage } from '../schemas.ts'
 import type { Task } from '../task-document.ts'
 import type { Exploration } from './explore.ts'
-import { findings, listAnswers, type Answer } from './triage.ts'
+import { findings, listAnswers, openDecisions, type Answer } from './triage.ts'
 
 const MAX_ATTEMPTS = 3
 const MAX_PROPOSED_CHECKS = 3
@@ -40,6 +40,8 @@ export interface Outcome {
   summary: string
   checks: Check[]
   files: string[]
+  /** The part of `files` that appeared while the checks ran. */
+  checkFiles?: string[]
   diff: string
   /** Why the worker itself failed. */
   error?: string
@@ -55,7 +57,7 @@ export interface WorkDependencies {
   maxTurns: number
   /** Whether a new attempt may fix this failed check. */
   retry(check: Check): Promise<boolean>
-  onAttempt(tokens: Tokens, turns: number, tools?: Record<string, number>): void
+  onAttempt(tokens: Tokens, turns: number, tools?: Record<string, number>, ms?: number): void
 }
 
 export interface WorkInput {
@@ -82,6 +84,7 @@ export function smallBrief({ request, context, answers, explorations, triage }: 
     answered && `The person already answered:\n${answered}`,
     findings(explorations),
     `Planned change:\n${triage.summary}`,
+    openDecisions(triage.openQuestions),
   ]
     .filter(Boolean)
     .join('\n\n')
@@ -161,12 +164,22 @@ export async function work(
   let failure: Failure | undefined
   let summary = ''
   let checks: Check[] = []
+  const byChecks = new Set<string>()
+
+  /** Runs the checks and notes the files that were not there before them, such as reports. */
+  const check = async (commands: string[]): Promise<Check[]> => {
+    const before = new Set(await workspace.changes())
+    const results = await runChecks(shell, commands)
+    for (const file of await workspace.changes()) if (!before.has(file)) byChecks.add(file)
+    return results
+  }
 
   const finish = async (status: Outcome['status'], error?: string) => ({
     status,
     summary,
     checks,
     files: await workspace.changes(),
+    ...(byChecks.size > 0 ? { checkFiles: [...byChecks].sort() } : {}),
     diff: await workspace.diff(),
     error,
     tokens: addTokens(...spent),
@@ -175,7 +188,7 @@ export async function work(
   // What was written is checked even when the worker stops short, so its errors are seen.
   // It stays incomplete: nothing is tried again.
   const unfinished = async (commands: string[], error?: string) => {
-    checks = (await workspace.changes()).length > 0 ? await runChecks(shell, commands) : []
+    checks = (await workspace.changes()).length > 0 ? await check(commands) : []
     return finish('incomplete', error)
   }
 
@@ -204,11 +217,11 @@ export async function work(
         })
         data = response.data
         spent.push(response.tokens)
-        onAttempt(response.tokens, response.turns, response.tools)
+        onAttempt(response.tokens, response.turns, response.tools, response.ms)
       } catch (error) {
         if (!(error instanceof AgentError)) throw error
         spent.push(error.tokens)
-        onAttempt(error.tokens, error.turns, error.tools)
+        onAttempt(error.tokens, error.turns, error.tools, error.ms)
         return unfinished(verify, error.message)
       }
 
@@ -220,7 +233,7 @@ export async function work(
     const files = await workspace.changes()
     if (files.length === 0) return finish('unchanged')
 
-    checks = await runChecks(shell, verify.length > 0 ? verify : proposed)
+    checks = await check(verify.length > 0 ? verify : proposed)
     const failed = checks.find((check) => check.status === 'failed')
 
     if (!failed) {

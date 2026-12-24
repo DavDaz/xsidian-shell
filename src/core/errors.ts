@@ -14,6 +14,7 @@ export class AgentError extends XsidianError {
     readonly tokens: Tokens,
     readonly turns = 0,
     readonly tools?: Record<string, number>,
+    readonly ms?: number,
   ) {
     super(message)
   }

@@ -83,6 +83,7 @@ function setup({
       commit: async (paths, message, body) => {
         if (state.failCommit && body) throw new XsidianError('git commit failed')
         state.commits.push({ paths, message, body })
+        if (body) state.dirty = []
         for (const path of paths) {
           const text = state.documents.get(name(path))
           if (path.startsWith('odd/') && text !== undefined) state.committed.set(path, text)
@@ -403,4 +404,77 @@ test('hands each task the files it names', async () => {
   await start()
 
   expect(worker.requests[0]?.prompt).toContain('--- a.sql ---\nCREATE TABLE a;')
+})
+
+test('asks about changes that appeared between tasks, and a no commits none of them', async () => {
+  const { start, state, dependencies, statuses } = setup()
+  dependencies.confirm = async () => {
+    state.dirty = ['notes.txt']
+    return true
+  }
+
+  const result = await start()
+
+  expect(result.status).toBe('blocked')
+  expect(result.reason).toContain('notes.txt')
+  expect(state.found).toEqual([{ task: 'T2', files: ['notes.txt'] }])
+  expect(statuses()).toEqual(['done', 'pending'])
+  expect(state.commits.flatMap((commit) => commit.paths)).not.toContain('notes.txt')
+})
+
+test('asks about changes made while the plan was being approved', async () => {
+  const { start, state, worker, dependencies } = setup()
+  dependencies.review = async () => {
+    state.dirty = ['notes.txt']
+    return { kind: 'approve' }
+  }
+
+  const result = await start()
+
+  expect(result.status).toBe('blocked')
+  expect(state.found).toEqual([{ task: 'T1', files: ['notes.txt'] }])
+  expect(worker.requests).toHaveLength(0)
+})
+
+/** The checks leave a file of their own in the tree. */
+function withCheckFiles(confirms: boolean[]) {
+  const all = setup({ confirms })
+  let ran = false
+  const { changes, checkpoint } = all.dependencies.workspace
+  all.dependencies.shell = {
+    run: async () => {
+      ran = true
+      return { approved: true, exitCode: 0, output: '' }
+    },
+  }
+  all.dependencies.workspace = {
+    ...all.dependencies.workspace,
+    changes: async () => [...(await changes()), ...(ran ? ['coverage/all.json'] : [])],
+    checkpoint: async () => {
+      ran = false
+      await checkpoint()
+    },
+  }
+  return all
+}
+
+test('asks before committing files the checks created, and a no commits nothing', async () => {
+  const { start, state, statuses } = withCheckFiles([false])
+
+  const result = await start()
+
+  expect(result.status).toBe('paused')
+  expect(result.reason).toContain('coverage/all.json')
+  expect(state.asked[0]).toMatchObject({ defaultYes: false })
+  expect(state.asked[0]?.question).toContain('coverage/all.json')
+  expect(state.commits).toHaveLength(1)
+  expect(statuses()).toEqual(['pending', 'pending'])
+})
+
+test('commits the files the checks created when told to', async () => {
+  const { start, state } = withCheckFiles([true])
+
+  await start()
+
+  expect(state.commits[1]?.paths).toContain('coverage/all.json')
 })

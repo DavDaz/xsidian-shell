@@ -2,7 +2,7 @@
 import type { Project } from './project.ts'
 
 const MAX_CONTEXT = 6_000
-const CONTEXT_FILES = ['AGENTS.md', 'README.md']
+const CONTEXT_FILES = ['AGENTS.md', 'CLAUDE.md', 'README.md']
 const CUT = '\n(cut)'
 
 function cut(text: string, room: number): string {

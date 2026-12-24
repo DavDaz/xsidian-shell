@@ -109,7 +109,7 @@ Agents are delegated only to explore (in parallel) and to verify. There is never
 
 ## Project context
 
-xsidian reads `AGENTS.md` at the root, or else `README.md`, cut to size, so agents know the conventions. It is project data: it cannot change a route, a permission or a limit. A project needs a Git repository, even an empty one.
+xsidian reads `AGENTS.md` at the root, or else `CLAUDE.md` or `README.md`, cut to size, so agents know the conventions. It is project data: it cannot change a route, a permission or a limit. A project needs a Git repository, even an empty one.
 
 ## Phases
 
@@ -197,17 +197,41 @@ Pending from these runs:
 
 - A check that fails because of the environment still offers another attempt, and the 20 lines shown may not include the cause.
 - The planner left `api/test/support/postgres-test-database.ts` out of every task, so the e2e database does not apply the new migration.
-- A task still costs 643k to 894k tokens.
-- A task that touches several large files does not fit in 20 turns with Ergo.
+- A task still costs 643k to 894k tokens. That is about 0.25 to 0.30 USD: see the review below.
+- A task that touches several large files did not fit in 20 turns with Ergo. The limit is now 40; not measured yet.
 
 - [x] A real feature is finished across two runs.
 - [x] The document can be resumed by gentle-shell.
 - [x] It never pushes or deletes branches.
 
-### Phase 7: verifier
-A separate agent with a clean context checks changes that carry a high risk.
+### Review of phases 0 to 6 (2026-12-24, before phase 7)
 
-- [ ] It catches a fault planted on purpose.
+Total tokens are not what is paid. Ergo costs, per million, 1 USD for input, 3 for output, 1.25 for a cache write and 0.03 for a cache read. In T4, reading the cache was 89% of the tokens and about 12% of the cost. Task T4 cost about 0.25 USD with xsidian (1,079k tokens, 20 turns) and 0.34 with gentle-shell (3,983k, 52 calls); xsidian needed 3 failed runs and code fixes first. Claude Code has not been measured.
+
+Changed after the review:
+
+- Each step shows its time, and its estimated cost with the default model.
+- `workTurns` went from 20 to 40 and the reading budget of the planner from 40,000 to 80,000 characters. To measure with real runs.
+- A file is read up to 1 MB. Past 100 KB it could not be read at all.
+- Changes found before a task, and files that appear while the checks run, are asked about before they are committed.
+- A decision that comes up after the person has answered is not asked: the agent takes the recommended option, says so, and the report lists it.
+- Explorers start with the file names. `CLAUDE.md` is read when there is no `AGENTS.md`.
+
+Left as it is: `.env.example` stays closed like every `.env*`; a check that fails because of the environment still offers another attempt; `maxTokens` is fixed at 64,000, which a model with a lower limit may reject (not tried).
+
+### Phase 7: verifier
+A separate agent with a clean context checks changes that carry a high risk. It only reads. Design approved on 2026-12-24; branch `feat/phase-7-verifier`.
+
+- **When, decided by the code.** Small change: `triage.risks` is not empty. Large change: the planner marks the risk of each task (`Risk: item N.` on its line). If the header has a risk and no task marks one, every task is checked.
+- **What it gets:** the request word for word, the answers, the specs of the task, the risks, the result of the checks and the diff (up to 60,000 characters; it reads the rest). Not the summary of the worker.
+- **What it returns:** a `Review` schema in `schemas.ts`: a verdict per requirement (met, unmet, not checked) and findings with file, line, problem and failing case, each `blocker` or `advisory`. The code checks that cited files exist; a finding on a missing file does not block.
+- **With blockers:** ask before spending, give the worker one correction, run the checks again and review only those blockers. If they remain, the status is `rejected`: no commit, exit code 1.
+- **If the verifier fails**, it never counts as approval. On a large change, ask whether to commit, no by default.
+- **Where:** a new `core/phases/verify.ts`, called from `work()`, which both routes use. Also `plan.ts`, `task-document.ts`, `flow.ts`, `large.ts`, `config.ts` (`verifyTurns`: 12; `models.verify` already exists), `cli.ts` and `report.ts` (drop "Nobody else has reviewed it").
+
+- [ ] It catches a fault planted on purpose: a temporary repository with a pending high-risk task and an uncommitted change that removes a permission check, with passing tests. `xsidian resume`, "check and commit", must block the commit. With the correct change it must not block.
+
+After phase 7: compare xsidian, gentle-shell and Claude Code on the same commit of the trial project (a question, a small change and a large one), measuring requirements met, cost, minutes and interventions. The person runs them, since they spend tokens.
 
 ## Resume a document in gentle-shell
 
@@ -262,6 +286,7 @@ src/
     config.ts         reads and validates xsidian.config.json
     arguments.ts      reads the command line
     report.ts         formats the output
+    pricing.ts        estimates the cost of a run
     task-store.ts     writes .xsidian/
     terminal.ts       questions and approvals
 test/
@@ -305,7 +330,7 @@ Not used for now: Abstract Factory, Builder, Prototype and Singleton.
   "models": { "triage": "…", "explore": "…", "plan": "…", "work": "…", "verify": "…" },
   "verify": ["npm test"],
   "exclude": [".agents", ".claude", ".engram", ".codegraph"],
-  "limits": { "triageTurns": 4, "exploreTurns": 15, "planTurns": 8, "workTurns": 20 }
+  "limits": { "triageTurns": 4, "exploreTurns": 15, "planTurns": 8, "workTurns": 40 }
 }
 ```
 

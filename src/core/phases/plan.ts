@@ -3,10 +3,10 @@ import { toolTurns, type AgentResponse, type AgentRunner } from '../agent-runner
 import { outline } from '../context.ts'
 import { Plan, type Triage } from '../schemas.ts'
 import type { Exploration } from './explore.ts'
-import { findings, listAnswers, type Answer } from './triage.ts'
+import { findings, listAnswers, openDecisions, type Answer } from './triage.ts'
 
 /** All the planner may take in: the brief, plus what its tools hand over. */
-const BUDGET = 40_000
+const BUDGET = 80_000
 const MAX_NAMES = 10_000
 
 function instructions(maxTurns: number): string {
@@ -43,6 +43,7 @@ export function planBrief({ request, context, answers, explorations, triage, fil
     answered && `The person already answered:\n${answered}`,
     findings(explorations),
     `What will be done:\n${triage.summary}`,
+    openDecisions(triage.openQuestions),
     projectFiles(files),
   ]
     .filter(Boolean)

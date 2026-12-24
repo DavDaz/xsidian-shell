@@ -24,6 +24,8 @@ export interface Tokens {
   total: number
   /** The part of `input` that was read from the prompt cache. */
   cached: number
+  /** The part of `input` that was written to the prompt cache, which costs more than plain input. */
+  cacheWrite: number
 }
 
 export function addTokens(...all: Tokens[]): Tokens {
@@ -33,8 +35,9 @@ export function addTokens(...all: Tokens[]): Tokens {
       output: sum.output + next.output,
       total: sum.total + next.total,
       cached: sum.cached + next.cached,
+      cacheWrite: sum.cacheWrite + next.cacheWrite,
     }),
-    { input: 0, output: 0, total: 0, cached: 0 },
+    { input: 0, output: 0, total: 0, cached: 0, cacheWrite: 0 },
   )
 }
 
@@ -53,6 +56,8 @@ export interface AgentResponse<T> {
   turns: number
   /** Calls made to each tool. */
   tools?: Record<string, number>
+  /** How long the run took. */
+  ms?: number
 }
 
 /** The turns in which an agent may use its tools. The last 2 are kept for the answer, and there is always one to read in. */

@@ -20,6 +20,11 @@ export const Question = z.object({
 
 export type Question = z.infer<typeof Question>
 
+/** The option to take when nobody is asked. */
+export function recommended({ options, recommended = 1 }: Question): string | undefined {
+  return options[recommended - 1] ?? options[0]
+}
+
 export const Triage = z.object({
   intent: z.enum(['change', 'question', 'unclear']).describe('unclear: you cannot tell what is being asked'),
   evidence: z

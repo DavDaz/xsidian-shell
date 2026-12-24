@@ -324,3 +324,36 @@ test('the worker has a turn to start writing by, and knows which files it was gi
   expect(requests[0]).toMatchObject({ writeBy: 6, given: ['src/a.ts'] })
   expect(requests[0]?.instructions).toContain('after 6 turns without an edit')
 })
+
+test('tells apart the files that appeared while the checks ran', async () => {
+  const files = ['src/a.ts']
+  const fake = fakeRunner(done)
+  const outcome = await work(
+    {
+      project: fakeProject(),
+      worker: fake.runner,
+      workspace: { changes: async () => [...files], create: async () => {}, edit: async () => {}, diff: async () => '', checkpoint: async () => {} },
+      shell: {
+        run: async () => {
+          files.push('coverage/all.json')
+          return passed
+        },
+      },
+      verify: [],
+      maxTurns: 20,
+      retry: async () => true,
+      onAttempt: () => {},
+    },
+    'brief',
+  )
+
+  expect(outcome.files).toEqual(['src/a.ts', 'coverage/all.json'])
+  expect(outcome.checkFiles).toEqual(['coverage/all.json'])
+})
+
+test('a decision nobody was asked about goes to the worker, to take the recommended option', () => {
+  const triage = triageData({ openQuestions: [{ question: 'Which format?', options: ['CSV', 'JSON'], recommended: 2 }] })
+  const brief = smallBrief({ request: 'r', context: '', answers: [], explorations: [], triage })
+
+  for (const part of ['Which format?', 'CSV', 'recommended: JSON', 'nobody was asked']) expect(brief).toContain(part)
+})

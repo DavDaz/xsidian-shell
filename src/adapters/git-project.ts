@@ -11,7 +11,8 @@ const run = promisify(execFile)
 const MAX_FILES = 2000
 const MAX_MATCHES = 200
 const MAX_MATCH_LENGTH = 500
-const MAX_FILE_BYTES = 100_000
+/** What is read of one file. The tools hand it over some lines at a time. */
+const MAX_FILE_BYTES = 1_000_000
 const MAX_GIT_OUTPUT = 64 * 1024 * 1024
 
 /** Files that may hold secrets. Applies to list, search and read, even when tracked by Git. */

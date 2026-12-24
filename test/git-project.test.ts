@@ -138,12 +138,12 @@ describe('list, search and read', () => {
   })
 
   test('cut large results and say so', async () => {
-    const project = await GitProject.open(tempRepo({ 'big.txt': 'needle\n'.repeat(20_000) }))
+    const project = await GitProject.open(tempRepo({ 'big.txt': 'needle\n'.repeat(150_000) }))
 
     const content = await project.read('big.txt')
     const found = await project.search('needle')
 
-    expect([content.text.length, content.truncated]).toEqual([100_000, true])
+    expect([content.text.length, content.truncated]).toEqual([1_000_000, true])
     expect([found.matches.length, found.truncated]).toEqual([200, true])
   })
 

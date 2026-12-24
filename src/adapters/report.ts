@@ -3,7 +3,7 @@ import type { FlowResult, Step } from '../core/flow.ts'
 import type { LargeResult } from '../core/large.ts'
 import type { Exploration } from '../core/phases/explore.ts'
 import type { Check, Outcome } from '../core/phases/work.ts'
-import type { Question, Triage } from '../core/schemas.ts'
+import { recommended, type Question, type Triage } from '../core/schemas.ts'
 import type { Task } from '../core/task-document.ts'
 
 /** Model text on one line, without control characters that could rewrite the terminal. */
@@ -16,14 +16,17 @@ export function cleanLines(text: string): string {
   return text.replace(/\t/g, '  ').split(/\r?\n/).map((line) => line.replace(/\p{Cc}/gu, '')).join('\n')
 }
 
-export function formatTokens({ input, output, total, cached }: Tokens): string {
-  return `${input} input (${cached} cached), ${output} output, ${total} total`
+const price = (cost: number | undefined) => (cost === undefined ? '' : `, ~$${cost.toFixed(3)}`)
+
+export function formatTokens({ input, output, total, cached }: Tokens, cost?: number): string {
+  return `${input} input (${cached} cached), ${output} output, ${total} total${price(cost)}`
 }
 
-export function formatStep({ name, tokens, turns, tools }: Step): string {
+export function formatStep({ name, tokens, turns, tools, ms }: Step, cost?: number): string {
   const calls = Object.entries(tools ?? {}).map(([tool, count]) => `${tool} ${count}`)
   const used = calls.length > 0 ? `, tools: ${calls.join(', ')}` : ''
-  return `${name.padEnd(9)} ${formatTokens(tokens)}, turns: ${turns.join(' + ')}${used}`
+  const took = ms === undefined ? '' : `, ${Math.round(ms / 1000)}s`
+  return `${name.padEnd(9)} ${formatTokens(tokens)}, turns: ${turns.join(' + ')}${used}${took}${price(cost)}`
 }
 
 /** The files of a call that edits several places. */
@@ -131,6 +134,13 @@ export function formatLarge({ status, reason, feature, path, risk, tasks, skippe
   ].join('\n\n')
 }
 
+/** Decisions that came up after the person had answered, which the agent took by itself. */
+function notAsked({ openQuestions }: Triage): string[] {
+  if (openQuestions.length === 0) return []
+  const lines = openQuestions.map((question) => `- ${clean(question.question)} ${clean(recommended(question) ?? '(no option given)')}`)
+  return [['Not asked, so the recommended option applies:', ...lines].join('\n')]
+}
+
 /** What comes after the route and the findings, which depends on where the flow ended. */
 function ending({ route, triage, answers, unanswered, work, blocked, large }: FlowResult): string[] {
   const decisions = answers.map(({ question, answer }) => `- ${clean(question)} ${clean(answer)}`)
@@ -144,10 +154,11 @@ function ending({ route, triage, answers, unanswered, work, blocked, large }: Fl
 
   if (work) {
     const unreviewed = triage.risks.length > 0 && work.files.length > 0 ? `\n${UNREVIEWED}` : ''
-    return [...worked(work, decided), `${risk(triage)}${unreviewed}`]
+    return [...worked(work, [...decided, ...notAsked(triage)]), `${risk(triage)}${unreviewed}`]
   }
 
   const summary = cleanLines(triage.summary)
+  if (route.name === 'large') decided.push(...notAsked(triage))
   if (blocked) return [summary, ...decided, `${risk(triage)}\n${blocked}`]
 
   return [summary, ...decided, ...(large ? [formatLarge(large)] : [])]

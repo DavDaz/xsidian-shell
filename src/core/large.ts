@@ -81,9 +81,9 @@ class Run {
 
   private async newPlan(brief: string) {
     const { planner, limits, onStep } = this.dependencies
-    const { data, tokens, turns } = await plan(planner, brief, limits.planTurns)
+    const { data, tokens, turns, ms } = await plan(planner, brief, limits.planTurns)
     this.spent.push(tokens)
-    onStep({ name: 'plan', tokens, turns: [turns] })
+    onStep({ name: 'plan', tokens, turns: [turns], ms })
     return data
   }
 
@@ -221,7 +221,8 @@ class Run {
 
   /** Does the next task and commits it. Returns how the run ends, if it does. */
   private async task(name: string, context: string, leftovers?: Leftovers): Promise<End | undefined> {
-    const { project, worker, workspace, shell, verify, retry, documents, history, limits, today, confirm, onStep, onTask } = this.dependencies
+    const { project, worker, workspace, shell, verify, retry, documents, history, limits, today, confirm, leftovers: askLeftovers, onStep, onTask } =
+      this.dependencies
     const path = documents.path(name)
     const text = await documents.read(name)
     this.document = parseDocument(text)
@@ -229,6 +230,17 @@ class Run {
     if (!task) return { status: 'finished' }
 
     await workspace.checkpoint()
+    // Whatever is in the tree now is not the work of this run, and would go into its commit.
+    if (!leftovers) {
+      const others = (await workspace.changes()).filter((file) => file !== path)
+      if (others.length > 0) {
+        const found = await askLeftovers(task, others)
+        if (found === 'stop') {
+          return { status: 'blocked', reason: `There are uncommitted changes: ${others.join(', ')}. Commit or discard them first.` }
+        }
+        leftovers = found
+      }
+    }
     const { tokens, ...outcome } = await work(
       {
         project,
@@ -238,7 +250,7 @@ class Run {
         verify,
         maxTurns: limits.workTurns,
         retry,
-        onAttempt: (tokens, turns, tools) => onStep({ name: 'work', tokens, turns: [turns], tools }),
+        onAttempt: (tokens, turns, tools, ms) => onStep({ name: 'work', tokens, turns: [turns], tools, ms }),
       },
       taskBrief({ context, path, document: text, task }),
       leftovers,
@@ -258,6 +270,14 @@ class Run {
     }
     if (status === 'unchanged' && !(await confirm(`${task.id} changed nothing. Mark it done?`, false))) {
       return { status: 'paused', reason: `${task.id} is still pending.` }
+    }
+
+    const created = (outcome.checkFiles ?? []).filter((file) => outcome.files.includes(file) && file !== path)
+    if (created.length > 0 && !(await confirm(`The checks also changed these files: ${created.join(', ')}. Commit them with ${task.id}?`, false))) {
+      return {
+        status: 'paused',
+        reason: `${task.id} is not committed. Remove or ignore what the checks left, then resume: ${created.join(', ')}`,
+      }
     }
 
     const commands = outcome.checks.map((check) => `\`${check.command}\``).join(', ')

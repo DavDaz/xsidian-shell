@@ -1,7 +1,7 @@
 import { toolTurns, type AgentResponse, type AgentRunner } from '../agent-runner.ts'
 import { outline } from '../context.ts'
 import type { FileListing } from '../project.ts'
-import { Triage } from '../schemas.ts'
+import { recommended, Triage, type Question } from '../schemas.ts'
 import type { Exploration } from './explore.ts'
 
 /** All triage may take in: the prompt, plus what its tools hand over. About 10k tokens. */
@@ -62,6 +62,18 @@ export function findings(explorations: Exploration[]): string {
 
 export function listAnswers(answers: Answer[]): string {
   return answers.map(({ question, answer }) => `${question}\n-> ${answer}`).join('\n')
+}
+
+/** Decisions that came up after the person had answered. They are not asked: the recommended option applies. */
+export function openDecisions(questions: Question[]): string {
+  if (questions.length === 0) return ''
+  const lines = questions.map((question) => {
+    const { options } = question
+    const offered = options.length > 0 ? ` (options: ${options.join(' / ')}; recommended: ${recommended(question)})` : ''
+    return `- ${question.question}${offered}`
+  })
+
+  return `These decisions came up and nobody was asked about them. Take the recommended option of each, or your best one, and say which you took:\n${lines.join('\n')}`
 }
 
 export function triage(

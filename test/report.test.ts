@@ -204,7 +204,7 @@ test('shows what each step spent', () => {
 })
 
 test('shows how much of the input came from cache', () => {
-  expect(formatTokens({ input: 100, output: 20, total: 120, cached: 60 })).toBe('100 input (60 cached), 20 output, 120 total')
+  expect(formatTokens({ input: 100, output: 20, total: 120, cached: 60, cacheWrite: 0 })).toBe('100 input (60 cached), 20 output, 120 total')
 })
 
 type Outcome = NonNullable<FlowResult['work']>
@@ -286,4 +286,17 @@ test.each([
   [{ name: 'read_file', input: { path: 'a.ts' }, refused: true }, '  · read_file a.ts (refused)'],
 ])('shows a tool call on one line: %o', (call, line) => {
   expect(formatCall(call)).toBe(line)
+})
+
+test('shows how long a step took and what it cost', () => {
+  expect(formatStep({ name: 'work', turns: [20], tokens: FAKE_TOKENS, ms: 95_400 }, 0.2501)).toBe(
+    'work      10 input (4 cached), 5 output, 15 total, turns: 20, 95s, ~$0.250',
+  )
+  expect(formatTokens(FAKE_TOKENS, 0.0004)).toBe('10 input (4 cached), 5 output, 15 total, ~$0.000')
+})
+
+test('lists the decisions nobody was asked about', () => {
+  const openQuestions = [{ question: 'Which format?', options: ['CSV', 'JSON'], recommended: 2 }]
+
+  expect(done({}, triageData({ openQuestions }))).toContain('Not asked, so the recommended option applies:\n- Which format? JSON')
 })

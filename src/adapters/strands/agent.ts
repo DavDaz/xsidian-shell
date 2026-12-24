@@ -41,12 +41,18 @@ export function createStrandsRunner(
 
 /** Input is derived from the total, because some models report cached tokens outside inputTokens. */
 export function countTokens(
-  usage: { outputTokens: number; totalTokens: number; cacheReadInputTokens?: number } | undefined,
+  usage: { outputTokens: number; totalTokens: number; cacheReadInputTokens?: number; cacheWriteInputTokens?: number } | undefined,
 ): Tokens {
   const output = usage?.outputTokens ?? 0
   const total = usage?.totalTokens ?? 0
 
-  return { input: total - output, output, total, cached: usage?.cacheReadInputTokens ?? 0 }
+  return {
+    input: total - output,
+    output,
+    total,
+    cached: usage?.cacheReadInputTokens ?? 0,
+    cacheWrite: usage?.cacheWriteInputTokens ?? 0,
+  }
 }
 
 function bedrock({ model, region, profile }: ModelOptions): Model {
@@ -127,8 +133,10 @@ export async function runAgent<T extends z.ZodType>(
     if (names.has(name)) request.onToolCall?.({ name, input, ...(cancel ? { refused: true } : {}) })
   })
 
+  const started = performance.now()
+  const elapsed = () => performance.now() - started
   const fail = (message: string) =>
-    new AgentError(message, countTokens(agent.metrics.accumulatedUsage), agent.metrics.cycleCount, toolCalls(agent, tools))
+    new AgentError(message, countTokens(agent.metrics.accumulatedUsage), agent.metrics.cycleCount, toolCalls(agent, tools), elapsed())
 
   const invoke = (prompt: string, turns: number) =>
     agent.invoke(prompt, { structuredOutputSchema: request.schema, limits: { turns, structuredOutputAttempts: 3 } })
@@ -156,5 +164,6 @@ export async function runAgent<T extends z.ZodType>(
     tokens: countTokens(agent.metrics.accumulatedUsage),
     turns: agent.metrics.cycleCount,
     tools: toolCalls(agent, tools),
+    ms: elapsed(),
   }
 }

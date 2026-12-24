@@ -54,7 +54,7 @@ test('a run that never reports fails and says what it spent', async () => {
 
   expect(error).toBeInstanceOf(AgentError)
   expect((error as AgentError).message).toContain('limitTurns')
-  expect((error as AgentError).tokens).toEqual({ input: 300, output: 30, total: 330, cached: 0 })
+  expect((error as AgentError).tokens).toEqual({ input: 300, output: 30, total: 330, cached: 0, cacheWrite: 0 })
 })
 
 test('the runner gives its tools the reading budget of the request', async () => {
@@ -211,4 +211,10 @@ test('a cut answer on the last turn is not retried', async () => {
   await run(model, 1).catch(() => {})
 
   expect(model.turns).toBe(1)
+})
+
+test('says how long the run took', async () => {
+  const { ms } = await run(greedy(), 5)
+
+  expect(ms).toBeGreaterThanOrEqual(0)
 })

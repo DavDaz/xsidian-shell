@@ -28,7 +28,7 @@ test('plans with read access and a bounded reading budget', async () => {
   expect(response.data).toEqual(reply)
   expect(requests[0]?.instructions).toContain('one layer')
   expect(requests[0]?.instructions).toContain('never a folder')
-  expect(requests[0]).toMatchObject({ access: 'read', maxTurns: 8, readBudget: 40_000 - brief.length })
+  expect(requests[0]).toMatchObject({ access: 'read', maxTurns: 8, readBudget: 80_000 - brief.length })
   for (const part of ['add a budgets screen', 'NOTES', 'CSV', 'SUMMARY', 'src/a.ts']) expect(requests[0]?.prompt).toContain(part)
 })
 
@@ -49,4 +49,11 @@ test('a task brief carries the document and names the task alone', () => {
   for (const part of ['NOTES', 'odd/tasks/budgets.md', 'T2 (S1): Add the screen', 'a.ts']) expect(brief).toContain(part)
   expect(brief).not.toContain('END')
   expect(brief.length).toBeLessThan(21_000)
+})
+
+test('a decision nobody was asked about goes to the planner', () => {
+  const triage = triageData({ openQuestions: [{ question: 'Which format?', options: ['CSV', 'JSON'] }] })
+  const brief = planBrief({ request: 'r', context: '', answers: [], explorations: [], triage, files: [] })
+
+  for (const part of ['Which format?', 'recommended: CSV', 'nobody was asked']) expect(brief).toContain(part)
 })

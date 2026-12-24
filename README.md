@@ -59,14 +59,14 @@ xsidian doctor                   # checks Git, the configuration and the visible
 
 Add `.xsidian/` to your project's `.gitignore`, then run xsidian from that project. A request goes in quotes and has at least two words. `--model`, `--region` and `--profile` are optional.
 
-Every run prints the tokens and model turns of each step, the route and why it was taken. Questions are asked in the terminal; without one, xsidian says what is missing and stops.
+Every run prints the tokens, model turns and time of each step, the route and why it was taken. With the default model it also estimates the cost in dollars, from the AWS price per million tokens; with another model it shows tokens only. Questions are asked in the terminal; without one, xsidian says what is missing and stops.
 
-The request, your answers, the file names, the start of `AGENTS.md` (or `README.md`) and the content the agents read are sent to Amazon Bedrock and spend tokens from your account. When the code needs a closer look, one explorer runs per focus, up to 3 in parallel, and what they found is saved in `.xsidian/tasks/<id>/findings.json`; a cited file that does not exist is marked. The terminal shows only the start of each summary.
+The request, your answers, the file names, the start of `AGENTS.md` (or else `CLAUDE.md` or `README.md`) and the content the agents read are sent to Amazon Bedrock and spend tokens from your account. When the code needs a closer look, one explorer runs per focus, up to 3 in parallel, and what they found is saved in `.xsidian/tasks/<id>/findings.json`; a cited file that does not exist is marked. The terminal shows only the start of each summary.
 
 To keep the cost down:
 
 - Triage takes in at most 40,000 characters: file names, project notes and what it reads. A long file list is shown as folders with file counts.
-- `read_file` gives 400 lines at a time, a tool result has at most 20,000 characters and each explorer reads at most 40,000 in all.
+- `read_file` gives 400 lines at a time and reaches the first 1 MB of a file, a tool result has at most 20,000 characters and each explorer reads at most 40,000 in all.
 - The last 2 turns of an agent are kept for its report, which for an explorer lists at most 8 files, 5 conventions and 3 questions.
 
 ## Small changes
@@ -95,8 +95,9 @@ xsidian resume budgets    # odd/tasks/budgets.md
 ```
 
 - A task whose checks fail, or that is not finished, is not committed: its changes stay in the tree and the document is untouched.
-- With uncommitted changes, `resume` lists them and asks whether they are the work of the next task. It can commit them without calling the model, after running the `verify` commands when there are any, let a worker finish them, or stop.
+- With uncommitted changes, `resume` lists them and asks whether they are the work of the next task. The same is asked before any task, so what you edit while approving or between tasks is not committed unnoticed. It can commit them without calling the model, after running the `verify` commands when there are any, let a worker finish them, or stop.
 - A task that was not verified, or changed nothing, is recorded only if you say so.
+- Files that appear while the checks run, such as coverage reports, are committed only if you say so.
 - `resume` does not switch branches. It asks for approval again if the document is not committed as it is.
 - **Commits and branches run no Git hooks**, because the worker can edit what they call. xsidian names the hooks it skipped. Put what they check in `verify`, or leave it to CI.
 - xsidian never pushes, deletes a branch or rewrites history.
@@ -116,7 +117,7 @@ xsidian resume budgets    # odd/tasks/budgets.md
   },
   "verify": ["npm test"],
   "exclude": [".agents", ".claude", ".engram", ".codegraph"],
-  "limits": { "triageTurns": 4, "exploreTurns": 15, "planTurns": 8, "workTurns": 20 }
+  "limits": { "triageTurns": 4, "exploreTurns": 15, "planTurns": 8, "workTurns": 40 }
 }
 ```
 
@@ -126,7 +127,7 @@ xsidian resume budgets    # odd/tasks/budgets.md
 | `models` | Bedrock model ID for each step | `global.amazon.ergo-1.0` |
 | `verify` | Commands that check a change. Each run asks for approval | None: the worker proposes them |
 | `exclude` | Folders or files xsidian never reads. A name matches at any depth; a value with `/` is a path from the root. It replaces the default list | `.agents`, `.claude`, `.engram`, `.codegraph` |
-| `limits` | Maximum model turns per agent | `triageTurns` 4, `exploreTurns` 15, `planTurns` 8, `workTurns` 20 |
+| `limits` | Maximum model turns per agent | `triageTurns` 4, `exploreTurns` 15, `planTurns` 8, `workTurns` 40 |
 
 A terminal option wins over this file, which wins over the default. Never put credentials here.
 

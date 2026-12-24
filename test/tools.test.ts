@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { fakeProject } from './fake-project.ts'
 import { GitProject } from '../src/adapters/git-project.ts'
 import { createTools } from '../src/adapters/strands/tools.ts'
 import { tempRepo } from './temp-repo.ts'
@@ -194,4 +195,12 @@ test('a given file whose edit failed is still not read again', async () => {
 
   expect(await use('read_file', { path: 'src/a.ts' })).toBe('const needle = 1\n')
   expect(await use('read_file', { path: 'web/b.ts' })).toContain('given this file above')
+})
+
+test('read_file says when the rest of a file cannot be read', async () => {
+  const project = { ...fakeProject(['big.ts']), read: async () => ({ path: 'big.ts', text: 'a\nb', truncated: true }) }
+  const read = createTools('read', project).find((tool) => tool.name === 'read_file')!
+
+  expect(await read.invoke({ path: 'big.ts' } as never)).toContain('too large to read')
+  expect(await read.invoke({ path: 'big.ts', from: 50 } as never)).toContain('search_code')
 })

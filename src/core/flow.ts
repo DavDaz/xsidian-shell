@@ -23,6 +23,8 @@ export interface Step {
   turns: number[]
   /** Calls made to each tool, on work steps. */
   tools?: Record<string, number>
+  /** How long the step took. For explorers, the slowest one. */
+  ms?: number
 }
 
 export interface FlowDependencies {
@@ -82,8 +84,8 @@ export async function runFlow(dependencies: FlowDependencies, request: string): 
 
   async function triageAgain(): Promise<Triage> {
     const input = { listing, context, answers, explorations, maxTurns: limits.triageTurns }
-    const { data, tokens, turns } = await triage(triager, request, input)
-    record({ name: 'triage', tokens, turns: [turns] })
+    const { data, tokens, turns, ms } = await triage(triager, request, input)
+    record({ name: 'triage', tokens, turns: [turns], ms })
     return data
   }
 
@@ -114,7 +116,7 @@ export async function runFlow(dependencies: FlowDependencies, request: string): 
         maxTurns: limits.workTurns,
         retry,
         // Counted from the outcome, which also has what a failed attempt spent.
-        onAttempt: (tokens, turns, tools) => onStep({ name: 'work', tokens, turns: [turns], tools }),
+        onAttempt: (tokens, turns, tools, ms) => onStep({ name: 'work', tokens, turns: [turns], tools, ms }),
       },
       smallBrief({ request, context, answers, explorations, triage: observed }),
     )
@@ -149,7 +151,7 @@ export async function runFlow(dependencies: FlowDependencies, request: string): 
       const focuses = observed.focuses.length > 0 ? observed.focuses : [request]
       const explored = await exploreAll(explorer, project, request, focuses, limits.exploreTurns, context)
       explorations = explored.explorations
-      record({ name: 'explore', tokens: explored.tokens, turns: explored.turns })
+      record({ name: 'explore', tokens: explored.tokens, turns: explored.turns, ms: explored.ms })
       findingsPath = await saveFindings({ request, triage: observed, explorations })
       done.explored = true
       observed = await triageAgain()

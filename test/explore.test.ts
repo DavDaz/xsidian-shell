@@ -58,7 +58,7 @@ test('keeps the other explorers when one fails, and counts what every one spent'
 
   expect(explorations.map((exploration) => exploration.focus)).toEqual(['a', 'broken', 'c'])
   expect(explorations.map((exploration) => exploration.error)).toEqual([undefined, 'throttled', undefined])
-  expect(tokens).toEqual({ input: 30, output: 15, total: 45, cached: 12 })
+  expect(tokens).toEqual({ input: 30, output: 15, total: 45, cached: 12, cacheWrite: 0 })
 })
 
 test('stops when every explorer fails', async () => {
@@ -108,4 +108,11 @@ test('gives each explorer a reading budget of 40,000 characters', async () => {
   await exploreAll(runner, fakeProject(), 'x y', ['a'], 5)
 
   expect(requests[0]?.readBudget).toBe(40_000)
+})
+
+test('gives every explorer the file names', async () => {
+  const { runner, requests } = fakeRunner(finding)
+  await exploreAll(runner, fakeProject(['src/routes.ts', 'web/styles.css']), 'x y', ['a'], 5)
+
+  expect(requests[0]?.prompt).toContain('src/routes.ts\nweb/styles.css')
 })
