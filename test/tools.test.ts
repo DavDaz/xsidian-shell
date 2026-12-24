@@ -98,7 +98,7 @@ test('write access adds the writing tools, only when a writer is given', async (
 
   expect(names(createTools('write', project))).toEqual(read)
   expect(names(createTools('read', project, 100, writer()))).toEqual(read)
-  expect(names(createTools('write', project, 100, writer()))).toEqual([...read, 'create_file', 'edit_file', 'run_command'])
+  expect(names(createTools('write', project, 100, writer()))).toEqual([...read, 'create_file', 'edit_files', 'run_command'])
 })
 
 test('the writing tools call the workspace and the shell', async () => {
@@ -107,7 +107,7 @@ test('the writing tools call the workspace and the shell', async () => {
   const use = (name: string, input: object) => tools.find((tool) => tool.name === name)!.invoke(input as never)
 
   await use('create_file', { path: 'a', content: 'b' })
-  await use('edit_file', { path: 'a', old_text: 'b', new_text: 'c' })
+  await use('edit_files', { edits: [{ path: 'a', old_text: 'b', new_text: 'c' }] })
 
   expect(to.calls).toEqual(['create a b', 'edit a b>c'])
   expect(await use('run_command', { command: 'ls' })).toBe('Exit code 2\nout')
@@ -127,7 +127,7 @@ test('a file the worker was given is not read again until it edits it', async ()
   expect(await use('read_file', { path: './src/a.ts', from: 1 })).toContain('given this file above')
   expect(await use('read_file', { path: 'web/b.ts' })).toBe('b\n')
 
-  await use('edit_file', { path: 'src/a.ts', old_text: '1', new_text: '2' })
+  await use('edit_files', { edits: [{ path: 'src/a.ts', old_text: '1', new_text: '2' }] })
 
   expect(await use('read_file', { path: 'src/a.ts' })).toBe('const needle = 1\n')
 })
@@ -141,4 +141,57 @@ test('after a command, the given files may have changed, so they can be read', a
   expect(await use('read_file', { path: 'src/a.ts' })).toContain('given this file above')
   await use('run_command', { command: 'format' })
   expect(await use('read_file', { path: 'src/a.ts' })).toBe('const needle = 1\n')
+})
+
+/** A writer whose edit of a text called `missing` fails, as the workspace does. */
+function failingWriter() {
+  const to = writer()
+  const edit = to.workspace.edit
+  to.workspace.edit = async (path: string, from: string, next: string) => {
+    if (from === 'missing') throw new Error(`Text not found in ${path}`)
+    await edit(path, from, next)
+  }
+  return to
+}
+
+async function editing(to = failingWriter(), given: string[] = []) {
+  const tools = createTools('write', await GitProject.open(tempRepo(files)), 10_000, to, given)
+  return (name: string, input: object) => tools.find((tool) => tool.name === name)!.invoke(input as never)
+}
+
+const change = (path: string, old_text: string) => ({ path, old_text, new_text: 'n' })
+
+test('one call makes several edits, in one file or more, in order', async () => {
+  const to = failingWriter()
+  const use = await editing(to)
+
+  const result = await use('edit_files', { edits: [change('a', '1'), change('a', '2'), change('b', '3')] })
+
+  expect(to.calls).toEqual(['edit a 1>n', 'edit a 2>n', 'edit b 3>n'])
+  expect(result).toBe('Edited a\nEdited a\nEdited b')
+})
+
+test('a failed edit keeps the others and says which one failed', async () => {
+  const to = failingWriter()
+  const use = await editing(to)
+
+  const result = await use('edit_files', { edits: [change('a', '1'), change('b', 'missing'), change('c', '3')] })
+
+  expect(to.calls).toEqual(['edit a 1>n', 'edit c 3>n'])
+  expect(result).toBe('Edited a\nNot edited, edit 2: Text not found in b\nEdited c')
+})
+
+test('when every edit fails, the call fails', async () => {
+  const use = await editing()
+
+  expect(use('edit_files', { edits: [change('a', 'missing')] })).rejects.toThrow('Not edited, edit 1: Text not found in a')
+})
+
+test('a given file whose edit failed is still not read again', async () => {
+  const use = await editing(failingWriter(), ['src/a.ts', 'web/b.ts'])
+
+  await use('edit_files', { edits: [change('src/a.ts', '1'), change('web/b.ts', 'missing')] })
+
+  expect(await use('read_file', { path: 'src/a.ts' })).toBe('const needle = 1\n')
+  expect(await use('read_file', { path: 'web/b.ts' })).toContain('given this file above')
 })

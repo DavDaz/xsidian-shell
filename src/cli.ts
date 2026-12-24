@@ -86,7 +86,7 @@ async function openRun(flags: ModelFlags) {
     review: createReview(interactive),
     confirm: createConfirm(interactive),
     retry,
-    leftovers: createLeftovers(interactive),
+    leftovers: createLeftovers(interactive, undefined, config.verify.length > 0),
     onStep,
     onTask: (...done: Parameters<typeof formatTask>) => console.log(`\n${formatTask(...done)}\n`),
   }

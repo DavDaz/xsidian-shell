@@ -45,14 +45,27 @@ function writingTools({ workspace, shell }: Writer, edited: (path?: string) => v
     },
   })
 
-  const editFile = tool({
-    name: 'edit_file',
-    description: 'Replaces a text that appears exactly once in a file. Copy it as it is, without line numbers.',
-    inputSchema: z.object({ path, old_text: z.string(), new_text: z.string() }),
-    callback: async ({ path, old_text, new_text }) => {
-      await workspace.edit(path, old_text, new_text)
-      edited(path)
-      return `Edited ${path}`
+  // One call for many edits: asked for one at a time, each cost a turn in real runs.
+  const editFiles = tool({
+    name: 'edit_files',
+    description:
+      'Makes several edits, in one file or many, in order. Each replaces a text that appears exactly once; copy it as it is, without line numbers. Put every edit you know of in one call.',
+    inputSchema: z.object({ edits: z.array(z.object({ path, old_text: z.string(), new_text: z.string() })).min(1) }),
+    callback: async ({ edits }) => {
+      const results: string[] = []
+      let made = 0
+      for (const [index, { path, old_text, new_text }] of edits.entries()) {
+        try {
+          await workspace.edit(path, old_text, new_text)
+          edited(path)
+          made++
+          results.push(`Edited ${path}`)
+        } catch (error) {
+          results.push(`Not edited, edit ${index + 1}: ${(error as Error).message}`)
+        }
+      }
+      if (made === 0) throw new Error(results.join('\n'))
+      return results.join('\n')
     },
   })
 
@@ -68,7 +81,7 @@ function writingTools({ workspace, shell }: Writer, edited: (path?: string) => v
     },
   })
 
-  return [createFile, editFile, runCommand]
+  return [createFile, editFiles, runCommand]
 }
 
 export function createTools(

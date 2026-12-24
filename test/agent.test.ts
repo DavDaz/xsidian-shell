@@ -132,14 +132,14 @@ test('a failed run also says its turns and tool calls', async () => {
 /** A writing agent whose tools only count how often they ran. */
 function gated(model: ScriptedModel, writeBy: number, calls: unknown[] = []) {
   const ran: string[] = []
-  const tools = ['read_file', 'edit_file'].map((name) =>
+  const tools = ['read_file', 'edit_files'].map((name) =>
     tool({
       name,
       description: name,
       inputSchema: z.object({}),
       callback: () => {
         ran.push(name)
-        if (name === 'edit_file') throw new Error('Text not found')
+        if (name === 'edit_files') throw new Error('Text not found')
         return 'ok'
       },
     }),
@@ -149,7 +149,7 @@ function gated(model: ScriptedModel, writeBy: number, calls: unknown[] = []) {
 }
 
 const readIt = { name: 'read_file', input: {} }
-const editIt = { name: 'edit_file', input: {} }
+const editIt = { name: 'edit_files', input: {} }
 
 test('refuses to read more once the time to write has passed without an edit', async () => {
   const calls: unknown[] = []
@@ -170,7 +170,7 @@ test('an attempt to edit opens reading again, even if it fails', async () => {
 
   await run()
 
-  expect(ran).toEqual(['read_file', 'edit_file', 'read_file'])
+  expect(ran).toEqual(['read_file', 'edit_files', 'read_file'])
 })
 
 const cutAdd = { ...add, cut: true }

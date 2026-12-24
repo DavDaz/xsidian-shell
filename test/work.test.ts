@@ -70,7 +70,7 @@ test('the worker writes, and a passing check verifies the change', async () => {
   expect(requests[0]).toMatchObject({ access: 'write', maxTurns: 20, readBudget: 100_000 })
   expect(requests[0]?.instructions).toContain('in the same turn')
   expect(requests[0]?.instructions).toContain('Never use a command to read or search files')
-  expect(requests[0]?.instructions).toContain('make every edit')
+  expect(requests[0]?.instructions).toContain('make every edit in one call of edit_files')
   expect(requests[0]?.instructions).toContain('git diff --check')
   for (const part of ['add an alias', 'NOTES', 'ALIAS', 'PLAN']) expect(requests[0]?.prompt).toContain(part)
   expect(attempts).toEqual([3])
@@ -139,11 +139,35 @@ test('a worker that changed nothing runs no check', async () => {
   expect(commands).toEqual([])
 })
 
-test('a worker that did not finish is incomplete and keeps the diff', async () => {
-  const { run, commands } = setup({ replies: [{ ...done, done: false }] })
+test('a worker that did not finish is incomplete, and its changes are still checked', async () => {
+  const { run, commands, offered, requests } = setup({ replies: [{ ...done, done: false }], results: [failed] })
 
-  expect(await run()).toMatchObject({ status: 'incomplete', diff: 'THE DIFF' })
+  expect(await run()).toMatchObject({
+    status: 'incomplete',
+    diff: 'THE DIFF',
+    checks: [{ command: 'bun test', status: 'failed', output: 'BOOM' }],
+  })
+  expect(commands).toEqual(['bun test'])
+  expect([offered.length, requests.length]).toEqual([0, 1])
+})
+
+test('a worker that did not finish and changed nothing runs no check', async () => {
+  const { run, commands } = setup({ replies: [{ ...done, done: false }], files: [] })
+
+  expect(await run()).toMatchObject({ status: 'incomplete', checks: [] })
   expect(commands).toEqual([])
+})
+
+test('a failed worker run is checked with the configured commands', async () => {
+  const worker: AgentRunner = {
+    run: async () => {
+      throw new AgentError('limitTurns', FAKE_TOKENS)
+    },
+  }
+  const { run, commands } = setup({ worker, verify: ['npm test'] })
+
+  expect(await run()).toMatchObject({ status: 'incomplete', checks: [{ command: 'npm test', status: 'passed' }] })
+  expect(commands).toEqual(['npm test'])
 })
 
 test('a failed worker run is incomplete, with the tokens it spent', async () => {

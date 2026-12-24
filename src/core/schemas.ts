@@ -63,7 +63,7 @@ export const Plan = z.object({
       z.object({
         title: z.string().min(1).describe('What this task does'),
         specs: z.array(z.number().int().min(1)).min(1).describe('Positions in specs, starting at 1'),
-        files: z.array(z.string().min(1)).max(12).describe('Files to change or create'),
+        files: z.array(z.string().min(1)).max(12).describe('Files to change or create, each one a file and never a folder'),
         commit: z.string().min(1).describe('Conventional commit message, such as "feat: add budgets table"'),
       }),
     )

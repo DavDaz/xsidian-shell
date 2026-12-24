@@ -168,6 +168,19 @@ test('asks what to do with the files left in the tree, stopping by default', asy
   expect(shown[0].options.map((option: { value: string }) => option.value)).toEqual(['check', 'continue', 'stop'])
 })
 
+test('promises no check when there is no command to run', async () => {
+  const shown: any[] = []
+  const prompts = {
+    select: async (options: object) => (shown.push(options), 'check'),
+    isCancel: (value: unknown) => value === cancelled,
+  } as unknown as ReviewPrompts
+
+  await createLeftovers(true, prompts, false)(task, ['a.sql'])
+  await createLeftovers(true, prompts, true)(task, ['a.sql'])
+
+  expect(shown.map((options) => options.options[0].label)).toEqual(['Yes, commit them unchecked', 'Yes, check and commit them'])
+})
+
 test.each([
   ['cancelled', true, cancelled],
   ['there is no terminal', false, 'check'],

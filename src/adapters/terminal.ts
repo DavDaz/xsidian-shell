@@ -96,6 +96,8 @@ export function createReview(
 export function createLeftovers(
   interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY),
   prompts: Pick<ReviewPrompts, 'select' | 'isCancel'> = clack,
+  /** Whether there are commands to check the files with. */
+  checks = true,
 ): LargeDependencies['leftovers'] {
   return async (task, files) => {
     if (!interactive) return 'stop'
@@ -104,7 +106,7 @@ export function createLeftovers(
     const choice = await prompts.select<'check' | 'continue' | 'stop'>({
       message: `These files are not committed:\n${listed}\nAre they the work of ${task.id}: ${clean(task.title)}?`,
       options: [
-        { value: 'check', label: 'Yes, check and commit them', hint: 'no model' },
+        { value: 'check', label: checks ? 'Yes, check and commit them' : 'Yes, commit them unchecked', hint: 'no model' },
         { value: 'continue', label: 'Yes, let the worker finish', hint: 'spends tokens' },
         { value: 'stop', label: 'No, stop here', hint: 'touches nothing' },
       ],

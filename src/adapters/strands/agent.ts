@@ -59,7 +59,7 @@ function bedrock({ model, region, profile }: ModelOptions): Model {
   })
 }
 
-const EDITING = new Set(['edit_file', 'create_file'])
+const EDITING = new Set(['edit_files', 'create_file'])
 
 /**
  * A model may keep reading until its turns run out. Once `writeBy` turns pass without

@@ -21,7 +21,7 @@ const MAX_DOCUMENT = 20_000
 function instructions(maxTurns: number): string {
   return `You make one change to an existing project. Do exactly what was asked, in the style of the project, and nothing else.
 You can use the tools for ${toolTurns(maxTurns)} turns at most. Read what you need, then change it. Ask for several files or searches in the same turn, so turns are left to write.
-When you know what to change, make every edit in the same turn, not one per turn.
+When you know what to change, make every edit in one call of edit_files, not one per turn.
 Start writing early: after ${WRITE_BY} turns without an edit, you can no longer read.
 Never use a command to read or search files: use the file tools. When there is nothing left to read, work with what you have or report that you could not finish.
 Every command you run is shown to the person, who may refuse it. Run one only when a file tool cannot do the job. Never commit, push or discard changes.
@@ -172,6 +172,13 @@ export async function work(
     tokens: addTokens(...spent),
   })
 
+  // What was written is checked even when the worker stops short, so its errors are seen.
+  // It stays incomplete: nothing is tried again.
+  const unfinished = async (commands: string[], error?: string) => {
+    checks = (await workspace.changes()).length > 0 ? await runChecks(shell, commands) : []
+    return finish('incomplete', error)
+  }
+
   if (leftovers === 'continue') brief = await continued(project, brief, await workspace.changes())
 
   for (let attempt = 1; ; attempt++) {
@@ -202,11 +209,11 @@ export async function work(
         if (!(error instanceof AgentError)) throw error
         spent.push(error.tokens)
         onAttempt(error.tokens, error.turns, error.tools)
-        return finish('incomplete', error.message)
+        return unfinished(verify, error.message)
       }
 
       summary = data.summary
-      if (!data.done) return finish('incomplete')
+      if (!data.done) return unfinished(verify.length > 0 ? verify : data.checks.slice(0, MAX_PROPOSED_CHECKS))
       proposed = data.checks.slice(0, MAX_PROPOSED_CHECKS)
     }
 

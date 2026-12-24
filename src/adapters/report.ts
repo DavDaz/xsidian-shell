@@ -26,12 +26,20 @@ export function formatStep({ name, tokens, turns, tools }: Step): string {
   return `${name.padEnd(9)} ${formatTokens(tokens)}, turns: ${turns.join(' + ')}${used}`
 }
 
+/** The files of a call that edits several places. */
+function edited(edits: unknown): string {
+  if (!Array.isArray(edits)) return ''
+  const paths = edits.flatMap((edit) => (typeof edit?.path === 'string' ? [clean(edit.path)] : []))
+  const count = edits.length > 1 ? ` (${edits.length} edits)` : ''
+  return paths.length > 0 ? `${[...new Set(paths)].join(', ')}${count}` : ''
+}
+
 /** What a tool was asked for, without the text it writes. */
 export function formatCall({ name, input, refused }: ToolCall): string {
-  const { path, directory, text, command, from } = (input ?? {}) as Record<string, unknown>
+  const { path, directory, text, command, from, edits } = (input ?? {}) as Record<string, unknown>
   const [what, where] = [text ?? command, path ?? directory].map((value) => (typeof value === 'string' ? clean(value) : ''))
   const line = typeof from === 'number' ? ` from ${from}` : ''
-  const target = [what, where].filter(Boolean).join(' in ')
+  const target = [what, where].filter(Boolean).join(' in ') || edited(edits)
   return `  · ${clean(name)}${target ? ` ${target}` : ''}${line}${refused ? ' (refused)' : ''}`
 }
 

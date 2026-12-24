@@ -95,7 +95,7 @@ xsidian resume budgets    # odd/tasks/budgets.md
 ```
 
 - A task whose checks fail, or that is not finished, is not committed: its changes stay in the tree and the document is untouched.
-- With uncommitted changes, `resume` lists them and asks whether they are the work of the next task. It can check and commit them without calling the model, let a worker finish them, or stop.
+- With uncommitted changes, `resume` lists them and asks whether they are the work of the next task. It can commit them without calling the model, after running the `verify` commands when there are any, let a worker finish them, or stop.
 - A task that was not verified, or changed nothing, is recorded only if you say so.
 - `resume` does not switch branches. It asks for approval again if the document is not committed as it is.
 - **Commits and branches run no Git hooks**, because the worker can edit what they call. xsidian names the hooks it skipped. Put what they check in `verify`, or leave it to CI.

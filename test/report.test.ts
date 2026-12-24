@@ -268,8 +268,8 @@ test('says why it stopped before asking', () => {
 })
 
 test('shows which tools a step used', () => {
-  expect(formatStep({ name: 'work', turns: [19], tokens: FAKE_TOKENS, tools: { read_file: 9, edit_file: 8 } })).toBe(
-    'work      10 input (4 cached), 5 output, 15 total, turns: 19, tools: read_file 9, edit_file 8',
+  expect(formatStep({ name: 'work', turns: [19], tokens: FAKE_TOKENS, tools: { read_file: 9, edit_files: 8 } })).toBe(
+    'work      10 input (4 cached), 5 output, 15 total, turns: 19, tools: read_file 9, edit_files 8',
   )
 })
 
@@ -278,7 +278,9 @@ test.each([
   [{ name: 'read_file', input: { path: 'a.ts', from: 401 } }, '  · read_file a.ts from 401'],
   [{ name: 'search_code', input: { text: 'note\n\u001b[2J' } }, '  · search_code note [2J'],
   [{ name: 'search_code', input: { text: 'note', path: 'a.ts' } }, '  · search_code note in a.ts'],
-  [{ name: 'edit_file', input: { path: 'a.ts', old_text: 'x', new_text: 'y' } }, '  · edit_file a.ts'],
+  [{ name: 'edit_files', input: { edits: [{ path: 'a.ts', old_text: 'x', new_text: 'y' }] } }, '  · edit_files a.ts'],
+  [{ name: 'edit_files', input: { edits: [{ path: 'a.ts' }, { path: 'b\u001b.ts' }, { path: 'a.ts' }] } }, '  · edit_files a.ts, b.ts (3 edits)'],
+  [{ name: 'edit_files', input: { edits: 'nonsense' } }, '  · edit_files'],
   [{ name: 'run_command', input: { command: 'ls' } }, '  · run_command ls'],
   [{ name: 'list_files', input: {} }, '  · list_files'],
   [{ name: 'read_file', input: { path: 'a.ts' }, refused: true }, '  · read_file a.ts (refused)'],
