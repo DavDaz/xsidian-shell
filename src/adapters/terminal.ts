@@ -2,7 +2,7 @@
 import * as clack from '@clack/prompts'
 import type { Decision, LargeDependencies } from '../core/large.ts'
 import type { Question } from '../core/schemas.ts'
-import { clean, cleanLines, outputTail } from './report.ts'
+import { blockers, clean, cleanLines, outputTail } from './report.ts'
 
 export type Prompts = Pick<typeof clack, 'select' | 'text' | 'isCancel'>
 export type ApprovePrompts = Pick<typeof clack, 'confirm' | 'isCancel'>
@@ -99,14 +99,14 @@ export function createLeftovers(
   /** Whether there are commands to check the files with. */
   checks = true,
 ): LargeDependencies['leftovers'] {
-  return async (task, files) => {
+  return async (task, files, reviewed) => {
     if (!interactive) return 'stop'
 
     const listed = files.map((file) => `- ${clean(file)}`).join('\n')
     const choice = await prompts.select<'check' | 'continue' | 'stop'>({
       message: `These files are not committed:\n${listed}\nAre they the work of ${task.id}: ${clean(task.title)}?`,
       options: [
-        { value: 'check', label: checks ? 'Yes, check and commit them' : 'Yes, commit them unchecked', hint: 'no model' },
+        { value: 'check', label: checks ? 'Yes, check and commit them' : 'Yes, commit them unchecked', hint: reviewed ? 'then a review, which spends tokens' : 'no model' },
         { value: 'continue', label: 'Yes, let the worker finish', hint: 'spends tokens' },
         { value: 'stop', label: 'No, stop here', hint: 'touches nothing' },
       ],
@@ -127,6 +127,21 @@ export function createRetry(
 
     print(`\nFailed: ${clean(command)}\n${outputTail(output ?? '')}`)
     const answer = await prompts.confirm({ message: 'Let the worker try to fix it?', initialValue: true })
+    return !prompts.isCancel(answer) && answer === true
+  }
+}
+
+/** Shows what the review blocks and asks whether to spend a correction on it. */
+export function createCorrect(
+  interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY),
+  prompts: ApprovePrompts = clack,
+  print: (text: string) => void = console.log,
+): LargeDependencies['correct'] {
+  return async (verdict) => {
+    if (!interactive) return false
+
+    print(`\nThe review blocks this change:\n${blockers(verdict).join('\n')}`)
+    const answer = await prompts.confirm({ message: 'Let the worker correct it once?', initialValue: true })
     return !prompts.isCancel(answer) && answer === true
   }
 }

@@ -2,6 +2,7 @@ import type { Tokens, ToolCall } from '../core/agent-runner.ts'
 import type { FlowResult, Step } from '../core/flow.ts'
 import type { LargeResult } from '../core/large.ts'
 import type { Exploration } from '../core/phases/explore.ts'
+import type { CheckedFinding, CheckedRequirement, Verdict } from '../core/phases/verify.ts'
 import type { Check, Outcome } from '../core/phases/work.ts'
 import { recommended, type Question, type Triage } from '../core/schemas.ts'
 import type { Task } from '../core/task-document.ts'
@@ -96,18 +97,47 @@ function verdict({ status, checks, error }: Outcome): string {
       return 'Nothing was changed.'
     case 'failed':
       return 'FAILED: a check still fails. The changes are left for you to review.'
+    case 'rejected':
+      return 'REJECTED: the review blocks it. The changes are left for you to review.'
     case 'incomplete':
       return `INCOMPLETE: the worker did not finish${error ? `: ${clean(error)}` : ''}. Review any change before keeping it.`
   }
 }
 
-const UNREVIEWED = 'Nobody else has reviewed it (phase 7).'
+function requirementLine({ id, verdict, text, reason }: CheckedRequirement): string {
+  return `- ${clean(id)} ${verdict.replace('_', ' ')}: ${clean(text)} (${clean(reason)})`
+}
+
+function findingLine({ severity, file, line, problem, failingCase, exists }: CheckedFinding): string {
+  const at = line ? `:${line}` : ''
+  const missing = exists ? '' : ' (NOT FOUND, so it does not block)'
+  return `- ${severity} ${clean(file)}${at}: ${clean(problem).replace(/\.+$/, '')}. Fails when: ${clean(failingCase)}${missing}`
+}
+
+/** Only what stops the change. */
+export function blockers({ requirements, findings }: Verdict): string[] {
+  return [
+    ...requirements.filter((one) => one.verdict === 'unmet').map(requirementLine),
+    ...findings.filter((finding) => finding.severity === 'blocker' && finding.exists).map(findingLine),
+  ]
+}
+
+function reviewed({ status, requirements, findings, cut, error }: Verdict): string {
+  return [
+    `Review: ${status}`,
+    ...requirements.map(requirementLine),
+    ...findings.map(findingLine),
+    ...(error ? [`The reviewer failed: ${clean(error)}`] : []),
+    ...(cut ? ['The diff was too large to review whole.'] : []),
+  ].join('\n')
+}
 
 function worked(work: Outcome, decided: string[] = []): string[] {
   return [
     ...(work.summary ? [cleanLines(work.summary)] : []),
     ...decided,
     ...(work.checks.length > 0 ? [work.checks.map(checked).join('\n')] : []),
+    ...(work.review ? [reviewed(work.review)] : []),
     verdict(work),
     ...(work.diff ? [`Diff:\n${cleanLines(work.diff.trimEnd())}`] : []),
   ]
@@ -119,18 +149,16 @@ export function formatTask(task: Task, work: Outcome): string {
 }
 
 /** How a large change was left. */
-export function formatLarge({ status, reason, feature, path, risk, tasks, skippedHooks }: LargeResult): string {
+export function formatLarge({ status, reason, feature, path, tasks, skippedHooks }: LargeResult): string {
   if (!feature) return clean(reason ?? '')
 
   const list = tasks.map((task) => `- ${task.id} ${task.status}: ${clean(task.title)}`)
   const next = status === 'finished' ? 'All tasks are done.' : `Run \`xsidian resume ${clean(feature)}\` to continue.`
-  const unreviewed = risk && !risk.startsWith('none') && tasks.some((task) => task.status === 'done')
 
   return [
     [`Feature: ${clean(path ?? feature)}`, ...list].join('\n'),
     [...(reason ? [clean(reason)] : []), `${next}${status === 'failed' || reason ? '' : ' Nothing was pushed.'}`].join('\n'),
     ...(skippedHooks.length > 0 ? [`Commit hooks not run: ${skippedHooks.join(', ')}.`] : []),
-    ...(unreviewed ? [`Risk: ${clean(risk!)} ${UNREVIEWED}`] : []),
   ].join('\n\n')
 }
 
@@ -153,8 +181,7 @@ function ending({ route, triage, answers, unanswered, work, blocked, large }: Fl
   }
 
   if (work) {
-    const unreviewed = triage.risks.length > 0 && work.files.length > 0 ? `\n${UNREVIEWED}` : ''
-    return [...worked(work, [...decided, ...notAsked(triage)]), `${risk(triage)}${unreviewed}`]
+    return [...worked(work, [...decided, ...notAsked(triage)]), risk(triage)]
   }
 
   const summary = cleanLines(triage.summary)

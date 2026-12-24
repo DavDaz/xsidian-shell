@@ -13,7 +13,7 @@ test('uses defaults when there is no file', async () => {
 
   expect(path).toBeUndefined()
   expect(config.models.explore).toBe(DEFAULT_MODEL)
-  expect(config.limits).toEqual({ triageTurns: 4, exploreTurns: 15, planTurns: 8, workTurns: 40 })
+  expect(config.limits).toEqual({ triageTurns: 4, exploreTurns: 15, planTurns: 8, workTurns: 40, verifyTurns: 12 })
   expect(config.verify).toEqual([])
 })
 

@@ -57,3 +57,15 @@ test('a decision nobody was asked about goes to the planner', () => {
 
   for (const part of ['Which format?', 'recommended: CSV', 'nobody was asked']) expect(brief).toContain(part)
 })
+
+test('the planner is told the risks and asked to mark each task', async () => {
+  const { runner, requests } = fakeRunner(reply)
+  const triage = triageData({ risks: [{ item: 2, reason: 'permissions' }] })
+  const brief = planBrief({ request: 'r', context: '', answers: [], explorations: [], triage, files: [] })
+
+  await plan(runner, brief, 8)
+
+  expect(brief).toContain('item 2 (permissions)')
+  expect(requests[0]?.instructions).toContain('risks')
+  expect(requests[0]?.instructions).toContain('authentication')
+})

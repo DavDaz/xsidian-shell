@@ -12,12 +12,15 @@ export interface Task {
   files: string[]
   commit: string
   status: TaskStatus
+  /** Numbers in the high-risk list. Absent when the task marks none. */
+  risks?: number[]
 }
 
 export interface TaskDocument {
   /** Undefined when the header names none. */
   branch?: string
   risk?: string
+  specs: { id: string; text: string }[]
   tasks: Task[]
 }
 
@@ -60,7 +63,12 @@ function sentence(text: string): string {
   return /[.!?]$/.test(one) ? one : `${one}.`
 }
 
-function taskLine({ title, specs, files, commit }: Plan['tasks'][number], index: number, total: number): string {
+const asItems = (risks: number[]) => [...new Set(risks)].sort().map((item) => `item ${item}`).join(', ')
+
+/** The risk numbers a text names. */
+const itemsIn = (text: string) => [...text.matchAll(/\bitem ([1-6])\b/g)].map((match) => Number(match[1]))
+
+function taskLine({ title, specs, files, commit, risks = [] }: Plan['tasks'][number], index: number, total: number): string {
   const known = [...new Set(specs)].filter((spec) => spec <= total)
   const linked = (known.length > 0 ? known : Array.from({ length: total }, (_, i) => i + 1)).map((spec) => `S${spec}`)
   const message = CONVENTIONAL.test(code(commit)) ? code(commit) : `feat: ${code(title)}`
@@ -69,6 +77,7 @@ function taskLine({ title, specs, files, commit }: Plan['tasks'][number], index:
     `- T${index + 1} (${linked.join(', ')}) ${sentence(title)}`,
     ...(files.length > 0 ? [`Files: ${files.map((file) => `\`${code(file)}\``).join(', ')}.`] : []),
     `Commit: \`${message}\`.`,
+    ...(risks.length > 0 ? [`Risk: ${asItems(risks)}.`] : []),
     'Route: inline. Status: pending.',
   ].join(' ')
 }
@@ -117,10 +126,12 @@ function parseTask(text: string): Task {
   if (!id || rest === undefined || !status) throw new XsidianError(`Cannot read this task line of the document:\n${text}`)
 
   const files = /Files: ((?:`[^`]*`(?:, )?)+)/.exec(rest)?.[1] ?? ''
+  const marks = [...rest.matchAll(/ Risk: ((?:item [1-6](?:, )?)+)\./g)].flatMap((match) => itemsIn(match[1]!))
   return {
+    ...(marks.length > 0 ? { risks: [...new Set(marks)] } : {}),
     id,
     specs: specs!.split(',').map((spec) => spec.trim()).filter(Boolean),
-    title: rest.split(/ (?:Files|Commit|Route|Status): /)[0]!.replace(/\.$/, ''),
+    title: rest.split(/ (?:Files|Commit|Risk|Route|Status): /)[0]!.replace(/\.$/, ''),
     files: [...files.matchAll(/`([^`]*)`/g)].map((match) => match[1]!),
     commit: /Commit: `([^`]+)`/.exec(rest)?.[1] ?? '',
     status: status as TaskStatus,
@@ -139,7 +150,14 @@ export function parseDocument(text: string): TaskDocument {
   const repeated = tasks.find((task, index) => tasks.findIndex((other) => other.id === task.id) !== index)
   if (repeated) throw new XsidianError(`The document has ${repeated.id} twice.`)
 
+  const listed = section(lines, 'Specs')
+  const specs = (listed ? lines.slice(listed.start + 1, listed.end) : []).flatMap((entry) => {
+    const [, id, spec] = /^- (S\d+)[.:]?\s+(.*)$/.exec(entry) ?? []
+    return id ? [{ id, text: spec! }] : []
+  })
+
   return {
+    specs,
     branch: /^Branch `([^`]+)`/m.exec(text)?.[1],
     risk: /^Risk: (.*)$/m.exec(text)?.[1],
     tasks,
@@ -148,6 +166,20 @@ export function parseDocument(text: string): TaskDocument {
 
 export function nextTask({ tasks }: TaskDocument): Task | undefined {
   return tasks.find((task) => task.status !== 'done')
+}
+
+/**
+ * The risks a task has to be checked for, or undefined when it needs no check. A risk of
+ * the header that no task marks, or one written by hand, applies to every task.
+ */
+export function risksOf({ risk, tasks }: TaskDocument, task: Task): string | undefined {
+  const header = risk && !/^none\b/i.test(risk) ? risk : undefined
+  const marked = new Set(tasks.flatMap((other) => other.risks ?? []))
+  const named = itemsIn(header ?? '')
+  if (header && (named.length === 0 || named.some((item) => !marked.has(item)))) return header
+
+  if (!task.risks) return undefined
+  return header ? `${asItems(task.risks)} of: ${header}` : asItems(task.risks)
 }
 
 function appendLog(text: string, label: string, entry: string, date: string): string {

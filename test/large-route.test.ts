@@ -8,6 +8,7 @@ import { createShell } from '../src/adapters/shell.ts'
 import { createStrandsRunner } from '../src/adapters/strands/agent.ts'
 import { TaskDocuments } from '../src/adapters/task-documents.ts'
 import { resumeLarge, startLarge, type LargeDependencies } from '../src/core/large.ts'
+import { renderDocument } from '../src/core/task-document.ts'
 import { ScriptedModel } from './scripted-model.ts'
 import { git, tempDirectory, tempRepo, write } from './temp-repo.ts'
 import { triageData } from './triage-data.ts'
@@ -47,6 +48,10 @@ test('one run does the first task, resume does the rest: a commit each, nothing 
       : { name: 'strands_structured_output', input: { done: true, summary: `Added ${name}`, checks: [`test -f ${name}.ts`] } }
   })
 
+  const verifier = new ScriptedModel(() => {
+    throw new Error('No task carries a risk')
+  })
+
   async function dependencies(goOn: boolean): Promise<LargeDependencies> {
     const load = async () => []
     const project = await GitProject.open(root, load)
@@ -68,6 +73,8 @@ test('one run does the first task, resume does the rest: a commit each, nothing 
       confirm: async () => goOn,
       retry: async () => true,
       leftovers: async () => 'stop',
+      verifier: { runner: createStrandsRunner({ model: 'unused' }, project, verifier), maxTurns: 6 },
+      correct: async () => false,
       onStep: () => {},
       onTask: () => {},
     }
@@ -90,4 +97,68 @@ test('one run does the first task, resume does the rest: a commit each, nothing 
   expect([show(root, 'branch', '--show-current'), show(root, 'status', '--porcelain')]).toEqual(['feat/two-files', ''])
   expect([show(root, 'rev-parse', 'main'), show(remote, 'show-ref')]).toEqual([mainBefore, remoteBefore])
   expect(existsSync(`${root}/HOOK-RAN`)).toBe(false)
+})
+
+test('resume reviews what was left in a risky task, and commits only what is approved', async () => {
+  const guard = 'export function read(user) {\n  if (!user.admin) throw new Error("no")\n  return "data"\n}\n'
+  const planned = { plan: { feature: 'reads', title: 'Reads', objective: 'Rename the read.', specs: ['Only admins can read'], tasks: [{ title: 'Rename', specs: [1], files: ['a.ts'], commit: 'refactor: rename', risks: [2] }] }, branch: 'feat/reads', request: 'rename the read', tests: [], risks: [{ item: 2, reason: 'permissions' }], decisions: [], date: '2026-12-23' }
+  const root = tempRepo({ 'a.ts': guard, 'odd/tasks/reads.md': renderDocument(planned) })
+  git(root, 'symbolic-ref', 'HEAD', 'refs/heads/feat/reads')
+  git(root, 'config', 'user.name', 't')
+  git(root, 'config', 'user.email', 't@t')
+  git(root, 'commit', '--quiet', '-m', 'init')
+  write(root, 'a.ts', guard.replace('  if (!user.admin) throw new Error("no")\n', ''))
+  const head = show(root, 'rev-parse', 'HEAD')
+
+  const worker = new ScriptedModel(() => {
+    throw new Error('The worker is not needed')
+  })
+  async function run(severity: 'blocker' | 'advisory') {
+    const verifier = new ScriptedModel((self) =>
+      self.turns % 2 === 1
+        ? { name: 'read_file', input: { path: 'a.ts' } }
+        : {
+            name: 'strands_structured_output',
+            input: {
+              requirements: [{ id: 'S1', verdict: 'met', reason: 'seen' }],
+              findings: [{ file: 'a.ts', problem: 'The admin check was removed', failingCase: 'Anyone reads', severity }],
+            },
+          },
+    )
+    const load = async () => []
+    const project = await GitProject.open(root, load)
+    const workspace = new GitWorkspace(project.root, load)
+    const shell = createShell(project.root, async () => true)
+    const result = await resumeLarge({
+      project,
+      planner: createStrandsRunner({ model: 'unused' }, project, worker),
+      worker: createStrandsRunner({ model: 'unused' }, project, worker, { workspace, shell }),
+      verifier: { runner: createStrandsRunner({ model: 'unused' }, project, verifier), maxTurns: 6 },
+      workspace,
+      shell,
+      history: new GitHistory(project.root),
+      documents: new TaskDocuments(project.root),
+      verify: ['true'],
+      limits: { planTurns: 4, workTurns: 6 },
+      interactive: true,
+      today: '2026-12-23',
+      review: async () => ({ kind: 'approve' }),
+      confirm: async () => false,
+      retry: async () => false,
+      correct: async () => false,
+      leftovers: async () => 'check',
+      onStep: () => {},
+      onTask: () => {},
+    })
+    return { result, seen: verifier.results }
+  }
+
+  const refused = await run('blocker')
+  expect(refused.result.status).toBe('failed')
+  expect(refused.seen[0]).toContain('return "data"')
+  expect(show(root, 'rev-parse', 'HEAD')).toBe(head)
+
+  const accepted = await run('advisory')
+  expect(accepted.result.status).toBe('finished')
+  expect(show(root, 'log', '-1', '--format=%s')).toBe('refactor: rename')
 })

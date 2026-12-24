@@ -14,6 +14,7 @@ function setup(triages: unknown[], answer: (question: Question) => string | unde
   /** What the tree holds before the worker runs. */
   const tree = { dirty: [] as string[], interactive: true }
   const explorer = fakeRunner(finding)
+  const verifier = fakeRunner({ requirements: [{ id: 'R1', verdict: 'met', reason: 'seen' }], findings: [] })
   const asked: Question[] = []
   const saved: unknown[] = []
   const steps: string[] = []
@@ -35,6 +36,8 @@ function setup(triages: unknown[], answer: (question: Question) => string | unde
       shell: { run: async () => ({ approved: true, exitCode: 0, output: '' }) },
       verify: [],
       retry: async () => true,
+      verifier: { runner: verifier.runner, maxTurns: 12 },
+      correct: async () => true,
       get interactive() {
         return tree.interactive
       },
@@ -54,7 +57,7 @@ function setup(triages: unknown[], answer: (question: Question) => string | unde
     },
   }
 
-  return { dependencies, triager, explorer, worker, tree, asked, saved, steps, handed }
+  return { dependencies, triager, explorer, verifier, worker, tree, asked, saved, steps, handed }
 }
 
 test('a small change takes one triage, then the worker does it', async () => {
@@ -216,4 +219,24 @@ test('with uncommitted changes, a question is still answered', async () => {
 
   expect(result.route.name).toBe('answer')
   expect(result.blocked).toBeUndefined()
+})
+
+test('a risky small change is reviewed against the request', async () => {
+  const risks = [{ item: 2, reason: 'permissions' }]
+  const { dependencies, verifier, steps } = setup([triageData({ risks })])
+
+  const result = await runFlow(dependencies, 'change who can read')
+
+  expect(result.work?.review?.status).toBe('approved')
+  for (const part of ['R1. change who can read', 'item 2 (permissions)']) expect(verifier.requests[0]?.prompt).toContain(part)
+  expect(steps.at(-1)).toBe('verify 3')
+  expect(result.tokens.total).toBe(FAKE_TOKENS.total * 3)
+})
+
+test('a small change without risk is not reviewed', async () => {
+  const { dependencies, verifier } = setup([triageData()])
+
+  await runFlow(dependencies, 'add an alias')
+
+  expect(verifier.requests).toHaveLength(0)
 })

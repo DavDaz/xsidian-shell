@@ -11,7 +11,7 @@ import { createStrandsRunner } from './adapters/strands/agent.ts'
 import { createShell } from './adapters/shell.ts'
 import { TaskDocuments } from './adapters/task-documents.ts'
 import { saveFindings } from './adapters/task-store.ts'
-import { createApprove, createAsk, createConfirm, createLeftovers, createRetry, createReview } from './adapters/terminal.ts'
+import { createApprove, createAsk, createConfirm, createCorrect, createLeftovers, createRetry, createReview } from './adapters/terminal.ts'
 import { runDoctor } from './core/doctor.ts'
 import { AgentError, XsidianError } from './core/errors.ts'
 import { runFlow } from './core/flow.ts'
@@ -33,6 +33,8 @@ are edited without asking and every command asks for your approval.
 A small change is made directly and is not committed. A large one is planned in
 odd/tasks/<feature>.md, which you approve, then done task by task with one commit
 each, on a new branch when you are on the default one. Commit hooks are not run.
+A change with a high risk is also checked by a separate agent that only reads. What
+it blocks gets one correction, if you agree, and is never committed by xsidian.
 resume continues the feature of the current branch, and can take the changes a
 task left uncommitted. xsidian never pushes.
 What it explored is saved in .xsidian/.
@@ -67,6 +69,11 @@ async function openRun(flags: ModelFlags) {
   const worker = createStrandsRunner(resolveModel(config, flags, 'work'), project, undefined, { workspace, shell }, (call) =>
     console.log(formatCall(call)),
   )
+  const reviewer = createStrandsRunner(resolveModel(config, flags, 'verify'), project, undefined, undefined, (call) =>
+    console.log(formatCall(call)),
+  )
+  const verifier = { runner: reviewer, maxTurns: config.limits.verifyTurns }
+  const correct = createCorrect(interactive)
   const meter = createMeter((phase) => resolveModel(config, flags, phase).model)
   const onStep = (step: Parameters<typeof formatStep>[0]) => console.log(formatStep(step, meter.add(step.name, step.tokens)))
 
@@ -78,6 +85,8 @@ async function openRun(flags: ModelFlags) {
     worker,
     workspace,
     shell,
+    verifier,
+    correct,
     history: new GitHistory(project.root),
     documents: new TaskDocuments(project.root),
     verify: config.verify,
@@ -93,13 +102,13 @@ async function openRun(flags: ModelFlags) {
     onTask: (...done: Parameters<typeof formatTask>) => console.log(`\n${formatTask(...done)}\n`),
   }
 
-  return { project, config, interactive, workspace, shell, worker, runner, retry, meter, onStep, large }
+  return { project, config, interactive, workspace, shell, worker, runner, retry, verifier, correct, meter, onStep, large }
 }
 
 const stopped = (large: LargeResult | undefined) => large?.status === 'failed' || large?.status === 'blocked'
 
 async function request(text: string, flags: ModelFlags) {
-  const { project, config, interactive, workspace, shell, worker, runner, retry, meter, onStep, large } = await openRun(flags)
+  const { project, config, interactive, workspace, shell, worker, runner, retry, verifier, correct, meter, onStep, large } = await openRun(flags)
 
   // Said before spending tokens. The flow checks again before it writes.
   if (interactive && (await new GitWorkspace(project.root, loadExclusions).changes()).length > 0) {
@@ -112,7 +121,7 @@ async function request(text: string, flags: ModelFlags) {
       triager: runner('triage'),
       explorer: runner('explore'),
       limits: config.limits,
-      writer: { worker, workspace, shell, verify: config.verify, retry, interactive },
+      writer: { worker, workspace, shell, verify: config.verify, retry, verifier, correct, interactive },
       ask: createAsk(),
       saveFindings: (findings) => saveFindings(project.root, findings),
       onStep,
@@ -126,7 +135,7 @@ async function request(text: string, flags: ModelFlags) {
   if (result.findingsPath) console.log(`Findings: ${result.findingsPath}`)
 
   const status = result.work?.status
-  if (result.blocked || status === 'failed' || status === 'incomplete' || stopped(result.large)) process.exitCode = 1
+  if (result.blocked || status === 'failed' || status === 'incomplete' || status === 'rejected' || stopped(result.large)) process.exitCode = 1
 }
 
 async function resume(feature: string | undefined, flags: ModelFlags) {

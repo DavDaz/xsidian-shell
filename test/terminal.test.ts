@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { createApprove, createAsk, createConfirm, createLeftovers, createRetry, createReview, type ApprovePrompts, type Prompts, type ReviewPrompts } from '../src/adapters/terminal.ts'
+import { createApprove, createAsk, createConfirm, createCorrect, createLeftovers, createRetry, createReview, type ApprovePrompts, type Prompts, type ReviewPrompts } from '../src/adapters/terminal.ts'
 
 const cancelled = Symbol('cancelled')
 
@@ -161,7 +161,7 @@ test('asks what to do with the files left in the tree, stopping by default', asy
     isCancel: (value: unknown) => value === cancelled,
   } as unknown as ReviewPrompts
 
-  expect(await createLeftovers(true, prompts)(task, ['a.sql', 'b\u0007.ts'])).toBe('check')
+  expect(await createLeftovers(true, prompts)(task, ['a.sql', 'b\u0007.ts'], false)).toBe('check')
   expect(shown[0].message).toContain('T1: Add [2Jtable')
   expect(shown[0].message).toContain('- a.sql\n- b.ts')
   expect(shown[0].initialValue).toBe('stop')
@@ -175,8 +175,8 @@ test('promises no check when there is no command to run', async () => {
     isCancel: (value: unknown) => value === cancelled,
   } as unknown as ReviewPrompts
 
-  await createLeftovers(true, prompts, false)(task, ['a.sql'])
-  await createLeftovers(true, prompts, true)(task, ['a.sql'])
+  await createLeftovers(true, prompts, false)(task, ['a.sql'], false)
+  await createLeftovers(true, prompts, true)(task, ['a.sql'], false)
 
   expect(shown.map((options) => options.options[0].label)).toEqual(['Yes, commit them unchecked', 'Yes, check and commit them'])
 })
@@ -187,7 +187,7 @@ test.each([
 ])('leaves the files alone when %s', async (_, interactive, reply) => {
   const prompts = { select: async () => reply, isCancel: (value: unknown) => value === cancelled } as unknown as ReviewPrompts
 
-  expect(await createLeftovers(interactive, prompts)(task, ['a.sql'])).toBe('stop')
+  expect(await createLeftovers(interactive, prompts)(task, ['a.sql'], false)).toBe('stop')
 })
 
 test('shows the end of a failed check before asking for another attempt', async () => {
@@ -212,4 +212,47 @@ test.each([
   const retry = createRetry(interactive, fakeConfirm(reply).prompts, () => {})
 
   expect(await retry({ command: 'x', status: 'failed', output: 'BOOM' })).toBe(false)
+})
+
+const blocking = {
+  status: 'rejected' as const,
+  requirements: [{ id: 'S1', text: 'Only admins', verdict: 'unmet' as const, reason: 'no check' }],
+  findings: [
+    { file: 'a.ts', line: 3, problem: 'Check removed\u001b', failingCase: 'Anyone reads', severity: 'blocker' as const, exists: true },
+    { file: 'b.ts', problem: 'A nit', failingCase: 'none', severity: 'advisory' as const, exists: true },
+  ],
+}
+
+test('shows what blocks the change before asking to spend a correction', async () => {
+  const { prompts, shown } = fakeConfirm(true)
+  const printed: string[] = []
+
+  expect(await createCorrect(true, prompts, (text) => printed.push(text))(blocking)).toBe(true)
+
+  const text = printed.join('\n')
+  for (const part of ['S1', 'Only admins', 'a.ts:3', 'Check removed', 'Anyone reads']) expect(text).toContain(part)
+  expect(text).not.toContain('A nit')
+  expect(text).not.toContain('\u001b')
+  expect(shown[0]).toEqual({ message: 'Let the worker correct it once?', initialValue: true })
+})
+
+test.each([
+  ['refused', true, false],
+  ['cancelled', true, cancelled],
+  ['there is no terminal', false, true],
+])('corrects nothing when %s', async (_, interactive, reply) => {
+  expect(await createCorrect(interactive, fakeConfirm(reply).prompts, () => {})(blocking)).toBe(false)
+})
+
+test('says when checking the files also spends tokens on a review', async () => {
+  const shown: any[] = []
+  const prompts = {
+    select: async (options: object) => (shown.push(options), 'check'),
+    isCancel: (value: unknown) => value === cancelled,
+  } as unknown as ReviewPrompts
+
+  await createLeftovers(true, prompts)(task, ['a.sql'], false)
+  await createLeftovers(true, prompts)(task, ['a.sql'], true)
+
+  expect(shown.map((options) => options.options[0].hint)).toEqual(['no model', 'then a review, which spends tokens'])
 })

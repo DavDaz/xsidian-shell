@@ -18,7 +18,7 @@ const Config = z.strictObject({
   // Folders of coding tools: not part of the application, and they may hold private notes.
   exclude: z.array(text).default(['.agents', '.claude', '.engram', '.codegraph']),
   limits: z
-    .strictObject({ triageTurns: turns(4), exploreTurns: turns(15), planTurns: turns(8), workTurns: turns(40) })
+    .strictObject({ triageTurns: turns(4), exploreTurns: turns(15), planTurns: turns(8), workTurns: turns(40), verifyTurns: turns(12) })
     .prefault({}),
 })
 

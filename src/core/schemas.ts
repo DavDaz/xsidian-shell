@@ -25,6 +25,16 @@ export function recommended({ options, recommended = 1 }: Question): string | un
   return options[recommended - 1] ?? options[0]
 }
 
+/** A change with one of these is checked by a separate agent. The numbers are used in documents. */
+export const HIGH_RISKS = `1. Data or irreversible effects: migrations, rewriting or deleting stored data, format changes.
+2. Security: authentication, permissions, credentials, secrets.
+3. Changing or removing a contract others use: public API, CLI flags, configuration formats, exports.
+4. Concurrency.
+5. Delivery or environment: installers, releases, CI, deployment, dependencies.
+6. No test would catch a regression in what changes.`
+
+const riskItem = z.number().int().min(1).max(6)
+
 export const Triage = z.object({
   intent: z.enum(['change', 'question', 'unclear']).describe('unclear: you cannot tell what is being asked'),
   evidence: z
@@ -39,7 +49,7 @@ export const Triage = z.object({
     .array(z.string().min(1))
     .describe('Separately built parts the change has to touch, such as database, API or interface. Empty when nothing changes'),
   risks: z
-    .array(z.object({ item: z.number().int().min(1).max(6).describe('Number in the high-risk list'), reason: z.string() }))
+    .array(z.object({ item: riskItem.describe('Number in the high-risk list'), reason: z.string() }))
     .describe('High-risk items that apply to the change'),
   summary: z.string().describe('What will be done, or the answer to a question'),
 })
@@ -70,6 +80,7 @@ export const Plan = z.object({
         specs: z.array(z.number().int().min(1)).min(1).describe('Positions in specs, starting at 1'),
         files: z.array(z.string().min(1)).max(12).describe('Files to change or create, each one a file and never a folder'),
         commit: z.string().min(1).describe('Conventional commit message, such as "feat: add budgets table"'),
+        risks: z.array(riskItem).optional().describe('Numbers in the high-risk list that apply to this task. Empty when none does'),
       }),
     )
     .min(1)
@@ -78,3 +89,24 @@ export const Plan = z.object({
 })
 
 export type Plan = z.infer<typeof Plan>
+
+export const Review = z.object({
+  requirements: z.array(
+    z.object({
+      id: z.string().describe('The id of the requirement, as given'),
+      verdict: z.enum(['met', 'unmet', 'not_checked']).describe('not_checked: you could not tell'),
+      reason: z.string().describe('What shows it, in one sentence'),
+    }),
+  ),
+  findings: z.array(
+    z.object({
+      file: z.string().describe('Path from the project root'),
+      line: z.number().int().optional(),
+      problem: z.string(),
+      failingCase: z.string().describe('What someone does, and what goes wrong'),
+      severity: z.enum(['blocker', 'advisory']).describe('blocker: the change must not be accepted like this'),
+    }),
+  ),
+})
+
+export type Review = z.infer<typeof Review>

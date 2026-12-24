@@ -1,4 +1,4 @@
-// The only step that writes: a worker changes the code, then commands check it.
+// The only step that writes: a worker changes the code, then commands check it, and a risky change is reviewed.
 import { addTokens, toolTurns, type AgentRunner, type Tokens } from '../agent-runner.ts'
 import { AgentError } from '../errors.ts'
 import type { Project, Shell, Workspace } from '../project.ts'
@@ -6,6 +6,7 @@ import { Work, type Triage } from '../schemas.ts'
 import type { Task } from '../task-document.ts'
 import type { Exploration } from './explore.ts'
 import { findings, listAnswers, openDecisions, type Answer } from './triage.ts'
+import { recheck, verify as verifyChange, type Verdict, type Verification, type VerifyInput } from './verify.ts'
 
 const MAX_ATTEMPTS = 3
 const MAX_PROPOSED_CHECKS = 3
@@ -35,14 +36,16 @@ export type Check = { command: string } & (
 )
 
 export interface Outcome {
-  /** verified: every check passed. unverified: none was run, or one was refused. */
-  status: 'verified' | 'unverified' | 'unchanged' | 'failed' | 'incomplete'
+  /** verified: every check passed. unverified: none was run, or one was refused. rejected: the review blocks it. */
+  status: 'verified' | 'unverified' | 'unchanged' | 'failed' | 'incomplete' | 'rejected'
   summary: string
   checks: Check[]
   files: string[]
   /** The part of `files` that appeared while the checks ran. */
   checkFiles?: string[]
   diff: string
+  /** What the verifier said, when the change carries a risk. */
+  review?: Verdict
   /** Why the worker itself failed. */
   error?: string
 }
@@ -58,6 +61,21 @@ export interface WorkDependencies {
   /** Whether a new attempt may fix this failed check. */
   retry(check: Check): Promise<boolean>
   onAttempt(tokens: Tokens, turns: number, tools?: Record<string, number>, ms?: number): void
+  verifier: { runner: AgentRunner; maxTurns: number }
+  /** Whether to spend a correction on what blocks the change. */
+  correct(verdict: Verdict): Promise<boolean>
+  onReview(tokens: Tokens, turns: number, tools?: Record<string, number>, ms?: number): void
+}
+
+/** What a risky change is reviewed against. The code adds what it did. */
+export type ReviewRequest = Pick<VerifyInput, 'context' | 'asked' | 'requirements' | 'risks'>
+
+export interface WorkOptions {
+  leftovers?: Leftovers
+  /** The files the change is expected to touch. */
+  expected?: string[]
+  /** Given only when the change carries a risk. */
+  review?: ReviewRequest
 }
 
 export interface WorkInput {
@@ -72,6 +90,21 @@ interface Failure {
   command: string
   output: string
   files: string[]
+}
+
+/** What a small change is reviewed against: the request itself, which has no specs. */
+export function smallReview({ request, context, answers, triage }: WorkInput): ReviewRequest | undefined {
+  if (triage.risks.length === 0) return undefined
+  const answered = listAnswers(answers)
+
+  return {
+    context,
+    asked: [`Request:\n${request}`, answered && `The person already answered:\n${answered}`, openDecisions(triage.openQuestions)]
+      .filter(Boolean)
+      .join('\n\n'),
+    requirements: [{ id: 'R1', text: request }],
+    risks: triage.risks.map(({ item, reason }) => `item ${item} (${reason})`).join(', '),
+  }
 }
 
 /** What the worker is asked on the small route. */
@@ -108,8 +141,45 @@ function retry(brief: string, failure?: Failure): string {
   return `${brief}\n\nA previous attempt changed these files, which you may read:\n${failure.files.join('\n')}\nThen \`${failure.command}\` failed. Fix it. Its output:\n${failure.output}`
 }
 
+/** What one task of a large change is reviewed against. */
+export function taskReview({
+  context,
+  path,
+  document,
+  specs,
+  task,
+  risks,
+}: {
+  context: string
+  path: string
+  document: string
+  specs: { id: string; text: string }[]
+  task: Task
+  risks: string
+}): ReviewRequest {
+  const own = task.specs.map((id) => ({ id, text: specs.find((spec) => spec.id === id)?.text ?? 'See the feature document.' }))
+
+  return {
+    context,
+    asked: `The feature document ${path} says what is wanted:\n${document.slice(0, MAX_DOCUMENT)}\n\nThe change to check is one task of it: ${task.id} (${task.specs.join(', ')}): ${task.title}`,
+    requirements: own.length > 0 ? own : [{ id: task.id, text: task.title }],
+    risks,
+  }
+}
+
 /** What to do with changes a previous run left in the tree: only check them, or let the worker go on. */
 export type Leftovers = 'check' | 'continue'
+
+/** What the worker is asked after the review blocked its change. */
+function correction(brief: string, { requirements, findings }: Verdict, files: string[]): string {
+  const problems = [
+    ...requirements.filter((one) => one.verdict === 'unmet').map((one) => `- Not met: ${one.text} (${one.reason})`),
+    ...findings
+      .filter((finding) => finding.severity === 'blocker' && finding.exists)
+      .map((finding) => `- ${finding.file}${finding.line ? `:${finding.line}` : ''}: ${finding.problem}. Fails when: ${finding.failingCase}`),
+  ]
+  return `${brief}\n\nThese files are already changed and not committed. Read them:\n${files.join('\n')}\n\nA reviewer checked the change and it cannot be accepted like this. Fix only these problems:\n${problems.join('\n')}`
+}
 
 async function continued(project: Project, brief: string, files: string[]): Promise<string> {
   return `${brief}\n\nA previous run already changed these files and they are not committed. Read them, then finish the task:\n${(await visible(project, files)).join('\n')}`
@@ -155,16 +225,17 @@ async function runChecks(shell: Shell, commands: string[]): Promise<Check[]> {
 export async function work(
   dependencies: WorkDependencies,
   brief: string,
-  leftovers?: Leftovers,
-  /** The files the change is expected to touch. */
-  expected: string[] = [],
+  { leftovers, expected = [], review }: WorkOptions = {},
 ): Promise<Outcome & { tokens: Tokens }> {
-  const { project, worker, workspace, shell, verify, maxTurns, retry: mayRetry, onAttempt } = dependencies
+  const { project, worker, workspace, shell, verify, maxTurns, retry: mayRetry, onAttempt, verifier, correct, onReview } = dependencies
   const spent: Tokens[] = []
   let failure: Failure | undefined
   let summary = ''
   let checks: Check[] = []
   const byChecks = new Set<string>()
+  let verdict: Verdict | undefined
+  /** The brief once the review asked for a correction. */
+  let corrected: string | undefined
 
   /** Runs the checks and notes the files that were not there before them, such as reports. */
   const check = async (commands: string[]): Promise<Check[]> => {
@@ -181,6 +252,7 @@ export async function work(
     files: await workspace.changes(),
     ...(byChecks.size > 0 ? { checkFiles: [...byChecks].sort() } : {}),
     diff: await workspace.diff(),
+    ...(verdict ? { review: verdict } : {}),
     error,
     tokens: addTokens(...spent),
   })
@@ -190,6 +262,18 @@ export async function work(
   const unfinished = async (commands: string[], error?: string) => {
     checks = (await workspace.changes()).length > 0 ? await check(commands) : []
     return finish('incomplete', error)
+  }
+
+  /** The first review of the change, or the check of its correction. */
+  const reviewed = async (files: string[]): Promise<Verdict> => {
+    const input = { ...review!, checks, files, diff: await workspace.diff() }
+    const { runner, maxTurns } = verifier
+    const result: Verification = verdict
+      ? await recheck(runner, project, input, verdict, maxTurns)
+      : await verifyChange(runner, project, input, maxTurns)
+    spent.push(result.tokens)
+    onReview(result.tokens, result.turns, result.tools, result.ms)
+    return result.verdict
   }
 
   if (leftovers === 'continue') brief = await continued(project, brief, await workspace.changes())
@@ -207,7 +291,7 @@ export async function work(
       try {
         const response = await worker.run({
           instructions: instructions(maxTurns),
-          prompt: retry(brief, failure) + given.text,
+          prompt: retry(corrected ?? brief, failure) + given.text,
           schema: Work,
           access: 'write',
           maxTurns,
@@ -231,16 +315,26 @@ export async function work(
     }
 
     const files = await workspace.changes()
-    if (files.length === 0) return finish('unchanged')
+    // A correction that undoes everything does not fix what was asked for.
+    if (files.length === 0) return finish(corrected ? 'rejected' : 'unchanged')
 
     checks = await check(verify.length > 0 ? verify : proposed)
     const failed = checks.find((check) => check.status === 'failed')
 
     if (!failed) {
       const passed = checks.length > 0 && checks.every((check) => check.status === 'passed')
-      return finish(passed ? 'verified' : 'unverified')
+      const status = passed ? 'verified' : 'unverified'
+      if (!review) return finish(status)
+
+      verdict = await reviewed(files)
+      if (verdict.status !== 'rejected') return finish(status)
+      if (corrected || !(await correct(verdict))) return finish('rejected')
+      // Once, even when the checks used up the attempts.
+      corrected = correction(brief, verdict, await visible(project, files))
+      failure = undefined
+      continue
     }
-    if (attempt === MAX_ATTEMPTS || !(await mayRetry(failed))) return finish('failed')
+    if (attempt >= MAX_ATTEMPTS || !(await mayRetry(failed))) return finish('failed')
     failure = { command: failed.command, output: failed.output!, files: await visible(project, files) }
   }
 }

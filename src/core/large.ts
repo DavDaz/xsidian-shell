@@ -6,14 +6,14 @@ import type { Step } from './flow.ts'
 import { plan, planBrief, revisionBrief } from './phases/plan.ts'
 import type { Exploration } from './phases/explore.ts'
 import type { Answer } from './phases/triage.ts'
-import { taskBrief, work, type Leftovers, type Outcome, type WorkDependencies } from './phases/work.ts'
+import { taskBrief, taskReview, work, type Leftovers, type Outcome, type WorkDependencies } from './phases/work.ts'
 import type { Documents, History, Project } from './project.ts'
 import type { Triage } from './schemas.ts'
-import { completeTask, nextTask, parseDocument, renderDocument, reviseDocument, slug, type Task, type TaskDocument } from './task-document.ts'
+import { completeTask, nextTask, parseDocument, renderDocument, reviseDocument, risksOf, slug, type Task, type TaskDocument } from './task-document.ts'
 
 export type Decision = { kind: 'approve' } | { kind: 'change'; comment: string } | { kind: 'stop' }
 
-export interface LargeDependencies extends Pick<WorkDependencies, 'worker' | 'workspace' | 'shell' | 'verify' | 'retry'> {
+export interface LargeDependencies extends Pick<WorkDependencies, 'worker' | 'workspace' | 'shell' | 'verify' | 'retry' | 'verifier' | 'correct'> {
   project: Project
   planner: AgentRunner
   history: History
@@ -27,8 +27,8 @@ export interface LargeDependencies extends Pick<WorkDependencies, 'worker' | 'wo
   review(document: { path: string; text: string; canChange: boolean }): Promise<Decision>
   /** False when the person cancels. */
   confirm(question: string, defaultYes: boolean): Promise<boolean>
-  /** What to do with uncommitted changes found by resume, if they belong to this task. */
-  leftovers(task: Task, files: string[]): Promise<Leftovers | 'stop'>
+  /** What to do with uncommitted changes found by resume, if they belong to this task. `reviewed`: checking them reviews them. */
+  leftovers(task: Task, files: string[], reviewed: boolean): Promise<Leftovers | 'stop'>
   onStep(step: Step): void
   onTask(task: Task, outcome: Outcome): void
 }
@@ -146,7 +146,7 @@ class Run {
 
     await workspace.checkpoint()
     const others = (await workspace.changes()).filter((file) => file !== documents.path(name))
-    const found = others.length > 0 ? await leftovers(next, others) : undefined
+    const found = others.length > 0 ? await leftovers(next, others, risksOf(document, next) !== undefined) : undefined
     if (found === 'stop') return blocked(`There are uncommitted changes: ${others.join(', ')}. Commit or discard them first.`)
 
     return this.run(name, await projectContext(project), found)
@@ -221,20 +221,23 @@ class Run {
 
   /** Does the next task and commits it. Returns how the run ends, if it does. */
   private async task(name: string, context: string, leftovers?: Leftovers): Promise<End | undefined> {
-    const { project, worker, workspace, shell, verify, retry, documents, history, limits, today, confirm, leftovers: askLeftovers, onStep, onTask } =
+    const { project, worker, workspace, shell, verify, retry, verifier, correct, documents, history, limits, today, confirm, onStep, onTask } =
       this.dependencies
+    const { leftovers: askLeftovers } = this.dependencies
     const path = documents.path(name)
     const text = await documents.read(name)
     this.document = parseDocument(text)
     const task = nextTask(this.document)
     if (!task) return { status: 'finished' }
+    const risks = risksOf(this.document, task)
+    const review = risks ? taskReview({ context, path, document: text, specs: this.document.specs, task, risks }) : undefined
 
     await workspace.checkpoint()
     // Whatever is in the tree now is not the work of this run, and would go into its commit.
     if (!leftovers) {
       const others = (await workspace.changes()).filter((file) => file !== path)
       if (others.length > 0) {
-        const found = await askLeftovers(task, others)
+        const found = await askLeftovers(task, others, review !== undefined)
         if (found === 'stop') {
           return { status: 'blocked', reason: `There are uncommitted changes: ${others.join(', ')}. Commit or discard them first.` }
         }
@@ -251,21 +254,26 @@ class Run {
         maxTurns: limits.workTurns,
         retry,
         onAttempt: (tokens, turns, tools, ms) => onStep({ name: 'work', tokens, turns: [turns], tools, ms }),
+        verifier,
+        correct,
+        onReview: (tokens, turns, tools, ms) => onStep({ name: 'verify', tokens, turns: [turns], tools, ms }),
       },
       taskBrief({ context, path, document: text, task }),
-      leftovers,
-      task.files,
+      { leftovers, expected: task.files, review },
     )
     this.spent.push(tokens)
     onTask(task, outcome)
 
     const { status } = outcome
-    if (status === 'failed' || status === 'incomplete') {
-      const how = status === 'failed' ? 'still fails its checks' : 'was not finished'
+    if (status === 'failed' || status === 'incomplete' || status === 'rejected') {
+      const how = { failed: 'still fails its checks', incomplete: 'was not finished', rejected: 'was rejected by the review' }[status]
       const left = outcome.files.length > 0 ? 'Its changes are left in the tree' : 'It changed nothing'
       return { status: 'failed', reason: `${task.id} ${how}. ${left} and the document is untouched.` }
     }
-    if (status === 'unverified' && !(await confirm(`${task.id} was not verified. Commit it anyway?`, false))) {
+    const unsure = outcome.review?.status === 'inconclusive'
+    const missing = [...(status === 'unverified' ? ['verified'] : []), ...(unsure ? ['fully reviewed'] : [])]
+    // A task that changed nothing is asked about on its own.
+    if (status !== 'unchanged' && missing.length > 0 && !(await confirm(`${task.id} was not ${missing.join(' or ')}. Commit it anyway?`, false))) {
       return { status: 'paused', reason: `${task.id} is not committed. Its changes are left in the tree.` }
     }
     if (status === 'unchanged' && !(await confirm(`${task.id} changed nothing. Mark it done?`, false))) {
@@ -286,7 +294,8 @@ class Run {
       unverified: 'committed without verification',
       unchanged: 'nothing to change',
     }[status]
-    const done = completeTask(text, task.id, `${entry}. ${outcome.summary}`, today)
+    const checked = outcome.review && (unsure ? ', review inconclusive, committed anyway' : ', review approved')
+    const done = completeTask(text, task.id, `${entry}${checked ?? ''}. ${outcome.summary}`, today)
     await documents.write(name, done)
 
     try {

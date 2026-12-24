@@ -229,7 +229,19 @@ A separate agent with a clean context checks changes that carry a high risk. It 
 - **If the verifier fails**, it never counts as approval. On a large change, ask whether to commit, no by default.
 - **Where:** a new `core/phases/verify.ts`, called from `work()`, which both routes use. Also `plan.ts`, `task-document.ts`, `flow.ts`, `large.ts`, `config.ts` (`verifyTurns`: 12; `models.verify` already exists), `cli.ts` and `report.ts` (drop "Nobody else has reviewed it").
 
-- [ ] It catches a fault planted on purpose: a temporary repository with a pending high-risk task and an uncommitted change that removes a permission check, with passing tests. `xsidian resume`, "check and commit", must block the commit. With the correct change it must not block.
+Decided while building it (2026-12-24):
+
+- A task of several is judged only for its part of each requirement.
+- A diff cut at 60,000 characters is never `approved`: the reviewer reads the files as they are, so it cannot see what was removed past the cut.
+- A requirement the reviewer leaves out counts as not checked, and an unmet one blocks without a finding.
+- A file the change deleted counts as existing.
+- A risk of the header that no task marks, or one written by hand, applies to every task.
+- A second review that fails keeps the first blockers. It asks only about them, but a new blocker it finds still blocks.
+- The one correction is made even when the 3 check attempts are spent.
+
+- [x] It catches a fault planted on purpose: a temporary repository with a pending high-risk task and an uncommitted change that removes a permission check, with passing tests. `xsidian resume`, "check and commit", must block the commit. With the correct change it must not block.
+
+Result (2026-12-24, Ergo): the planted fault was rejected with its tests green, one correction restored the check and the second review approved it, about 0.014 USD. The correct change was approved at the first review, about 0.006 USD. Both repositories were very small; a large diff has not been tried.
 
 After phase 7: compare xsidian, gentle-shell and Claude Code on the same commit of the trial project (a question, a small change and a large one), measuring requirements met, cost, minutes and interventions. The person runs them, since they spend tokens.
 

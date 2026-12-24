@@ -68,12 +68,12 @@ test('a paused feature lists its tasks and how to continue', () => {
   )
 })
 
-test('a finished one says so, with the skipped hooks and the unreviewed risk', () => {
+test('a finished one says so, with the skipped hooks', () => {
   const report = large({ status: 'finished', risk: 'item 1 (new table).', skippedHooks: ['pre-commit'] })
 
   expect(report).toContain('All tasks are done. Nothing was pushed.')
   expect(report).toContain('Commit hooks not run: pre-commit.')
-  expect(report).toContain('Risk: item 1 (new table). Nobody else has reviewed it (phase 7).')
+  expect(report).not.toContain('Nobody')
   expect(report).not.toContain('resume')
 })
 
@@ -257,8 +257,8 @@ test('shows the end of the output of a failed check', () => {
   expect(report).not.toContain('line 10\n')
 })
 
-test('warns that nobody else reviewed a high-risk change', () => {
-  expect(done({}, triageData({ risks: [{ item: 2, reason: 'auth' }] }))).toContain('Nobody else has reviewed it')
+test('shows the risk of a change', () => {
+  expect(done({}, triageData({ risks: [{ item: 2, reason: 'auth' }] }))).toContain('Risk: item 2 (auth)')
 })
 
 test('says why it stopped before asking', () => {
@@ -299,4 +299,58 @@ test('lists the decisions nobody was asked about', () => {
   const openQuestions = [{ question: 'Which format?', options: ['CSV', 'JSON'], recommended: 2 }]
 
   expect(done({}, triageData({ openQuestions }))).toContain('Not asked, so the recommended option applies:\n- Which format? JSON')
+})
+
+const reviewedTask = { ...task, id: 'T1', title: 'Guard', status: 'pending' as const }
+const outcome = { summary: 'Done', checks: [], files: ['a.ts'], diff: '' }
+
+test('shows a rejection with each requirement, and every finding', () => {
+  const report = formatTask(reviewedTask, {
+    ...outcome,
+    status: 'rejected',
+    review: {
+      status: 'rejected',
+      requirements: [{ id: 'S1', text: 'Only admins', verdict: 'unmet', reason: 'no\ncheck' }],
+      findings: [
+        { file: 'a.ts', line: 3, problem: 'Check removed', failingCase: 'Anyone reads', severity: 'blocker', exists: true },
+        { file: 'ghost.ts', problem: 'Bad', failingCase: 'x', severity: 'blocker', exists: false },
+      ],
+    },
+  })
+
+  expect(report).toContain(
+    [
+      'Review: rejected',
+      '- S1 unmet: Only admins (no check)',
+      '- blocker a.ts:3: Check removed. Fails when: Anyone reads',
+      '- blocker ghost.ts: Bad. Fails when: x (NOT FOUND, so it does not block)',
+    ].join('\n'),
+  )
+  expect(report).toContain('REJECTED: the review blocks it.')
+})
+
+test('says why a review is inconclusive', () => {
+  const report = formatTask(reviewedTask, {
+    ...outcome,
+    status: 'verified',
+    review: { status: 'inconclusive', requirements: [], findings: [], cut: true, error: 'limitTurns' },
+  })
+
+  expect(report).toContain('Review: inconclusive')
+  expect(report).toContain('The reviewer failed: limitTurns')
+  expect(report).toContain('The diff was too large')
+})
+
+test('does not double the period of a problem that ends with one', () => {
+  const report = formatTask(reviewedTask, {
+    ...outcome,
+    status: 'rejected',
+    review: {
+      status: 'rejected',
+      requirements: [],
+      findings: [{ file: 'a.ts', problem: 'Check removed.', failingCase: 'Anyone reads', severity: 'blocker', exists: true }],
+    },
+  })
+
+  expect(report).toContain('a.ts: Check removed. Fails when: Anyone reads')
 })

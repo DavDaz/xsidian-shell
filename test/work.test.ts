@@ -7,6 +7,10 @@ import { fakeProject } from './fake-project.ts'
 import { FAKE_TOKENS, fakeRunner } from './fake-runner.ts'
 import { triageData } from './triage-data.ts'
 
+const approval = { requirements: [{ id: 'R1', verdict: 'met', reason: 'seen' }], findings: [] }
+const blocker = { file: 'src/a.ts', problem: 'No owner check', failingCase: 'Anyone reads them', severity: 'blocker' }
+const refusal = { requirements: [{ id: 'R1', verdict: 'met', reason: 'seen' }], findings: [blocker] }
+const fixed = { requirements: [{ id: 'B1', verdict: 'met', reason: 'checked' }], findings: [] }
 const done = { done: true, summary: 'Added it', checks: ['bun test'] }
 const passed: CommandResult = { approved: true, exitCode: 0, output: 'ok' }
 const failed: CommandResult = { approved: true, exitCode: 1, output: 'BOOM' }
@@ -22,11 +26,17 @@ function setup({
   leftovers = undefined as 'check' | 'continue' | undefined,
   contents = {} as Record<string, string>,
   given = [] as string[],
+  review = false,
+  reviews = [approval] as unknown[],
+  corrects = true,
 } = {}) {
   const fake = fakeRunner(...replies)
   const commands: string[] = []
   const attempts: number[] = []
   const offered: string[] = []
+  const verifier = fakeRunner(...reviews)
+  const corrections: string[] = []
+  const reviewed: number[] = []
   const dependencies: WorkDependencies = {
     project: fakeProject(visible ?? files, contents),
     worker: worker ?? fake.runner,
@@ -47,6 +57,9 @@ function setup({
     maxTurns: 20,
     retry: async (check) => (offered.push(check.command), retries),
     onAttempt: (_, turns) => attempts.push(turns),
+    verifier: { runner: verifier.runner, maxTurns: 12 },
+    correct: async (verdict) => (corrections.push(verdict.status), corrects),
+    onReview: (_, turns) => reviewed.push(turns),
   }
   const input: WorkInput = {
     request: 'add an alias',
@@ -56,7 +69,10 @@ function setup({
     triage: triageData({ summary: 'PLAN' }),
   }
 
-  return { run: () => work(dependencies, smallBrief(input), leftovers, given), requests: fake.requests, commands, attempts, offered }
+  const asked = { context: 'NOTES', asked: 'Request:\nadd an alias', requirements: [{ id: 'R1', text: 'add an alias' }], risks: 'item 2' }
+  const run = () => work(dependencies, smallBrief(input), { leftovers, expected: given, ...(review ? { review: asked } : {}) })
+
+  return { run, requests: fake.requests, reviews: verifier.requests, commands, attempts, offered, corrections, reviewed }
 }
 
 test('the worker writes, and a passing check verifies the change', async () => {
@@ -251,6 +267,9 @@ test('reports the tools each attempt used', async () => {
 
   await work(
     {
+      verifier: { runner: fakeRunner().runner, maxTurns: 12 },
+      correct: async () => false,
+      onReview: () => {},
       project: fakeProject(['src/a.ts']),
       worker,
       workspace: { changes: async () => ['src/a.ts'], create: async () => {}, edit: async () => {}, diff: async () => '', checkpoint: async () => {} },
@@ -330,6 +349,9 @@ test('tells apart the files that appeared while the checks ran', async () => {
   const fake = fakeRunner(done)
   const outcome = await work(
     {
+      verifier: { runner: fakeRunner().runner, maxTurns: 12 },
+      correct: async () => false,
+      onReview: () => {},
       project: fakeProject(),
       worker: fake.runner,
       workspace: { changes: async () => [...files], create: async () => {}, edit: async () => {}, diff: async () => '', checkpoint: async () => {} },
@@ -356,4 +378,112 @@ test('a decision nobody was asked about goes to the worker, to take the recommen
   const brief = smallBrief({ request: 'r', context: '', answers: [], explorations: [], triage })
 
   for (const part of ['Which format?', 'CSV', 'recommended: JSON', 'nobody was asked']) expect(brief).toContain(part)
+})
+
+test('a change without risk is not reviewed', async () => {
+  const { run, reviews } = setup()
+
+  const outcome = await run()
+
+  expect(reviews).toHaveLength(0)
+  expect(outcome.review).toBeUndefined()
+})
+
+test('a risky change is reviewed after its checks pass, without the summary of the worker', async () => {
+  const { run, reviews, reviewed } = setup({ review: true })
+
+  const outcome = await run()
+
+  expect(outcome).toMatchObject({ status: 'verified', review: { status: 'approved' } })
+  expect(reviews[0]?.prompt).toContain('THE DIFF')
+  expect(reviews[0]?.prompt).toContain('passed: bun test')
+  expect(reviews[0]?.prompt).not.toContain('Added it')
+  expect(reviewed).toEqual([3])
+  expect(outcome.tokens.total).toBe(FAKE_TOKENS.total * 2)
+})
+
+test('a change the person did not let check is still reviewed', async () => {
+  const { run } = setup({ review: true, results: [{ approved: false }] })
+
+  expect(await run()).toMatchObject({ status: 'unverified', review: { status: 'approved' } })
+})
+
+test.each([
+  ['its checks fail', { results: [failed], retries: false }],
+  ['the worker does not finish', { replies: [{ ...done, done: false }] }],
+  ['nothing changed', { files: [] }],
+])('no review when %s', async (_, options) => {
+  const { run, reviews } = setup({ ...options, review: true })
+
+  await run()
+
+  expect(reviews).toHaveLength(0)
+})
+
+test('blockers are asked about, corrected once, checked again and reviewed again', async () => {
+  const { run, requests, reviews, commands, corrections } = setup({ review: true, reviews: [refusal, fixed] })
+
+  const outcome = await run()
+
+  expect(corrections).toEqual(['rejected'])
+  expect(requests).toHaveLength(2)
+  expect(requests[1]?.prompt).toContain('No owner check')
+  expect(requests[1]?.prompt).toContain('not committed')
+  expect(commands).toEqual(['bun test', 'bun test'])
+  expect(reviews[1]?.prompt).toContain('B1. No owner check')
+  expect(outcome).toMatchObject({ status: 'verified', review: { status: 'approved' } })
+})
+
+test('rejected when the blockers remain, with no second correction', async () => {
+  const { run, requests, reviews } = setup({ review: true, reviews: [refusal, refusal] })
+
+  const outcome = await run()
+
+  expect(outcome).toMatchObject({ status: 'rejected', review: { status: 'rejected' } })
+  expect([requests.length, reviews.length]).toEqual([2, 2])
+})
+
+test('rejected without spending more when the person says no', async () => {
+  const { run, requests, reviews } = setup({ review: true, reviews: [refusal], corrects: false })
+
+  const outcome = await run()
+
+  expect(outcome.status).toBe('rejected')
+  expect([requests.length, reviews.length]).toEqual([1, 1])
+})
+
+test('a correction that breaks a check is retried, with the blockers still in front of it', async () => {
+  const { run, requests, offered } = setup({ review: true, reviews: [refusal, fixed], results: [passed, failed, passed] })
+
+  const outcome = await run()
+
+  expect(offered).toEqual(['bun test'])
+  expect(requests).toHaveLength(3)
+  for (const part of ['No owner check', 'BOOM']) expect(requests[2]?.prompt).toContain(part)
+  expect(outcome.status).toBe('verified')
+})
+
+test('a correction is made even when the check attempts are spent', async () => {
+  const { run, requests } = setup({ review: true, reviews: [refusal, fixed], results: [failed, failed, passed, passed] })
+
+  expect((await run()).status).toBe('verified')
+  expect(requests).toHaveLength(4)
+})
+
+test.each([
+  ['the worker does not finish it', { replies: [done, { ...done, done: false }] }, 'incomplete'],
+  ['its checks fail and no more is tried', { results: [passed, failed], retries: false }, 'failed'],
+])('a correction that goes wrong keeps the blockers: %s', async (_, options, status) => {
+  const { run } = setup({ ...options, review: true, reviews: [refusal] })
+
+  expect(await run()).toMatchObject({ status, review: { status: 'rejected' } })
+})
+
+test('checking what was left in the tree also reviews it', async () => {
+  const { run, requests, reviews } = setup({ leftovers: 'check', verify: ['npm test'], review: true })
+
+  const outcome = await run()
+
+  expect([requests.length, reviews.length]).toEqual([0, 1])
+  expect(outcome.review?.status).toBe('approved')
 })

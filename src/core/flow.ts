@@ -4,7 +4,7 @@ import { projectContext } from './context.ts'
 import type { LargeInput, LargeResult } from './large.ts'
 import { exploreAll, type Exploration } from './phases/explore.ts'
 import { triage, type Answer } from './phases/triage.ts'
-import { smallBrief, work, type Outcome, type WorkDependencies } from './phases/work.ts'
+import { smallBrief, smallReview, work, type Outcome, type WorkDependencies } from './phases/work.ts'
 import type { Project } from './project.ts'
 import { route, type Route } from './route.ts'
 import type { Question, Triage } from './schemas.ts'
@@ -17,7 +17,7 @@ export interface Findings {
 }
 
 export interface Step {
-  name: 'triage' | 'explore' | 'plan' | 'work'
+  name: 'triage' | 'explore' | 'plan' | 'work' | 'verify'
   tokens: Tokens
   /** One entry per agent. */
   turns: number[]
@@ -33,7 +33,7 @@ export interface FlowDependencies {
   explorer: AgentRunner
   limits: { triageTurns: number; exploreTurns: number; workTurns: number }
   /** What the small route writes with. */
-  writer: Pick<WorkDependencies, 'worker' | 'workspace' | 'shell' | 'verify' | 'retry'> & {
+  writer: Pick<WorkDependencies, 'worker' | 'workspace' | 'shell' | 'verify' | 'retry' | 'verifier' | 'correct'> & {
     /** Whether the person can be asked to approve commands. */
     interactive: boolean
   }
@@ -105,7 +105,8 @@ export async function runFlow(dependencies: FlowDependencies, request: string): 
   }
 
   async function doSmall(observed: Triage): Promise<Outcome> {
-    const { worker, workspace, shell, verify, retry } = writer
+    const { worker, workspace, shell, verify, retry, verifier, correct } = writer
+    const input = { request, context, answers, explorations, triage: observed }
     const { tokens, ...outcome } = await work(
       {
         project,
@@ -117,8 +118,12 @@ export async function runFlow(dependencies: FlowDependencies, request: string): 
         retry,
         // Counted from the outcome, which also has what a failed attempt spent.
         onAttempt: (tokens, turns, tools, ms) => onStep({ name: 'work', tokens, turns: [turns], tools, ms }),
+        verifier,
+        correct,
+        onReview: (tokens, turns, tools, ms) => onStep({ name: 'verify', tokens, turns: [turns], tools, ms }),
       },
-      smallBrief({ request, context, answers, explorations, triage: observed }),
+      smallBrief(input),
+      { review: smallReview(input) },
     )
     spent.push(tokens)
     return outcome

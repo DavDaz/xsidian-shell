@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { completeTask, nextTask, parseDocument, renderDocument, reviseDocument, slug } from '../src/core/task-document.ts'
+import { completeTask, nextTask, parseDocument, renderDocument, reviseDocument, risksOf, slug } from '../src/core/task-document.ts'
 import type { Plan } from '../src/core/schemas.ts'
 
 const plan: Plan = {
@@ -115,4 +115,46 @@ test.each([
   ['***', 'feature'],
 ])('names the feature from %p', (text, name) => {
   expect(slug(text)).toBe(name)
+})
+
+const risky: Plan = { ...plan, tasks: [{ ...plan.tasks[0]!, risks: [1, 2, 1] }, plan.tasks[1]!] }
+const twoRisks = [{ item: 1, reason: 'new table' }, { item: 2, reason: 'permissions' }]
+
+test('writes the risk of a task before its route, and reads it back with the specs', () => {
+  const text = renderDocument({ ...input, plan: risky })
+
+  expect(text).toContain('Commit: `feat(db): add budgets table`. Risk: item 1, item 2. Route: inline. Status: pending.')
+  const document = parseDocument(text)
+  expect(document.tasks.map((task) => [task.title, task.risks])).toEqual([
+    ['Add the table', [1, 2]],
+    ['Add the screen', undefined],
+  ])
+  expect(document.specs).toEqual([
+    { id: 'S1', text: 'The screen lists budgets' },
+    { id: 'S2', text: 'It exports CSV' },
+  ])
+})
+
+test('a marked task is reviewed for its own risks, the others are not', () => {
+  const document = parseDocument(renderDocument({ ...input, plan: risky, risks: twoRisks }))
+
+  expect(risksOf(document, document.tasks[0]!)).toBe('item 1, item 2 of: item 1 (new table), item 2 (permissions).')
+  expect(risksOf(document, document.tasks[1]!)).toBeUndefined()
+})
+
+test.each([
+  ['no task marks the risk of the header', plan, twoRisks],
+  ['one risk of the header is marked by no task', { ...plan, tasks: [{ ...plan.tasks[0]!, risks: [1] }, plan.tasks[1]!] }, twoRisks],
+])('every task is reviewed when %s', (_, planned, risks) => {
+  const document = parseDocument(renderDocument({ ...input, plan: planned, risks }))
+
+  for (const task of document.tasks) expect(risksOf(document, task)).toContain('item 2 (permissions)')
+})
+
+test('nothing is reviewed without a risk, and a risk written by hand is not ignored', () => {
+  const none = parseDocument(renderDocument({ ...input, risks: [] }))
+  expect(risksOf(none, none.tasks[0]!)).toBeUndefined()
+
+  const byHand = parseDocument('Risk: high, it touches sessions.\n\n## Tasks\n- T1 (S1) Do it. Status: pending.\n')
+  expect(risksOf(byHand, byHand.tasks[0]!)).toContain('sessions')
 })

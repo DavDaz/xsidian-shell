@@ -20,6 +20,11 @@ const plan = {
 }
 const done = { done: true, summary: 'Added it', checks: ['bun test'] }
 const PATH = 'odd/tasks/budgets.md'
+const approval = { requirements: [{ id: 'S1', verdict: 'met', reason: 'seen' }], findings: [] }
+const blocker = { file: 'a.sql', problem: 'No owner column', failingCase: 'Anyone reads them', severity: 'blocker' }
+const refusal = { ...approval, findings: [blocker] }
+const unsure = { requirements: [{ id: 'S1', verdict: 'not_checked', reason: 'cannot tell' }], findings: [] }
+const risky = [{ item: 2, reason: 'permissions' }]
 
 function setup({
   decisions = [{ kind: 'approve' }] as Decision[],
@@ -31,7 +36,11 @@ function setup({
   documents = {} as Record<string, string>,
   worker = undefined as AgentRunner | undefined,
   leftovers = 'stop' as 'check' | 'continue' | 'stop',
+  reviews = [approval] as unknown[],
+  corrects = true,
+  risks = [] as LargeInput['triage']['risks'],
 } = {}) {
+  const verifier = fakeRunner(...reviews)
   const planner = fakeRunner(plan, { ...plan, tasks: [plan.tasks[0]] })
   const fake = fakeRunner(...replies)
   const state = {
@@ -49,7 +58,7 @@ function setup({
     tasks: [] as string[],
     steps: [] as string[],
     checkpoints: 0,
-    found: [] as { task: string; files: string[] }[],
+    found: [] as { task: string; files: string[]; reviewed: boolean }[],
   }
   /** Worker runs at the last checkpoint: only later ones leave changes in the tree. */
   let before = 0
@@ -111,8 +120,10 @@ function setup({
       return confirms[Math.min(state.asked.length, confirms.length) - 1]!
     },
     retry: async () => true,
-    leftovers: async (task, files) => {
-      state.found.push({ task: task.id, files })
+    verifier: { runner: verifier.runner, maxTurns: 12 },
+    correct: async () => corrects,
+    leftovers: async (task, files, reviewed) => {
+      state.found.push({ task: task.id, files, reviewed })
       return leftovers
     },
     onStep: (step) => state.steps.push(step.name),
@@ -123,7 +134,7 @@ function setup({
     context: 'NOTES',
     answers: [],
     explorations: [],
-    triage: triageData({ resumable: false }),
+    triage: triageData({ resumable: false, risks }),
   }
   const statuses = () => parseDocument(state.documents.get('budgets')!).tasks.map((task) => task.status)
 
@@ -132,6 +143,7 @@ function setup({
     state,
     planner,
     worker: fake,
+    verifier,
     statuses,
     start: () => startLarge(dependencies, input),
     resume: (feature?: string) => resumeLarge(dependencies, feature),
@@ -373,7 +385,7 @@ test('resume can check and commit what was left in the tree, without the model',
   const result = await resume()
 
   expect(result.status).toBe('paused')
-  expect(state.found).toEqual([{ task: 'T1', files: ['src/a.ts'] }])
+  expect(state.found).toEqual([{ task: 'T1', files: ['src/a.ts'], reviewed: false }])
   expect(worker.requests).toHaveLength(0)
   expect(state.commits.at(-1)).toMatchObject({ paths: [PATH, 'src/a.ts', PATH].filter((path, index, all) => all.indexOf(path) === index) })
   expect(state.asked[0]?.question).toContain('not verified')
@@ -417,7 +429,7 @@ test('asks about changes that appeared between tasks, and a no commits none of t
 
   expect(result.status).toBe('blocked')
   expect(result.reason).toContain('notes.txt')
-  expect(state.found).toEqual([{ task: 'T2', files: ['notes.txt'] }])
+  expect(state.found).toEqual([{ task: 'T2', files: ['notes.txt'], reviewed: false }])
   expect(statuses()).toEqual(['done', 'pending'])
   expect(state.commits.flatMap((commit) => commit.paths)).not.toContain('notes.txt')
 })
@@ -432,7 +444,7 @@ test('asks about changes made while the plan was being approved', async () => {
   const result = await start()
 
   expect(result.status).toBe('blocked')
-  expect(state.found).toEqual([{ task: 'T1', files: ['notes.txt'] }])
+  expect(state.found).toEqual([{ task: 'T1', files: ['notes.txt'], reviewed: false }])
   expect(worker.requests).toHaveLength(0)
 })
 
@@ -477,4 +489,69 @@ test('commits the files the checks created when told to', async () => {
   await start()
 
   expect(state.commits[1]?.paths).toContain('coverage/all.json')
+})
+
+test('a feature without risk is not reviewed', async () => {
+  const { start, verifier } = setup()
+
+  await start()
+
+  expect(verifier.requests).toHaveLength(0)
+})
+
+test('each task of a risky feature is reviewed against the document, and the log says so', async () => {
+  const { start, state, verifier } = setup({ risks: risky })
+
+  const result = await start()
+
+  expect(result.status).toBe('finished')
+  expect(verifier.requests).toHaveLength(2)
+  for (const part of ['add a budgets screen', 'S1. It lists budgets', 'T1 (S1): Add the table', 'item 2 (permissions)', 'THE DIFF']) {
+    expect(verifier.requests[0]?.prompt).toContain(part)
+  }
+  expect(state.documents.get('budgets')).toContain('verified with `bun test`, review approved. Added it')
+  expect(state.steps).toEqual(['plan', 'work', 'verify', 'work', 'verify'])
+  expect(result.tokens.total).toBe(FAKE_TOKENS.total * 5)
+})
+
+test('a rejected task is not committed and the document stays', async () => {
+  const { start, state, statuses } = setup({ risks: risky, reviews: [refusal], corrects: false })
+
+  const result = await start()
+
+  expect(result.status).toBe('failed')
+  expect(result.reason).toContain('rejected')
+  expect(state.tasks).toEqual(['T1 rejected'])
+  expect(state.commits).toHaveLength(1)
+  expect(statuses()).toEqual(['pending', 'pending'])
+})
+
+test('what the review could not tell is asked about before committing, with no as the default', async () => {
+  const refused = setup({ risks: risky, reviews: [unsure], confirms: [false] })
+  expect((await refused.start()).status).toBe('paused')
+  expect(refused.state.asked[0]).toEqual({ question: 'T1 was not fully reviewed. Commit it anyway?', defaultYes: false })
+  expect(refused.state.commits).toHaveLength(1)
+
+  const accepted = setup({ risks: risky, reviews: [unsure] })
+  expect((await accepted.start()).status).toBe('finished')
+  expect(accepted.state.documents.get('budgets')).toContain('review inconclusive, committed anyway')
+})
+
+test('not verified and not reviewed make one question', async () => {
+  const { start, state } = setup({ risks: risky, reviews: [unsure], confirms: [false], result: { approved: false } })
+
+  await start()
+
+  expect(state.asked.map((one) => one.question)).toEqual(['T1 was not verified or fully reviewed. Commit it anyway?'])
+})
+
+test('resume says that checking the leftovers of a risky task reviews them', async () => {
+  const written_ = renderDocument({ plan, branch: 'feat/x', request: 'r', tests: [], risks: risky, decisions: [], date: '2026-12-23' })
+  const { resume, state, verifier } = setup({ branch: 'feat/x', documents: { budgets: written_ }, leftovers: 'check', confirms: [true, false] })
+  state.dirty = [PATH, 'src/a.ts']
+
+  await resume()
+
+  expect(state.found[0]?.reviewed).toBe(true)
+  expect(verifier.requests).toHaveLength(1)
 })
