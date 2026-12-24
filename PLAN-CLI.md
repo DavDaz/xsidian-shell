@@ -191,6 +191,7 @@ Task document, tasks, commits and `resume`.
 - Tenth and eleventh runs: T4 was no longer cut but ran out of its 20 turns both times (832k and 800k tokens). The code was nearly written, without tests or README, and had 2 type errors that were fixed by hand. A worker that does not finish runs no checks, so they went unseen.
 - Review of T4: it was committed and marked done without meeting its spec: no tests of the note, no README change, and one component left badly indented. The live calls of the last run showed about 10 edits made almost one per turn, each turn resending about 40k tokens. So `edit_files` makes many edits in one call, an unfinished worker still has its changes checked, the planner names files and not folders, and `resume` no longer offers to check when there is no command. To measure by running T4 again in a copy.
 - Twelfth run, T4 again in a copy with `verify` set: finished in one run and both checks passed, with tests of the note and the README. One call made 22 edits. It used all 20 turns and 1,079k tokens (961k cached), more than the unfinished runs, so there is no margin. After the edits it spent turns reading the files again and formatting with Prettier.
+- gentle-shell 5.4.0 with Ergo resumed the same document (2026-12-24) from one line: `Resume the feature in odd/tasks/destination-notes.md`. It took T1 to T3 as done, finished T4 in one commit with tests of the note and the README, marked it done and added a log entry. The tests, type check and build passed; `pnpm run lint` fails only on README formatting that was there before. `xsidian resume` then reported all tasks done. It used 52 model calls and 3,983k tokens (3,849k cached).
 
 Pending from these runs:
 
@@ -200,7 +201,7 @@ Pending from these runs:
 - A task that touches several large files does not fit in 20 turns with Ergo.
 
 - [x] A real feature is finished across two runs.
-- [ ] The document can be resumed by gentle-shell.
+- [x] The document can be resumed by gentle-shell.
 - [x] It never pushes or deletes branches.
 
 ### Phase 7: verifier
@@ -208,20 +209,18 @@ A separate agent with a clean context checks changes that carry a high risk.
 
 - [ ] It catches a fault planted on purpose.
 
-## Check that gentle-shell resumes the document
+## Resume a document in gentle-shell
 
-The last open item of phase 6. `~/Work/xsidian-gentle-test` is a copy of the trial at the commit before T4, without a remote, so only T4 is pending. On another machine, clone the trial as `xsidian-gentle-test`, run `git reset --hard bd10660` and `git remote remove origin`.
+`gentle-shell` runs apart from Pi, in `~/.gentle-shell`, and uses the AWS credentials of the terminal.
 
 ```bash
-pi install npm:gentle-pi      # once; needs Pi 1.2.0 or newer
-gentle-ai sync                # once, after restarting Pi
-cd ~/Work/xsidian-gentle-test
-env -u AWS_BEARER_TOKEN_BEDROCK AWS_PROFILE=default AWS_REGION=us-east-2 pi
+npm i -g gentle-pi            # once; needs Pi 1.2.0 or newer
+cd <project>
+env -u AWS_BEARER_TOKEN_BEDROCK AWS_PROFILE=default AWS_REGION=us-east-2 \
+  gentle-shell --model amazon-bedrock/global.amazon.ergo-1.0
 ```
 
-Choose a Bedrock model with `/model`, then ask: `Resume the feature in odd/tasks/destination-notes.md`. It spends tokens.
-
-It passes when gentle-shell reads T1 to T3 as done, does T4, marks it done with a log entry, and `xsidian resume destination-notes` then says nothing is pending. Then tick the item here and in the README, and delete the trial copies (`trial-project`, `xsidian-t4-retry`, `xsidian-gentle-test`).
+Then ask: `Resume the feature in odd/tasks/<feature>.md`. It spends tokens.
 
 ## Out of scope for now
 

@@ -2,7 +2,7 @@
 
 A minimal development agent for the terminal. It sizes each request and does what that request needs: answer it, make a small change, or plan a large one.
 
-> **Status: in development (phase 6 tried on a real project; resuming in gentle-shell not yet checked).** Today xsidian sizes a request, asks, explores, answers and makes small and large changes; nobody reviews them yet. See [what works today](#what-works-today) and the [roadmap](#roadmap).
+> **Status: in development (phase 6 done).** Today xsidian sizes a request, asks, explores, answers and makes small and large changes; nobody reviews them yet. See [what works today](#what-works-today) and the [roadmap](#roadmap).
 
 ```bash
 xsidian "add a budgets screen"
@@ -147,7 +147,7 @@ A terminal option wins over this file, which wins over the default. Never put cr
 - [x] **Phase 3:** review the code per focus.
 - [x] **Phase 4:** triage and routes, read only.
 - [x] **Phase 5:** small changes, the first useful version.
-- [ ] **Phase 6:** large work: task document, commits and `resume`. Built and tried on a real project; resuming the document in gentle-shell is not yet checked.
+- [x] **Phase 6:** large work: task document, commits and `resume`. Tried on a real project; gentle-shell can resume the document too.
 - [ ] **Phase 7:** a separate verifier for high-risk changes.
 
 Details in [PLAN-CLI.md](PLAN-CLI.md).
