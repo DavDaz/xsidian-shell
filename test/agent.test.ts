@@ -172,3 +172,43 @@ test('an attempt to edit opens reading again, even if it fails', async () => {
 
   expect(ran).toEqual(['read_file', 'edit_file', 'read_file'])
 })
+
+const cutAdd = { ...add, cut: true }
+
+test('goes on after a cut answer, without running its tool calls', async () => {
+  let uses = 0
+  const model = new ScriptedModel((self) => (self.turns === 1 ? cutAdd : report))
+
+  const { data, tokens, turns } = await run(model, 5, () => uses++)
+
+  expect(data).toEqual({ done: true })
+  expect(uses).toBe(0)
+  expect(turns).toBe(2)
+  expect(tokens.total).toBe(220)
+})
+
+test('a second cut answer fails and says what it spent', async () => {
+  const model = new ScriptedModel(() => cutAdd)
+
+  const error = await run(model, 5).catch((thrown: unknown) => thrown)
+
+  expect(error).toMatchObject({ message: expect.stringContaining('MaxTokensError'), turns: 2, tokens: { total: 220 } })
+  expect(model.turns).toBe(2)
+})
+
+test('going on after a cut answer does not add turns', async () => {
+  const model = new ScriptedModel((self) => (self.turns === 1 ? cutAdd : add))
+
+  const error = await run(model, 3).catch((thrown: unknown) => thrown)
+
+  expect(error).toBeInstanceOf(AgentError)
+  expect(model.turns).toBe(3)
+})
+
+test('a cut answer on the last turn is not retried', async () => {
+  const model = new ScriptedModel(() => cutAdd)
+
+  await run(model, 1).catch(() => {})
+
+  expect(model.turns).toBe(1)
+})

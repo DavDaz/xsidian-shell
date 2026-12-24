@@ -246,6 +246,15 @@ test.each([
 })
 
 test.each([
+  ['changed files', ['a.sql'], 'Its changes are left in the tree'],
+  ['changed nothing', [], 'It changed nothing'],
+])('an unfinished task that %s says so', async (_, files, message) => {
+  const { start } = setup({ replies: [{ ...done, done: false }], files })
+
+  expect((await start()).reason).toContain(message)
+})
+
+test.each([
   ['an unverified task', { result: { approved: false } as CommandResult }, 'not verified', 'committed without verification'],
   ['a task that changed nothing', { files: [] }, 'changed nothing', 'nothing to change'],
 ])('asks before recording %s, with no as the default', async (_, options, question, logged) => {

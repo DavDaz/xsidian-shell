@@ -250,7 +250,8 @@ class Run {
     const { status } = outcome
     if (status === 'failed' || status === 'incomplete') {
       const how = status === 'failed' ? 'still fails its checks' : 'was not finished'
-      return { status: 'failed', reason: `${task.id} ${how}. Its changes are left in the tree and the document is untouched.` }
+      const left = outcome.files.length > 0 ? 'Its changes are left in the tree' : 'It changed nothing'
+      return { status: 'failed', reason: `${task.id} ${how}. ${left} and the document is untouched.` }
     }
     if (status === 'unverified' && !(await confirm(`${task.id} was not verified. Commit it anyway?`, false))) {
       return { status: 'paused', reason: `${task.id} is not committed. Its changes are left in the tree.` }

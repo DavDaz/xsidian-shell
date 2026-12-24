@@ -3,6 +3,8 @@ import { Model, type BaseModelConfig, type Message, type ModelStreamEvent } from
 export interface Call {
   name: string
   input: object
+  /** The answer is cut at the output limit, so its tool calls must not run. */
+  cut?: boolean
 }
 
 /** A Strands model that asks for the tool calls of `next` on each turn and spends no tokens. */
@@ -32,7 +34,7 @@ export class ScriptedModel extends Model {
       this.results.push(block.content.map((part) => (part.type === 'textBlock' ? part.text : '')).join(''))
     }
 
-    const { name, input } = this.next(this)
+    const { name, input, cut } = this.next(this)
     const copies = name === 'strands_structured_output' ? 1 : this.copies
     const events = [
       { type: 'modelMessageStartEvent', role: 'assistant' },
@@ -41,7 +43,7 @@ export class ScriptedModel extends Model {
         { type: 'modelContentBlockDeltaEvent', delta: { type: 'toolUseInputDelta', input: JSON.stringify(input) } },
         { type: 'modelContentBlockStopEvent' },
       ]).flat(),
-      { type: 'modelMessageStopEvent', stopReason: 'toolUse' },
+      { type: 'modelMessageStopEvent', stopReason: cut ? 'maxTokens' : 'toolUse' },
       { type: 'modelMetadataEvent', usage: { inputTokens: 100, outputTokens: 10, totalTokens: 110 } },
     ]
     yield* events as ModelStreamEvent[]

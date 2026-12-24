@@ -187,14 +187,17 @@ Task document, tasks, commits and `resume`.
 - Sixth run: the live calls showed the cause on T3. `search_code` could not look inside one file, so the worker read a large spec in jumps and then asked to run `grep`; about 20 calls without an edit, stopped by hand. It now takes a file or folder.
 - Seventh run: still 25 calls without an edit, and it read again 2 files it had been given. Ergo is the only model available, so the code now limits reading: after 6 turns without an attempt to edit, only editing is left, and a given file is not read again until edited. If T3 still does not finish, it is a known limit: a task with very large files is too much for this model.
 - Eighth run: with the write deadline T3 finished its 8 files (869k tokens, 20 turns, 28 edits). The unit tests and the build passed; 202 of 206 e2e tests failed in setup, most likely because `DATABASE_URL` was not set (the harness requires it, the shown output did not reach the cause).
+- Ninth run: `resume` committed T3 without the model. T4 (frontend) was cut at the output limit of 16,384 tokens and wrote nothing (265k tokens), most likely by making every edit in one answer. The limit is now 64,000 and a cut answer is retried once, within the same turns.
+- Tenth and eleventh runs: T4 was no longer cut but ran out of its 20 turns both times (832k and 800k tokens). The code was nearly written, without tests or README, and had 2 type errors that were fixed by hand. A worker that does not finish runs no checks, so they went unseen.
 
 Pending from these runs:
 
 - A check that fails because of the environment still offers another attempt, and the 20 lines shown may not include the cause.
 - The planner left `api/test/support/postgres-test-database.ts` out of every task, so the e2e database does not apply the new migration.
 - A task still costs 643k to 894k tokens.
+- A task that touches several large files does not fit in 20 turns with Ergo.
 
-- [ ] A real feature is finished across two runs.
+- [x] A real feature is finished across two runs.
 - [ ] The document can be resumed by gentle-shell.
 - [x] It never pushes or deletes branches.
 
