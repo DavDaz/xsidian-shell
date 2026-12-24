@@ -4,14 +4,17 @@ import {
   BedrockModel,
   BeforeModelCallEvent,
   BeforeToolCallEvent,
+  InvokeModelStage,
   MaxTokensError,
   type InvokableTool,
+  type Message,
   type Model,
 } from '@strands-agents/sdk'
 import type { z } from 'zod'
 import { toolTurns, type AgentRequest, type AgentResponse, type AgentRunner, type Tokens, type ToolCall } from '../../core/agent-runner.ts'
 import { AgentError } from '../../core/errors.ts'
 import type { Project } from '../../core/project.ts'
+import { clean } from '../report.ts'
 import { createTools, type Writer } from './tools.ts'
 
 export interface ModelOptions {
@@ -86,11 +89,15 @@ function requireWriting(agent: Agent, tools: InvokableTool<never, unknown>[], wr
   })
 }
 
+/** The tool Strands adds to take the structured answer. */
+const ANSWER_TOOL = 'strands_structured_output'
+
 /**
- * Refuses the tools in the last two turns, so the agent answers with what it has
- * instead of hitting the limit and losing its work. The first turn is never refused.
+ * Keeps the last two turns for the answer, so the agent gives what it has instead of hitting the limit and
+ * losing its work. Asking was not enough in real runs, so the model is made to call the answer tool. The other
+ * tools are still sent, to keep the cache, and refused if asked for. The first turn is never reserved.
  */
-function reserveLastTurns(agent: Agent, tools: InvokableTool<never, unknown>[], maxTurns: number): void {
+function reserveLastTurns(agent: Agent, tools: InvokableTool<never, unknown>[], maxTurns: number, schema: z.ZodType): void {
   const names = new Set(tools.map((tool) => tool.name))
   const lastToolTurn = toolTurns(maxTurns)
   let turn = 0
@@ -98,9 +105,40 @@ function reserveLastTurns(agent: Agent, tools: InvokableTool<never, unknown>[], 
   agent.addHook(BeforeModelCallEvent, () => {
     turn++
   })
+  // With the schema, a model that cannot be forced to call a tool is asked for it in its other ways.
+  agent.addMiddleware(InvokeModelStage.Input, (context) =>
+    turn > lastToolTurn ? { ...context, toolChoice: { tool: { name: ANSWER_TOOL } }, structuredOutputSchema: schema } : context,
+  )
   agent.addHook(BeforeToolCallEvent, (event) => {
     if (turn > lastToolTurn && names.has(event.toolUse.name)) event.cancel = 'No turns left for tools: report now.'
   })
+}
+
+const MAX_REASON = 300
+
+/** What the model did in its last turn, for a run that ended without an answer. */
+function lastTurn(messages: Message[], last: Message | undefined): string {
+  const at = messages.findLastIndex((message) => message.role === 'assistant')
+  const answered = last?.role === 'assistant' ? last : messages[at]
+  if (!answered) return ''
+
+  const calls = answered.content.filter((block) => block.type === 'toolUseBlock')
+  if (calls.length === 0) {
+    const text = answered.content.map((block) => (block.type === 'textBlock' ? block.text : '')).join(' ')
+    return `. Its last turn was text: ${text}`
+  }
+
+  const answer = calls.find((call) => call.name === ANSWER_TOOL)
+  const rejection = messages
+    .slice(at + 1)
+    .flatMap((message) => message.content)
+    .find((block) => block.type === 'toolResultBlock' && block.toolUseId === answer?.toolUseId)
+  if (rejection?.type === 'toolResultBlock') {
+    const why = rejection.content.map((part) => (part.type === 'textBlock' ? part.text : '')).join(' ')
+    return `. Its last answer was not accepted: ${why}`
+  }
+
+  return `. Its last turn asked for: ${calls.map((call) => call.name).join(', ')}`
 }
 
 /** Without the tool Strands adds to take the structured answer. */
@@ -127,7 +165,7 @@ export async function runAgent<T extends z.ZodType>(
   })
   // Before the last turns, whose refusal says more.
   if (request.writeBy !== undefined) requireWriting(agent, tools, request.writeBy)
-  reserveLastTurns(agent, tools, request.maxTurns)
+  reserveLastTurns(agent, tools, request.maxTurns, request.schema)
   const names = new Set(tools.map((tool) => tool.name))
   agent.addHook(BeforeToolCallEvent, ({ toolUse: { name, input }, cancel }) => {
     if (names.has(name)) request.onToolCall?.({ name, input, ...(cancel ? { refused: true } : {}) })
@@ -156,7 +194,8 @@ export async function runAgent<T extends z.ZodType>(
 
   // A valid structured response can end with stopReason 'toolUse', so check the data itself.
   if (result.structuredOutput === undefined) {
-    throw fail(`The model returned no structured output (stopReason: ${result.stopReason})`)
+    const reason = clean(lastTurn(agent.messages, result.lastMessage)).slice(0, MAX_REASON)
+    throw fail(`The model returned no structured output (stopReason: ${result.stopReason})${reason}`)
   }
 
   return {

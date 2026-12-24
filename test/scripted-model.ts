@@ -1,8 +1,10 @@
-import { Model, type BaseModelConfig, type Message, type ModelStreamEvent } from '@strands-agents/sdk'
+import { Model, type BaseModelConfig, type Message, type ModelStreamEvent, type StreamOptions } from '@strands-agents/sdk'
 
 export interface Call {
   name: string
   input: object
+  /** Answers with this text and asks for no tool. */
+  text?: string
   /** The answer is cut at the output limit, so its tool calls must not run. */
   cut?: boolean
 }
@@ -12,6 +14,8 @@ export class ScriptedModel extends Model {
   turns = 0
   /** The text of every tool result the model has been given, in order. */
   results: string[] = []
+  /** The tool each turn was forced to call, if any. */
+  forced: (string | undefined)[] = []
 
   constructor(
     private readonly next: (model: ScriptedModel) => Call,
@@ -27,14 +31,27 @@ export class ScriptedModel extends Model {
     return { modelId: 'scripted' }
   }
 
-  override async *stream(messages: Message[]): AsyncIterable<ModelStreamEvent> {
+  override async *stream(messages: Message[], options?: StreamOptions): AsyncIterable<ModelStreamEvent> {
     this.turns++
+    const choice = options?.toolChoice
+    this.forced.push(choice && 'tool' in choice ? choice.tool.name : undefined)
     for (const block of messages.at(-1)?.content ?? []) {
       if (block.type !== 'toolResultBlock') continue
       this.results.push(block.content.map((part) => (part.type === 'textBlock' ? part.text : '')).join(''))
     }
 
-    const { name, input, cut } = this.next(this)
+    const { name, input, cut, text } = this.next(this)
+    if (text !== undefined) {
+      yield* [
+        { type: 'modelMessageStartEvent', role: 'assistant' },
+        { type: 'modelContentBlockStartEvent' },
+        { type: 'modelContentBlockDeltaEvent', delta: { type: 'textDelta', text } },
+        { type: 'modelContentBlockStopEvent' },
+        { type: 'modelMessageStopEvent', stopReason: 'endTurn' },
+        { type: 'modelMetadataEvent', usage: { inputTokens: 100, outputTokens: 10, totalTokens: 110 } },
+      ] as ModelStreamEvent[]
+      return
+    }
     const copies = name === 'strands_structured_output' ? 1 : this.copies
     const events = [
       { type: 'modelMessageStartEvent', role: 'assistant' },

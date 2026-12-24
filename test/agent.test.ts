@@ -218,3 +218,58 @@ test('says how long the run took', async () => {
 
   expect(ms).toBeGreaterThanOrEqual(0)
 })
+
+const ANSWER = 'strands_structured_output'
+/** Keeps using the tool until the code forces the answer, whatever a refusal says. */
+const stubborn = () => new ScriptedModel((self) => (self.forced.at(-1) === ANSWER ? report : add))
+
+test('forces the answer in the last two turns only', async () => {
+  const model = new ScriptedModel(() => add)
+
+  await run(model, 5).catch(() => {})
+
+  expect(model.forced).toEqual([undefined, undefined, undefined, ANSWER, ANSWER])
+})
+
+test('never forces the first turn', async () => {
+  const model = stubborn()
+
+  await run(model, 2)
+
+  expect(model.forced).toEqual([undefined, ANSWER])
+})
+
+test('a model that only asks for tools still ends with an answer', async () => {
+  const { data, turns } = await run(stubborn(), 5)
+
+  expect(data).toEqual({ done: true })
+  expect(turns).toBe(4)
+})
+
+test('forces the answer after a cut answer too', async () => {
+  const model = new ScriptedModel((self) => (self.turns === 1 ? cutAdd : self.forced.at(-1) === ANSWER ? report : add))
+
+  await run(model, 4)
+
+  expect(model.forced).toEqual([undefined, undefined, ANSWER])
+})
+
+const failed = async (model: ScriptedModel) => ((await run(model, 3).catch((thrown: unknown) => thrown)) as AgentError).message
+
+test('a run without an answer says which tools the last turn asked for', async () => {
+  expect(await failed(new ScriptedModel(() => add))).toContain('limitTurns). Its last turn asked for: add')
+})
+
+test('a run without an answer says why the last one was not accepted', async () => {
+  const wrong = { name: ANSWER, input: { done: 'yes' } }
+
+  expect(await failed(new ScriptedModel(() => wrong))).toMatch(/Its last answer was not accepted: .*done/)
+})
+
+test('a run without an answer shows the text the model wrote instead, on one short line', async () => {
+  const message = await failed(new ScriptedModel(() => ({ ...add, text: `I cannot\nsize it. ${'x'.repeat(1000)}` })))
+
+  expect(message).toContain('Its last turn was text: I cannot size it.')
+  expect(message).not.toContain('\n')
+  expect(message.length).toBeLessThan(450)
+})

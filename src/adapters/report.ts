@@ -23,11 +23,21 @@ export function formatTokens({ input, output, total, cached }: Tokens, cost?: nu
   return `${input} input (${cached} cached), ${output} output, ${total} total${price(cost)}`
 }
 
-export function formatStep({ name, tokens, turns, tools, ms }: Step, cost?: number): string {
+function usedTools(tools: Record<string, number> | undefined): string {
   const calls = Object.entries(tools ?? {}).map(([tool, count]) => `${tool} ${count}`)
-  const used = calls.length > 0 ? `, tools: ${calls.join(', ')}` : ''
-  const took = ms === undefined ? '' : `, ${Math.round(ms / 1000)}s`
-  return `${name.padEnd(9)} ${formatTokens(tokens)}, turns: ${turns.join(' + ')}${used}${took}${price(cost)}`
+  return calls.length > 0 ? `, tools: ${calls.join(', ')}` : ''
+}
+
+const took = (ms: number | undefined) => (ms === undefined ? '' : `, ${Math.round(ms / 1000)}s`)
+
+export function formatStep({ name, tokens, turns, tools, ms }: Step, cost?: number): string {
+  return `${name.padEnd(9)} ${formatTokens(tokens)}, turns: ${turns.join(' + ')}${usedTools(tools)}${took(ms)}${price(cost)}`
+}
+
+/** What a step that ended in an error had spent. It has no turns when it was several agents. */
+export function formatSpent({ tokens, turns, tools, ms }: { tokens: Tokens; turns: number; tools?: Record<string, number>; ms?: number }): string {
+  const taken = turns > 0 ? `, turns: ${turns}` : ''
+  return `Spent by the failed step: ${formatTokens(tokens)}${taken}${usedTools(tools)}${took(ms)}`
 }
 
 /** The files of a call that edits several places. */

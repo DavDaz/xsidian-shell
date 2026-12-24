@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { formatCall, formatLarge, formatReport, formatStep, formatTask, formatTokens } from '../src/adapters/report.ts'
+import { formatCall, formatLarge, formatReport, formatSpent, formatStep, formatTask, formatTokens } from '../src/adapters/report.ts'
 import type { FlowResult } from '../src/core/flow.ts'
 import { FAKE_TOKENS } from './fake-runner.ts'
 import { triageData } from './triage-data.ts'
@@ -353,4 +353,11 @@ test('does not double the period of a problem that ends with one', () => {
   })
 
   expect(report).toContain('a.ts: Check removed. Fails when: Anyone reads')
+})
+
+test('says what a failed step spent, with its turns and tools', () => {
+  const error = { tokens: FAKE_TOKENS, turns: 4, tools: { read_file: 3 }, ms: 7_400 }
+
+  expect(formatSpent(error)).toBe(`Spent by the failed step: ${formatTokens(FAKE_TOKENS)}, turns: 4, tools: read_file 3, 7s`)
+  expect(formatSpent({ tokens: FAKE_TOKENS, turns: 0 })).toBe(`Spent by the failed step: ${formatTokens(FAKE_TOKENS)}`)
 })

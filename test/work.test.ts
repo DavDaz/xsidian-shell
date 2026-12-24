@@ -88,6 +88,7 @@ test('the worker writes, and a passing check verifies the change', async () => {
   expect(requests[0]?.instructions).toContain('Never use a command to read or search files')
   expect(requests[0]?.instructions).toContain('make every edit in one call of edit_files')
   expect(requests[0]?.instructions).toContain('git diff --check')
+  expect(requests[0]?.instructions).toContain('project notes ask of every change')
   for (const part of ['add an alias', 'NOTES', 'ALIAS', 'PLAN']) expect(requests[0]?.prompt).toContain(part)
   expect(attempts).toEqual([3])
   expect(outcome.tokens).toEqual(FAKE_TOKENS)

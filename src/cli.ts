@@ -6,7 +6,7 @@ import { GitHistory } from './adapters/git-history.ts'
 import { GitProject } from './adapters/git-project.ts'
 import { GitWorkspace } from './adapters/git-workspace.ts'
 import { createMeter } from './adapters/pricing.ts'
-import { formatCall, formatLarge, formatReport, formatStep, formatTask, formatTokens } from './adapters/report.ts'
+import { formatCall, formatLarge, formatReport, formatSpent, formatStep, formatTask, formatTokens } from './adapters/report.ts'
 import { createStrandsRunner } from './adapters/strands/agent.ts'
 import { createShell } from './adapters/shell.ts'
 import { TaskDocuments } from './adapters/task-documents.ts'
@@ -173,7 +173,7 @@ async function main() {
 main().catch((error: unknown) => {
   if (error instanceof XsidianError) {
     console.error(error.message)
-    if (error instanceof AgentError) console.error(`Spent by the failed step: ${formatTokens(error.tokens)}`)
+    if (error instanceof AgentError) console.error(formatSpent(error))
   } else {
     const { name, message } = error instanceof Error ? error : new Error(String(error))
     console.error(`Error (${name}): ${message}`)

@@ -243,7 +243,81 @@ Decided while building it (2026-12-24):
 
 Result (2026-12-24, Ergo): the planted fault was rejected with its tests green, one correction restored the check and the second review approved it, about 0.014 USD. The correct change was approved at the first review, about 0.006 USD. Both repositories were very small; a large diff has not been tried.
 
-After phase 7: compare xsidian, gentle-shell and Claude Code on the same commit of the trial project (a question, a small change and a large one), measuring requirements met, cost, minutes and interventions. The person runs them, since they spend tokens.
+## Comparison
+
+xsidian (70f63b8), gentle-shell 5.4.0 and Claude Code 2.1.358 from the same commit of the trial project (7f680ba). Run on 2026-12-24, one run per tool and test. The person launched the question; Claude Code (the session working on xsidian) launched and scored the rest through herdr, with the person's approval.
+
+| | xsidian | gentle-shell | Claude Code |
+|---|---|---|---|
+| Model | Ergo | Ergo, medium | Opus 5.6, low |
+| Memory and personal extras | None | Empty Engram store | No user settings, plugins, MCP or memory |
+| Permissions | Asks for every command | Its defaults | `acceptEdits` |
+
+- Each run has its own copy, with no remote and without the project's `.engram/`, which held the answer to the question. The Claude Code copies add `CLAUDE.local.md` with `@AGENTS.md`: without it, `AGENTS.md` was not loaded.
+- Copies and `run.sh`: `~/Work/xsidian-compare/`. Requirements, hidden tests and `measure.py`: `~/Work/xsidian-compare-eval/`, on this machine only.
+- Base: api 626 tests (2 skipped), e2e 205, build and `verify.py` pass; frontend 262 tests, check and build pass. Already failing: 2 ESLint errors in api and the format of `frontend/README.md`.
+
+The requests, given word for word:
+
+- **question:** What happens when someone tries to log in many times in a row? Say how many attempts are allowed, for how long it blocks, whether successful logins count, and whether the limit still holds with two API instances. Cite the files.
+- **small:** When a trial is set to cancel at its end, the account page still says "Prueba hasta <date>". Make it say "Tu prueba termina el <date> y no se renovará". Every other state stays the same. Add a test.
+- **large:** Add an optional note to each monthly plan line, in the database, the API and the frontend. You may change the three subprojects. The API field is `note`: a string of up to 280 characters, or null. Trim it, and store an empty note as null. It can be set when creating a line and changed or cleared when editing it; an update that omits it leaves it as it was. The monthly plan shows the note under the concept of the line, and both forms let the person write it. Include tests and documentation. Do not release or deploy.
+
+| Test | Tool | Requirements met | Cost (USD) | Minutes | Decisions / approvals / rescues |
+|---|---|---|---|---|---|
+| question | xsidian | 0 of 8, no answer | 0.026 | 0.2 | 0 / 0 / 0 |
+| question | gentle-shell | 8 of 8 | 0.075 | 0.3 | 0 / 0 / 0 |
+| question | Claude Code | 8 of 8 | 0.378 | 0.5 | 0 / 0 / 0 |
+| small | xsidian | 6 of 7 (no changelog entry) | 0.028 | 2.3 | 0 / 2 / 0 |
+| small | gentle-shell | 7 of 7 | 0.123 | 1.2 | 0 / 0 / 0 |
+| small | Claude Code | 7 of 7 | 0.255 | 1.9 | 0 / 2 / 0 |
+| large | xsidian | 0 of 12, no plan and no change | 0.052 | 0.5 | 0 / 0 / 0 |
+| large | gentle-shell | 12 of 12 | 1.860 | 16.1 | 1 / 0 / 0 |
+| large | Claude Code | 12 of 12 | 2.200 | 13.9 | 0 / 13 / 0 |
+
+Findings:
+
+- xsidian did not finish the question (triage) nor the large change (planner): the step ran out of turns without a structured answer (`limitTurns`). The large run left no plan document, so there was nothing to resume.
+- xsidian was the cheapest where it finished: 0.028 USD for the small change, against 0.123 and 0.255. It left out the changelog entry that `AGENTS.md` asks for.
+- gentle-shell met every requirement, committing on `develop` in the large change. Its subagents are configured with `claude-opus-5-5`, which the account cannot use: the worker and the verifier failed, the parent did the work inline and the native review stayed pending. Its large cost and minutes include that.
+- Claude Code met every requirement and ran the database suites on a temporary PostgreSQL of its own. gentle-shell could not run them; the evaluation ran them and they passed.
+
+Limits:
+
+- Who approved and scored is Claude, one of the compared tools. The rules were fixed before the runs: approve commands that read, test, build or install; no hints; at most 2 rescues; no repeats.
+- Approved for Claude Code in the large change although outside the copy: an install and a PostgreSQL in its own scratchpad, and `npx` of the Svelte MCP tool.
+- Minutes include the wait for approvals, so they overstate the runs with many.
+- The cost of the xsidian failed steps is approximate.
+- One run per cell shows a tendency, not which tool is more reliable. Claude Code uses another model, so its difference mixes tool and model. Its cost is the API price of its tokens.
+- Copies and `run.sh`: `~/Work/xsidian-compare/`; logs and `runs.tsv`: `~/Work/xsidian-compare-eval/logs/`.
+
+### After the comparison: a step always answers (2026-12-24, branch `fix/forced-answer`)
+
+Causes:
+
+- The last 2 turns were reserved for the answer, but the model was only asked to give it. Strands forces the structured output tool only after a turn of plain text. What Ergo did in those turns was not recorded, so it is not known.
+- The notes of the project were cut at 6,000 characters, and the changelog rule of the trial project starts at 6,020.
+
+Changed:
+
+- In the reserved turns the model is made to call the answer tool (`toolChoice`). Ergo accepts it.
+- A run that ends without an answer says what the last turn did, and its turns and tools.
+- The notes go up to 12,000 characters, and the worker and the planner are told that what they ask of every change is part of it.
+
+Run again on the same base, one run each, only the parts that had failed. The table above stays as it was.
+
+| Test | Result | Cost (USD) | Before |
+|---|---|---|---|
+| question | 8 of 8 | 0.032 | no answer |
+| small | 7 of 7, with the changelog entry | 0.065 | 6 of 7, 0.028 |
+| large, only up to the plan | 3 tasks, one per layer, each with its changelog; not approved | 0.080 | no plan |
+
+Still open: the large change has not been run past the plan, and the plan again leaves `api/test/support/postgres-test-database.ts` out of every task. The small change cost more: it read the changelog and edited in 3 calls.
+
+Next, in this order:
+
+1. Make the planner include the files the tests need to apply a new migration. Test first.
+2. Run the large change to the end from a clean copy of 7f680ba, and score it with L1 to L12 and the hidden test. About 0.80 to 0.90 USD, estimated from the cost of earlier tasks: the person approves it first.
 
 ## Resume a document in gentle-shell
 
@@ -374,6 +448,7 @@ odd/tasks/<feature>.md       large work only, committed
 - Strands runs the tools of a turn in parallel by default. The worker runs them in sequence.
 - The whole conversation is sent again on each turn, so reading is bounded per agent, and the last 2 turns are kept for the answer.
 - Reaching a limit without an answer counts as a failure, and its tokens are still counted.
+- Refusing a tool and asking for the answer is not enough: in the reserved turns an `InvokeModelStage.Input` middleware sets `toolChoice` to `strands_structured_output`, and `structuredOutputSchema` so that a model without forced tool choice is asked in another way.
 - Some models report cached tokens outside `inputTokens`, so input is the total minus the output.
 - Ergo caches on its own and rejects explicit cache points (`cachePoint`), so xsidian sets no `cacheConfig` (tried 2026-12-23). The `cached` count of a run is that automatic cache.
 - A correct structured response may end with `stopReason: 'toolUse'`. Check `structuredOutput`, not `endTurn`.

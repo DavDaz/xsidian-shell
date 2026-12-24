@@ -21,6 +21,7 @@ const MAX_DOCUMENT = 20_000
 
 function instructions(maxTurns: number): string {
   return `You make one change to an existing project. Do exactly what was asked, in the style of the project, and nothing else.
+What the project notes ask of every change, such as a changelog entry, is part of the change.
 You can use the tools for ${toolTurns(maxTurns)} turns at most. Read what you need, then change it. Ask for several files or searches in the same turn, so turns are left to write.
 When you know what to change, make every edit in one call of edit_files, not one per turn.
 Start writing early: after ${WRITE_BY} turns without an edit, you can no longer read.

@@ -14,6 +14,7 @@ function instructions(maxTurns: number): string {
 You can use the tools for ${toolTurns(maxTurns)} turns at most. Read only what you need to name the right files, and ask for several files or searches in the same turn.
 
 specs: what the result must meet, one requirement each. Quote the exact strings, messages, commands and examples of the person in their own words. Do not add requirements they did not ask for.
+What the project notes ask of every change, such as a changelog entry, is not an extra: put it in the task that makes the change.
 tasks: as few as the work allows. In files, name each file, never a folder: only files can be given to the agent. Each is done by a new agent that has only this plan and one task, is checked by the tests of the project and becomes one commit. So each must leave the project working and carry its own tests and documentation.
 A task has a limited amount to read, so keep it small: one layer, such as the database, the API or the interface, when that leaves the project working.
 commit: a conventional commit message.

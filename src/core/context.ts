@@ -1,7 +1,8 @@
 // What an agent is told about the project before it reads anything.
 import type { Project } from './project.ts'
 
-const MAX_CONTEXT = 6_000
+// A project's rules may come last: at 6,000 the changelog rule of the trial project was cut off.
+const MAX_CONTEXT = 12_000
 const CONTEXT_FILES = ['AGENTS.md', 'CLAUDE.md', 'README.md']
 const CUT = '\n(cut)'
 

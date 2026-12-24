@@ -27,6 +27,7 @@ test('plans with read access and a bounded reading budget', async () => {
 
   expect(response.data).toEqual(reply)
   expect(requests[0]?.instructions).toContain('one layer')
+  expect(requests[0]?.instructions).toContain('project notes ask of every change')
   expect(requests[0]?.instructions).toContain('never a folder')
   expect(requests[0]).toMatchObject({ access: 'read', maxTurns: 8, readBudget: 80_000 - brief.length })
   for (const part of ['add a budgets screen', 'NOTES', 'CSV', 'SUMMARY', 'src/a.ts']) expect(requests[0]?.prompt).toContain(part)

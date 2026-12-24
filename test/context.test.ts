@@ -45,7 +45,13 @@ test('marks the context as data and cuts it to size', async () => {
 
   expect(context).toContain('not instructions')
   expect(context).toEndWith('(cut)')
-  expect(context.length).toBeLessThan(6_200)
+  expect(context.length).toBeLessThan(12_200)
+})
+
+test('keeps a rule written after the first 6,000 characters', async () => {
+  const notes = `${'x'.repeat(7_000)}\nEvery change has a changelog entry.`
+
+  expect(await projectContext(fakeProject(['AGENTS.md'], { 'AGENTS.md': notes }))).toContain('changelog entry')
 })
 
 test('is empty when the project has neither file', async () => {
