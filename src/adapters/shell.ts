@@ -1,4 +1,4 @@
-// The only module that runs commands, and it never does without an approval.
+// The only module that runs commands, and it never does without an approval, given for it or for the run.
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -9,7 +9,10 @@ const TIMEOUT_MS = 5 * 60 * 1000
 const MAX_OUTPUT = 10_000
 const CUT = '(cut: start not shown)\n'
 
-export type Approve = (command: string) => Promise<boolean>
+export type Approval = 'no' | 'once' | 'run'
+
+/** `remembered`: whether an approval for the whole run can be offered. */
+export type Approve = (command: string, remembered: boolean) => Promise<Approval>
 
 /** What ends a word of a command, roughly: enough to find the paths in it. */
 const SEPARATORS = /[\s;|&<>()="'`]+/
@@ -49,11 +52,19 @@ export function outsidePaths(root: string, command: string): string[] {
 export function createShell(
   root: string,
   approve: Approve,
-  { timeoutMs = TIMEOUT_MS, maxOutput = MAX_OUTPUT } = {},
+  { timeoutMs = TIMEOUT_MS, maxOutput = MAX_OUTPUT, onRemembered = (_command: string) => {} } = {},
 ): Shell {
+  /** What was approved for the whole run. It is kept in memory only. */
+  const approved = new Set<string>()
+
   return {
-    async run(command) {
-      if (!(await approve(command))) return { approved: false }
+    async run(command, { remember } = {}) {
+      if (remember !== undefined && approved.has(remember)) onRemembered(command)
+      else {
+        const answer = await approve(command, remember !== undefined)
+        if (answer === 'no') return { approved: false }
+        if (answer === 'run' && remember !== undefined) approved.add(remember)
+      }
       return { approved: true, ...(await execute(root, command, timeoutMs, maxOutput)) }
     },
   }

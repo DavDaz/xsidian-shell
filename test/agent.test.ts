@@ -130,7 +130,7 @@ test('a failed run also says its turns and tool calls', async () => {
 })
 
 /** A writing agent whose tools only count how often they ran. */
-function gated(model: ScriptedModel, writeBy: number, calls: unknown[] = []) {
+function gated(model: ScriptedModel, writeBy: number, calls: unknown[] = [], unread?: string[]) {
   const ran: string[] = []
   const tools = ['read_file', 'edit_files'].map((name) =>
     tool({
@@ -144,7 +144,7 @@ function gated(model: ScriptedModel, writeBy: number, calls: unknown[] = []) {
       },
     }),
   )
-  const request = { model: 'unused', instructions: 'i', prompt: 'p', schema: z.object({ done: z.boolean() }), tools, maxTurns: 10, writeBy }
+  const request = { model: 'unused', instructions: 'i', prompt: 'p', schema: z.object({ done: z.boolean() }), tools, maxTurns: 10, writeBy, unread }
   return { ran, run: () => runAgent({ ...request, access: 'write', onToolCall: (call) => calls.push(call) }, model) }
 }
 
@@ -171,6 +171,31 @@ test('an attempt to edit opens reading again, even if it fails', async () => {
   await run()
 
   expect(ran).toEqual(['read_file', 'edit_files', 'read_file'])
+})
+
+const readPath = (path: string) => ({ name: 'read_file', input: { path } })
+
+test('a file that was not given can still be read once the time to write has passed', async () => {
+  const calls: unknown[] = []
+  const turns = [readIt, readPath('./big.ts'), readPath('other.ts')]
+  const model = new ScriptedModel((self) => turns[self.turns - 1] ?? report)
+  const { ran, run } = gated(model, 1, calls, ['big.ts'])
+
+  await run()
+
+  expect(ran).toEqual(['read_file', 'read_file'])
+  expect(calls.at(-1)).toEqual({ ...readPath('other.ts'), refused: true })
+})
+
+test('at twice the time to write nothing is left to read', async () => {
+  const turns = [readPath('big.ts'), readPath('big.ts'), readPath('big.ts')]
+  const model = new ScriptedModel((self) => turns[self.turns - 1] ?? report)
+  const { ran, run } = gated(model, 1, [], ['big.ts'])
+
+  await run()
+
+  expect(ran).toEqual(['read_file', 'read_file'])
+  expect(model.results.at(-1)).toContain('make the change now')
 })
 
 const cutAdd = { ...add, cut: true }

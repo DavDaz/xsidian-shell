@@ -56,3 +56,9 @@ test('excludes tool folders by default, and the file can replace the list', asyn
   expect((await loadConfig(tempDirectory())).config.exclude).toEqual(['.agents', '.claude', '.engram', '.codegraph'])
   expect((await loadConfig(directoryWith('{"exclude":[]}'))).config.exclude).toEqual([])
 })
+
+test('the format command is optional, and cannot be empty', async () => {
+  expect((await loadConfig(tempDirectory())).config.format).toBeUndefined()
+  expect((await loadConfig(directoryWith('{"format":"npx prettier --write"}'))).config.format).toBe('npx prettier --write')
+  expect(loadConfig(directoryWith('{"format":""}'))).rejects.toThrow('format')
+})

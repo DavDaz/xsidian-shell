@@ -57,7 +57,7 @@ test('one run does the first task, resume does the rest: a commit each, nothing 
     const load = async () => []
     const project = await GitProject.open(root, load)
     const workspace = new GitWorkspace(project.root, load)
-    const shell = createShell(project.root, async () => true)
+    const shell = createShell(project.root, async () => 'once')
     return {
       project,
       planner: createStrandsRunner({ model: 'unused' }, project, planner),
@@ -131,7 +131,7 @@ test('resume reviews what was left in a risky task, and commits only what is app
     const load = async () => []
     const project = await GitProject.open(root, load)
     const workspace = new GitWorkspace(project.root, load)
-    const shell = createShell(project.root, async () => true)
+    const shell = createShell(project.root, async () => 'once')
     const result = await resumeLarge({
       project,
       planner: createStrandsRunner({ model: 'unused' }, project, worker),

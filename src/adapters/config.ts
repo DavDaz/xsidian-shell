@@ -15,6 +15,8 @@ const Config = z.strictObject({
   aws: z.strictObject({ region: text.optional(), profile: text.optional() }).prefault({}),
   models: z.strictObject({ triage: model, explore: model, plan: model, work: model, verify: model }).prefault({}),
   verify: z.array(text).default([]),
+  /** Run on the changed files before the checks. */
+  format: text.optional(),
   // Folders of coding tools: not part of the application, and they may hold private notes.
   exclude: z.array(text).default(['.agents', '.claude', '.engram', '.codegraph']),
   limits: z

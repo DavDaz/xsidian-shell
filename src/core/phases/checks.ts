@@ -8,7 +8,7 @@ export type Check = { command: string } & (
 )
 
 async function run(shell: Shell, command: string): Promise<Check> {
-  const result = await shell.run(command)
+  const result = await shell.run(command, { remember: command })
   if (!result.approved) return { command, status: 'declined' }
   if (result.exitCode === 0) return { command, status: 'passed' }
   return { command, status: 'failed', output: result.output }

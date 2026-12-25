@@ -37,3 +37,13 @@ test('after it, a failure that was there goes on and a new one ends the round', 
     { command: 'new', status: 'failed', output: 'out of new' },
   ])
 })
+
+test('each check can be remembered by its own text', async () => {
+  const remembered: (string | undefined)[] = []
+  const run: Shell = { run: async (_, options) => (remembered.push(options?.remember), { approved: false }) }
+
+  await baseline(run, ['a'])
+  await runChecks(run, ['b'])
+
+  expect(remembered).toEqual(['a', 'b'])
+})

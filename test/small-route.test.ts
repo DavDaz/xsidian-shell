@@ -19,7 +19,7 @@ test('a scripted worker writes a real file, an approved command checks it, and n
   const project = await GitProject.open(root, load)
   const workspace = new GitWorkspace(project.root, load)
   const asked: string[] = []
-  const shell = createShell(project.root, async (command) => (asked.push(command), true))
+  const shell = createShell(project.root, async (command) => (asked.push(command), 'once'))
   const create = { name: 'create_file', input: { path: 'b.ts', content: 'fresh\n' } }
   const report = { name: 'strands_structured_output', input: { done: true, summary: 'Added b', checks: ['test -f b.ts'] } }
   const model = new ScriptedModel((self) => (self.results.length > 0 ? report : create))

@@ -34,7 +34,7 @@ export interface FlowDependencies {
   explorer: AgentRunner
   limits: { triageTurns: number; exploreTurns: number; workTurns: number }
   /** What the small route writes with. */
-  writer: Pick<WorkDependencies, 'worker' | 'workspace' | 'shell' | 'verify' | 'retry' | 'verifier' | 'correct'> & {
+  writer: Pick<WorkDependencies, 'worker' | 'workspace' | 'shell' | 'verify' | 'format' | 'retry' | 'verifier' | 'correct'> & {
     /** Whether the person can be asked to approve commands. */
     interactive: boolean
     /** Shows what the configured commands did before anything was changed. */
@@ -108,7 +108,7 @@ export async function runFlow(dependencies: FlowDependencies, request: string): 
   }
 
   async function doSmall(observed: Triage, before?: Check[]): Promise<Outcome> {
-    const { worker, workspace, shell, verify, retry, verifier, correct } = writer
+    const { worker, workspace, shell, verify, format, retry, verifier, correct } = writer
     const input = { request, context, answers, explorations, triage: observed }
     const { tokens, ...outcome } = await work(
       {
@@ -117,6 +117,7 @@ export async function runFlow(dependencies: FlowDependencies, request: string): 
         workspace,
         shell,
         verify,
+        format,
         maxTurns: limits.workTurns,
         retry,
         // Counted from the outcome, which also has what a failed attempt spent.

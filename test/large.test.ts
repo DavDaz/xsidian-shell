@@ -666,3 +666,12 @@ test('with changes left in the tree there is nothing to compare with, so no chec
   expect(state.commands).toEqual(['make check'])
   expect(state.baselines).toEqual([])
 })
+
+test('the files of a task are formatted with the configured command', async () => {
+  const { start, state, dependencies } = setup({ verify: ['bun test'], files: ['src/a.ts'] })
+  dependencies.format = 'fmt'
+
+  await start()
+
+  expect(state.commands).toContain("fmt './src/a.ts'")
+})

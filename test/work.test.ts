@@ -31,9 +31,11 @@ function setup({
   reviews = [approval] as unknown[],
   corrects = true,
   before = undefined as Check[] | undefined,
+  format = undefined as string | undefined,
 } = {}) {
   const fake = fakeRunner(...replies)
   const commands: string[] = []
+  const remembered: (string | undefined)[] = []
   const attempts: number[] = []
   const offered: string[] = []
   const verifier = fakeRunner(...reviews)
@@ -50,12 +52,14 @@ function setup({
       checkpoint: async () => {},
     },
     shell: {
-      run: async (command) => {
+      run: async (command, options) => {
         commands.push(command)
+        remembered.push(options?.remember)
         return results[Math.min(commands.length, results.length) - 1]!
       },
     },
     verify,
+    format,
     maxTurns: 20,
     retry: async (check) => (offered.push(check.command), retries),
     onAttempt: (_, turns) => attempts.push(turns),
@@ -74,7 +78,7 @@ function setup({
   const asked = { context: 'NOTES', asked: 'Request:\nadd an alias', requirements: [{ id: 'R1', text: 'add an alias' }], risks: 'item 2' }
   const run = () => work(dependencies, smallBrief(input), { leftovers, expected: given, before, ...(review ? { review: asked } : {}) })
 
-  return { run, requests: fake.requests, reviews: verifier.requests, commands, attempts, offered, corrections, reviewed }
+  return { run, requests: fake.requests, reviews: verifier.requests, commands, remembered, attempts, offered, corrections, reviewed }
 }
 
 test('the worker writes, and a passing check verifies the change', async () => {
@@ -588,4 +592,143 @@ test('the reviewer knows which failures were there before', async () => {
 
   expect((await run()).status).toBe('unverified')
   expect(reviews[0]?.prompt).toContain('failed (already failed before the change): a')
+})
+
+const named = (output: string): CommandResult => ({ approved: true, exitCode: 1, output })
+
+test.each([
+  ['its path', 'FAIL api/test/app.e2e-spec.ts'],
+  ['its path under the root', '    at Object.<anonymous> (/repo/api/test/app.e2e-spec.ts:12:5)'],
+  ['the end of its path', '\u001b[31mFAIL\u001b[0m ./test/app.e2e-spec.ts:12'],
+])('a file the failed check names by %s goes to the next attempt', async (_, output) => {
+  const files = ['src/a.ts', 'api/test/app.e2e-spec.ts']
+  const { run, requests } = setup({ results: [named(output), passed], files, contents: { 'api/test/app.e2e-spec.ts': 'EXPECTED BODY' } })
+
+  await run()
+
+  expect(requests[0]?.prompt).not.toContain('EXPECTED BODY')
+  expect(requests[1]?.prompt).toContain('--- api/test/app.e2e-spec.ts ---\nEXPECTED BODY')
+  expect(requests[1]?.given).toContain('api/test/app.e2e-spec.ts')
+})
+
+test('a bare file name in the output does not pick a file in a folder', async () => {
+  const files = ['src/a.ts', 'api/package.json']
+  const { run, requests } = setup({ results: [named('see package.json'), passed], files, contents: { 'api/package.json': 'PACKAGE' } })
+
+  await run()
+
+  expect(requests[1]?.prompt).not.toContain('PACKAGE')
+})
+
+test('the failed check names 5 files at most', async () => {
+  const files = [1, 2, 3, 4, 5, 6].map((number) => `test/t${number}.ts`)
+  const { run, requests } = setup({ results: [named(files.join('\n')), passed], files })
+
+  await run()
+
+  expect(requests[1]?.given).toEqual(files.slice(0, 5))
+})
+
+test('the files of the failure are given before the expected ones, and what does not fit is named', async () => {
+  const contents = { 'test/big.ts': 'b'.repeat(70_000), 'test/named.ts': 'n'.repeat(50_000), 'src/a.ts': 'a'.repeat(20_000) }
+  const files = ['src/a.ts', 'test/big.ts', 'test/named.ts']
+  const { run, requests } = setup({ results: [named('test/big.ts test/named.ts'), passed], files, contents, given: ['src/a.ts'] })
+
+  await run()
+
+  expect(requests[0]?.unread).toEqual([])
+  expect(requests[1]?.given).toEqual(['test/named.ts'])
+  expect(requests[1]?.unread).toEqual(['test/big.ts', 'src/a.ts'])
+  expect(requests[1]?.prompt).toContain('do not fit here')
+  expect(requests[1]?.prompt).toContain('test/big.ts\nsrc/a.ts')
+})
+
+test('the changed files are formatted before the checks, under one approval', async () => {
+  const { run, commands, remembered, requests } = setup({ format: 'prettier --write', files: ['src/a.ts', 'src/b.ts'] })
+
+  const outcome = await run()
+
+  expect(commands).toEqual(["prettier --write './src/a.ts' './src/b.ts'", 'bun test'])
+  expect(remembered).toEqual(['format: prettier --write', 'bun test'])
+  expect(requests[0]?.instructions).toContain('Do not format')
+  expect(outcome.status).toBe('verified')
+  expect(outcome.format).toBeUndefined()
+})
+
+test('a file name cannot add to the format command', async () => {
+  const { run, commands } = setup({ format: 'fmt', files: ["-rf", "it's; rm x $(id).ts"] })
+
+  await run()
+
+  expect(commands[0]).toBe("fmt './-rf' './it'\\''s; rm x $(id).ts'")
+})
+
+test('a file that is gone or hidden is not formatted', async () => {
+  const { run, commands } = setup({ format: 'fmt', files: ['gone.ts', 'src/a.ts'], visible: ['src/a.ts'] })
+
+  await run()
+
+  expect(commands[0]).toBe("fmt './src/a.ts'")
+})
+
+test.each([
+  ['fails', failed, 'failed'],
+  ['is refused', { approved: false } as CommandResult, 'declined'],
+])('a format command that %s is told, and spends no attempt', async (_, result, status) => {
+  const { run, offered, requests } = setup({ format: 'fmt', results: [result, passed] })
+
+  const outcome = await run()
+
+  expect(outcome.status).toBe('verified')
+  expect(outcome.format).toMatchObject({ command: 'fmt', status })
+  expect(offered).toEqual([])
+  expect(requests).toHaveLength(1)
+})
+
+test('nothing is formatted when nothing changed, or without a command', async () => {
+  const unchanged = setup({ format: 'fmt', files: [] })
+  await unchanged.run()
+  expect(unchanged.commands).toEqual([])
+
+  const plain = setup()
+  await plain.run()
+  expect(plain.commands).toEqual(['bun test'])
+  expect(plain.requests[0]?.instructions).not.toContain('Do not format')
+})
+
+test('changes left in the tree are formatted before they are checked', async () => {
+  const { run, commands } = setup({ format: 'fmt', leftovers: 'check', verify: ['npm test'] })
+
+  await run()
+
+  expect(commands).toEqual(["fmt './src/a.ts'", 'npm test'])
+})
+
+test('tells apart the files that appeared while formatting', async () => {
+  const files = ['src/a.ts']
+  const outcome = await work(
+    {
+      verifier: { runner: fakeRunner().runner, maxTurns: 12 },
+      correct: async () => false,
+      onReview: () => {},
+      project: fakeProject(),
+      worker: fakeRunner(done).runner,
+      workspace: { changes: async () => [...files], create: async () => {}, edit: async () => {}, diff: async () => '', checkpoint: async () => {} },
+      shell: {
+        run: async (command) => {
+          if (command.startsWith('fmt ')) files.push('.formatter-cache')
+          return passed
+        },
+      },
+      verify: [],
+      format: 'fmt',
+      maxTurns: 20,
+      retry: async () => true,
+      onAttempt: () => {},
+    },
+    'brief',
+  )
+
+  expect(outcome.files).toEqual(['src/a.ts', '.formatter-cache'])
+  expect(outcome.checkFiles).toEqual(['.formatter-cache'])
 })

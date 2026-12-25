@@ -5,12 +5,12 @@ import { join } from 'node:path'
 import { createShell, outsidePaths } from '../src/adapters/shell.ts'
 import { tempDirectory } from './temp-repo.ts'
 
-const yes = async () => true
+const yes = async () => 'once' as const
 
 test('asks with the whole command and runs nothing when refused', async () => {
   const root = tempDirectory()
   const asked: string[] = []
-  const shell = createShell(root, async (command) => (asked.push(command), false))
+  const shell = createShell(root, async (command) => (asked.push(command), 'no'))
 
   expect(await shell.run('touch a && touch b')).toEqual({ approved: false })
   expect(asked).toEqual(['touch a && touch b'])
@@ -27,7 +27,7 @@ test('runs an approved command in the project and gives its exit code and output
 
 test('asks again for every run', async () => {
   let asked = 0
-  const shell = createShell(tempDirectory(), async () => (asked++, true))
+  const shell = createShell(tempDirectory(), async () => (asked++, 'once'))
 
   await shell.run('true')
   await shell.run('true')
@@ -55,6 +55,53 @@ test('kills the whole group when the time runs out, and says so', async () => {
   expect(result.approved && result.output).toContain('timed out')
   await Bun.sleep(1200)
   expect(existsSync(join(root, 'late'))).toBe(false)
+})
+
+test('a command approved for the run is not asked about again, and is said to run', async () => {
+  const asked: [string, boolean][] = []
+  const said: string[] = []
+  const shell = createShell(tempDirectory(), async (command, remembered) => (asked.push([command, remembered]), 'run'), {
+    onRemembered: (command) => said.push(command),
+  })
+
+  await shell.run('true', { remember: 'true' })
+  expect(said).toEqual([])
+  expect(await shell.run('true', { remember: 'true' })).toMatchObject({ approved: true, exitCode: 0 })
+
+  expect(asked).toEqual([['true', true]])
+  expect(said).toEqual(['true'])
+})
+
+test('one approval covers the commands remembered under the same text, and no other', async () => {
+  const asked: string[] = []
+  const shell = createShell(tempDirectory(), async (command) => (asked.push(command), 'run'))
+
+  await shell.run('echo a', { remember: 'echo' })
+  await shell.run('echo b', { remember: 'echo' })
+  await shell.run('echo c', { remember: 'other' })
+
+  expect(asked).toEqual(['echo a', 'echo c'])
+})
+
+test('a command with nothing to remember it by is asked about, whatever was approved', async () => {
+  const asked: [string, boolean][] = []
+  const shell = createShell(tempDirectory(), async (command, remembered) => (asked.push([command, remembered]), 'run'))
+
+  await shell.run('true', { remember: 'true' })
+  await shell.run('true')
+  await shell.run('true')
+
+  expect(asked).toEqual([['true', true], ['true', false], ['true', false]])
+})
+
+test('an approval for once is not remembered', async () => {
+  let asked = 0
+  const shell = createShell(tempDirectory(), async () => (asked++, 'once'))
+
+  await shell.run('true', { remember: 'true' })
+  await shell.run('true', { remember: 'true' })
+
+  expect(asked).toBe(2)
 })
 
 const ROOT = '/home/someone/project'

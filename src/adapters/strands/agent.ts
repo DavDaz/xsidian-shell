@@ -70,12 +70,18 @@ function bedrock({ model, region, profile }: ModelOptions): Model {
 
 const EDITING = new Set(['edit_files', 'create_file'])
 
+const READING_A_FILE = new Set(['read_file', 'search_code'])
+
+const plain = (path: unknown) => (typeof path === 'string' ? path.replace(/^(\.\/)+/, '') : undefined)
+
 /**
  * A model may keep reading until its turns run out. Once `writeBy` turns pass without
  * an attempt to edit, only editing is left. A failed attempt counts, so it can read again to fix it.
+ * The files in `unread` did not fit in the prompt, so they can be read for `writeBy` turns more.
  */
-function requireWriting(agent: Agent, tools: InvokableTool<never, unknown>[], writeBy: number): void {
+function requireWriting(agent: Agent, tools: InvokableTool<never, unknown>[], writeBy: number, unread: string[] = []): void {
   const names = new Set(tools.map((tool) => tool.name))
+  const missing = new Set(unread.map(plain))
   let turn = 0
   let tried = false
 
@@ -83,9 +89,10 @@ function requireWriting(agent: Agent, tools: InvokableTool<never, unknown>[], wr
     turn++
   })
   agent.addHook(BeforeToolCallEvent, (event) => {
-    const { name } = event.toolUse
+    const { name, input } = event.toolUse
+    const wanted = () => turn <= 2 * writeBy && READING_A_FILE.has(name) && missing.has(plain((input as { path?: unknown } | null)?.path))
     if (EDITING.has(name)) tried = true
-    else if (!tried && turn > writeBy && names.has(name)) event.cancel = 'Stop reading: make the change now with what you have.'
+    else if (!tried && turn > writeBy && names.has(name) && !wanted()) event.cancel = 'Stop reading: make the change now with what you have.'
   })
 }
 
@@ -164,7 +171,7 @@ export async function runAgent<T extends z.ZodType>(
     ...(request.access === 'write' ? { toolExecutor: 'sequential' as const } : {}),
   })
   // Before the last turns, whose refusal says more.
-  if (request.writeBy !== undefined) requireWriting(agent, tools, request.writeBy)
+  if (request.writeBy !== undefined) requireWriting(agent, tools, request.writeBy, request.unread)
   reserveLastTurns(agent, tools, request.maxTurns, request.schema)
   const names = new Set(tools.map((tool) => tool.name))
   agent.addHook(BeforeToolCallEvent, ({ toolUse: { name, input }, cancel }) => {

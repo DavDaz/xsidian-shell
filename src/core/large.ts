@@ -14,7 +14,7 @@ import { completeTask, nextTask, parseDocument, renderDocument, reviseDocument, 
 
 export type Decision = { kind: 'approve' } | { kind: 'change'; comment: string } | { kind: 'stop' }
 
-export interface LargeDependencies extends Pick<WorkDependencies, 'worker' | 'workspace' | 'shell' | 'verify' | 'retry' | 'verifier' | 'correct'> {
+export interface LargeDependencies extends Pick<WorkDependencies, 'worker' | 'workspace' | 'shell' | 'verify' | 'format' | 'retry' | 'verifier' | 'correct'> {
   project: Project
   planner: AgentRunner
   history: History
@@ -295,6 +295,7 @@ class Run {
         workspace,
         shell,
         verify: commands,
+        format: this.dependencies.format,
         maxTurns: limits.workTurns,
         retry,
         onAttempt: (tokens, turns, tools, ms) => onStep({ name: 'work', tokens, turns: [turns], tools, ms }),

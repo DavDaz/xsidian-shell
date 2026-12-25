@@ -3,14 +3,15 @@ import * as clack from '@clack/prompts'
 import type { Decision, LargeDependencies } from '../core/large.ts'
 import type { Question } from '../core/schemas.ts'
 import { blockers, clean, cleanLines, outputTail } from './report.ts'
-import { outsidePaths } from './shell.ts'
+import { outsidePaths, type Approval } from './shell.ts'
 
 export type Prompts = Pick<typeof clack, 'select' | 'text' | 'isCancel'>
 export type ApprovePrompts = Pick<typeof clack, 'confirm' | 'isCancel'>
+export type CommandPrompts = Pick<typeof clack, 'confirm' | 'select' | 'isCancel'>
 export type ReviewPrompts = Pick<typeof clack, 'select' | 'text' | 'isCancel'>
 
 /** Every character of a command must be seen, so control and invisible ones are escaped, not removed. */
-function visible(command: string): string {
+export function visible(command: string): string {
   return command.replace(/[^\P{C}\n\t]|[\p{Zl}\p{Zp}]/gu, (char) => `\\u{${char.codePointAt(0)!.toString(16)}}`)
 }
 
@@ -44,15 +45,31 @@ export function createAsk(
 export function createApprove(
   root: string,
   interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY),
-  prompts: ApprovePrompts = clack,
-): (command: string) => Promise<boolean> {
-  return async (command) => {
-    if (!interactive) return false
+  prompts: ApprovePrompts & Partial<CommandPrompts> = clack,
+): (command: string, remembered?: boolean) => Promise<Approval> {
+  return async (command, remembered = false) => {
+    if (!interactive) return 'no'
 
     const outside = outsidePaths(root, command)
     const warning = outside.length > 0 ? `\nWarning: it names paths outside the project: ${visible(outside.join(', '))}` : ''
-    const answer = await prompts.confirm({ message: `Run this command?\n${visible(command)}${warning}`, initialValue: false })
-    return !prompts.isCancel(answer) && answer === true
+    const message = `Run this command?\n${visible(command)}${warning}`
+
+    // One that leaves the project is asked about every time.
+    if (remembered && outside.length === 0) {
+      const choice = await prompts.select!<Approval>({
+        message,
+        options: [
+          { value: 'no', label: 'No' },
+          { value: 'once', label: 'Yes' },
+          { value: 'run', label: 'Yes, for the whole run', hint: 'not asked again until xsidian ends' },
+        ],
+        initialValue: 'no',
+      })
+      return prompts.isCancel(choice) ? 'no' : choice
+    }
+
+    const answer = await prompts.confirm({ message, initialValue: false })
+    return !prompts.isCancel(answer) && answer === true ? 'once' : 'no'
   }
 }
 

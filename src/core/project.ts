@@ -78,5 +78,6 @@ export type CommandResult = { approved: false } | { approved: true; exitCode: nu
 
 /** Runs shell commands in the project. Each one is shown to the person and needs their approval. */
 export interface Shell {
-  run(command: string): Promise<CommandResult>
+  /** `remember`: the person may approve every later run given the same text, until the program ends. */
+  run(command: string, options?: { remember?: string }): Promise<CommandResult>
 }

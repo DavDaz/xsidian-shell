@@ -74,8 +74,10 @@ A worker makes the change, then commands check it. It needs a terminal and a cle
 
 - Each file the worker reads or edits is shown as it happens, so you can stop a run that is getting nowhere with Ctrl-C.
 - Files are edited without asking. **Every command asks for your approval**, showing it in full. The default answer is no.
-- The checks are the `verify` commands of the configuration. Without them, the worker proposes up to 3. When one fails, xsidian shows the end of its output and asks before giving it to a new worker, 3 attempts in all. A worker that did not finish gets the same offer when a check fails; if it is declined, or no check fails, the change ends as incomplete.
-- With `verify` set, its commands also run **before** the worker, so you approve each one once more. One that already fails is not tried again and the worker is told not to chase it; the change then ends as not verified. If those commands leave files in the tree, xsidian stops before writing anything.
+- A check or the `format` command can also be approved for the whole run. That exact check is then not asked about again until xsidian ends, and each time it runs you see a line with it. The approval of `format` covers it with any list of files. The commands the worker asks to run are always asked about, and so is one that names a path outside the project.
+- With `format` set, the files that changed are given to it before the checks, without calling the model. If it fails or you refuse it, the report says so and the change goes on. A file that was not formatted before is formatted whole, so the diff can be larger.
+- The checks are the `verify` commands of the configuration. Without them, the worker proposes up to 3. When one fails, xsidian shows the end of its output and asks before giving it to a new worker, 3 attempts in all. The new worker is given the files that output names, up to 5. A worker that did not finish gets the same offer when a check fails; if it is declined, or no check fails, the change ends as incomplete.
+- With `verify` set, its commands also run **before** the worker, so you approve each one once more unless you approved it for the run. One that already fails is not tried again and the worker is told not to chase it; the change then ends as not verified. If those commands leave files in the tree, xsidian stops before writing anything.
 - It ends with the diff and one of: verified, not verified, nothing changed, rejected, failed or incomplete. The last three exit with code 1, as does a change that could not start.
 - It never commits or pushes. To drop a change, use Git (`git restore` and, for new files, `git clean`).
 
@@ -87,7 +89,7 @@ A large change touches two or more layers, such as a database and an API, or cou
 
 1. A planner reads a little and writes `odd/tasks/<feature>.md`: specs, tasks and a log, in the format of gentle-shell. Its header names the commands that check the change (`Tests:`): the `verify` commands, or else the ones the planner found in your project, end-to-end tests included. On your default branch, xsidian creates `feat/<feature>` first.
 2. You approve it, ask for a change, or leave it for later. You can edit the file before approving. Approving commits it.
-3. Before the first task the checks run on the untouched tree. If one already fails, xsidian asks whether to start anyway, so you can fix the environment before spending on the worker. Each task is done by a new worker, checked like a small change, and committed together with the updated document. Then xsidian asks whether to go on. The worker gets the files the task names with its first message, up to 60,000 characters in all, so it does not have to ask for them one by one. It is not handed them twice, and after 6 turns without trying to edit it can no longer read.
+3. Before the first task the checks run on the untouched tree. If one already fails, xsidian asks whether to start anyway, so you can fix the environment before spending on the worker. Each task is done by a new worker, checked like a small change, and committed together with the updated document. Then xsidian asks whether to go on. The worker gets the files the task names with its first message, up to 60,000 characters in all, so it does not have to ask for them one by one. It is not handed them twice, and after 6 turns without trying to edit it can no longer read, except the files that did not fit, for 6 turns more.
 
 ```bash
 xsidian resume            # the feature with pending tasks on this branch
@@ -130,6 +132,7 @@ A finding about a file that does not exist does not block. xsidian offers no way
     "verify": "global.amazon.ergo-1.0"
   },
   "verify": ["npm test"],
+  "format": "npx prettier --write --ignore-unknown",
   "exclude": [".agents", ".claude", ".engram", ".codegraph"],
   "limits": { "triageTurns": 4, "exploreTurns": 15, "planTurns": 8, "workTurns": 40, "verifyTurns": 12 }
 }
@@ -139,7 +142,8 @@ A finding about a file that does not exist does not block. xsidian offers no way
 |---|---|---|
 | `aws` | Region and profile | Your AWS environment |
 | `models` | Bedrock model ID for each step | `global.amazon.ergo-1.0` |
-| `verify` | Commands that check a change. Each run asks for approval | None: the worker proposes them on a small change, the planner on a large one |
+| `verify` | Commands that check a change. Each run asks for approval, unless approved for the run | None: the worker proposes them on a small change, the planner on a large one |
+| `format` | A command that takes file names, run on the changed files before the checks | None: nothing is formatted |
 | `exclude` | Folders or files xsidian never reads. A name matches at any depth; a value with `/` is a path from the root. It replaces the default list | `.agents`, `.claude`, `.engram`, `.codegraph` |
 | `limits` | Maximum model turns per agent | `triageTurns` 4, `exploreTurns` 15, `planTurns` 8, `workTurns` 40, `verifyTurns` 12 |
 
@@ -151,7 +155,7 @@ A terminal option wins over this file, which wins over the default. Never put cr
 - Files that may hold secrets (`.env*`, private keys, `.npmrc`, credential files) are never listed, searched or read, even when tracked. The rule goes by file name: it does not detect a secret written inside a source file.
 - **The code the agents read is sent to Amazon Bedrock.** Do not use xsidian on repositories where that is not allowed.
 - A change edits files without asking, only on a clean Git tree. It cannot write outside the project, through links, in `.git/`, or in files that are sensitive, excluded, ignored by Git or `xsidian.config.json`.
-- Every command asks for your approval. An approved command runs with your permissions and can do anything you can, including reading your credentials. When a command names a path outside the project, the question says so. It is a warning, not a barrier: a command can build a path in ways it does not see.
+- Every command asks for your approval, once or, for a check and `format`, for the whole run. **The worker can edit the scripts and tests an approved command runs**, so approving it for the run means you do not see it again before it runs what was edited. An approved command runs with your permissions and can do anything you can, including reading your credentials. When a command names a path outside the project, the question says so. It is a warning, not a barrier: a command can build a path in ways it does not see.
 - A large change commits on a branch other than the default one, without running Git hooks. xsidian never pushes.
 
 ## Roadmap

@@ -68,17 +68,17 @@ function fakeConfirm(reply: boolean | symbol) {
 test('approves a command only on an explicit yes, with no as the default', async () => {
   const { prompts, shown } = fakeConfirm(true)
 
-  expect(await createApprove('/repo', true, prompts)('npm test')).toBe(true)
+  expect(await createApprove('/repo', true, prompts)('npm test')).toBe('once')
   expect(shown[0].initialValue).toBe(false)
   expect(shown[0].message).toContain('npm test')
-  expect(await createApprove('/repo', true, fakeConfirm(false).prompts)('npm test')).toBe(false)
-  expect(await createApprove('/repo', true, fakeConfirm(cancelled).prompts)('npm test')).toBe(false)
+  expect(await createApprove('/repo', true, fakeConfirm(false).prompts)('npm test')).toBe('no')
+  expect(await createApprove('/repo', true, fakeConfirm(cancelled).prompts)('npm test')).toBe('no')
 })
 
 test('does not approve without a terminal', async () => {
   const { prompts, shown } = fakeConfirm(true)
 
-  expect(await createApprove('/repo', false, prompts)('rm x')).toBe(false)
+  expect(await createApprove('/repo', false, prompts)('rm x', true)).toBe('no')
   expect(shown).toEqual([])
 })
 
@@ -266,4 +266,34 @@ test('warns before a command that names paths outside the project', async () => 
 
   expect(shown[0].message).toBe('Run this command?\nls /tmp\nWarning: it names paths outside the project: /tmp')
   expect(shown[1].message).toBe('Run this command?\nls src')
+})
+
+function fakeApproval(choice: string | symbol) {
+  const shown: any[] = []
+  const prompts = {
+    select: async (options: object) => (shown.push(options), choice),
+    confirm: async (options: object) => (shown.push(options), true),
+    isCancel: (value: unknown) => value === cancelled,
+  } as unknown as ApprovePrompts
+
+  return { prompts, shown }
+}
+
+test('a check can be approved for the whole run, with no as the default', async () => {
+  const { prompts, shown } = fakeApproval('run')
+
+  expect(await createApprove('/repo', true, prompts)('npm test', true)).toBe('run')
+
+  expect(shown[0].initialValue).toBe('no')
+  expect(shown[0].message).toBe('Run this command?\nnpm test')
+  expect(shown[0].options.map((option: { value: string }) => option.value)).toEqual(['no', 'once', 'run'])
+  expect(await createApprove('/repo', true, fakeApproval(cancelled).prompts)('npm test', true)).toBe('no')
+})
+
+test('a command that names paths outside the project is never approved for the run', async () => {
+  const { prompts, shown } = fakeApproval('run')
+
+  expect(await createApprove('/repo', true, prompts)('ls /tmp', true)).toBe('once')
+
+  expect(shown[0].options).toBeUndefined()
 })

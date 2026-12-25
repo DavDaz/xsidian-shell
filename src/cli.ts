@@ -11,7 +11,7 @@ import { createStrandsRunner } from './adapters/strands/agent.ts'
 import { createShell } from './adapters/shell.ts'
 import { TaskDocuments } from './adapters/task-documents.ts'
 import { saveFindings } from './adapters/task-store.ts'
-import { createApprove, createAsk, createConfirm, createCorrect, createLeftovers, createRetry, createReview } from './adapters/terminal.ts'
+import { createApprove, createAsk, createConfirm, createCorrect, createLeftovers, createRetry, createReview, visible } from './adapters/terminal.ts'
 import { runDoctor } from './core/doctor.ts'
 import { AgentError, XsidianError } from './core/errors.ts'
 import { runFlow } from './core/flow.ts'
@@ -64,7 +64,9 @@ async function openRun(flags: ModelFlags) {
   const { config } = await loadConfig(project.root)
   const interactive = isInteractive()
   const workspace = new GitWorkspace(project.root, loadExclusions)
-  const shell = createShell(project.root, createApprove(project.root, interactive))
+  const shell = createShell(project.root, createApprove(project.root, interactive), {
+    onRemembered: (command) => console.log(`\nRunning, approved for this run: ${visible(command)}`),
+  })
   const runner = (phase: keyof Config['models']) => createStrandsRunner(resolveModel(config, flags, phase), project)
   const worker = createStrandsRunner(resolveModel(config, flags, 'work'), project, undefined, { workspace, shell }, (call) =>
     console.log(formatCall(call)),
@@ -91,6 +93,7 @@ async function openRun(flags: ModelFlags) {
     history: new GitHistory(project.root),
     documents: new TaskDocuments(project.root),
     verify: config.verify,
+    format: config.format,
     limits: config.limits,
     interactive,
     // The local date, as year-month-day.
@@ -124,7 +127,7 @@ async function request(text: string, flags: ModelFlags) {
       triager: runner('triage'),
       explorer: runner('explore'),
       limits: config.limits,
-      writer: { worker, workspace, shell, verify: config.verify, retry, verifier, correct, interactive, onBaseline },
+      writer: { worker, workspace, shell, verify: config.verify, format: config.format, retry, verifier, correct, interactive, onBaseline },
       ask: createAsk(),
       saveFindings: (findings) => saveFindings(project.root, findings),
       onStep,

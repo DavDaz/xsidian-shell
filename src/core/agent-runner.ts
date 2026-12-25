@@ -16,6 +16,8 @@ export interface AgentRequest<T extends z.ZodType> {
   writeBy?: number
   /** Files whose content is already in the prompt, so they are not read again. */
   given?: string[]
+  /** Files that did not fit in the prompt. They can be read for as many turns again after `writeBy`. */
+  unread?: string[]
 }
 
 export interface Tokens {

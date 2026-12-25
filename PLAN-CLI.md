@@ -383,8 +383,23 @@ Again the same day with a temporary PostgreSQL and `psycopg` for the checks (the
 Pending from this trial:
 
 - ~~A worker that does not finish is not tried again, even when a check says what is left.~~ Done on 2026-12-25 (branch `feat/retry-unfinished`): a failing check offers another attempt. Not tried with a real model.
-- The write deadline can leave a large file unread.
-- Every run of a check asks again: 47 approvals, most of them the same six commands.
+- ~~The write deadline can leave a large file unread.~~ Done on 2026-12-25, see below.
+- ~~Every run of a check asks again: 47 approvals, most of them the same six commands.~~ Done on 2026-12-25, see below.
+- ~~9 changed files fail the format check.~~ Done on 2026-12-25, see below.
+
+### After the trial (2026-12-25, branch `feat/trial-pending`)
+
+Not tried with a real model.
+
+- A new attempt is given the project files the failed check names (at most 5), before the files of the task. A file that does not fit in the first message is named, and can still be read for 6 turns after the write deadline. The reading budget is unchanged.
+- A check can be approved for the whole run, by its exact text. The worker's own commands are always asked about, and so is a command that names a path outside the project. The approval lives in memory only.
+- `format` in the configuration runs on the changed files, before the checks, under one approval. Each name is quoted and starts with `./`. A failure is reported and costs no attempt.
+
+Decided by David: approval per run rather than with the plan, and `format` in the configuration rather than proposed by the planner.
+
+Accepted risk: a check approved for the run may run scripts or tests the worker edited afterwards.
+
+Known limit: a file that was not formatted before is formatted whole.
 
 ## Resume a document in gentle-shell
 
@@ -482,6 +497,7 @@ Not used for now: Abstract Factory, Builder, Prototype and Singleton.
   "aws": { "region": "us-east-2", "profile": "default" },
   "models": { "triage": "…", "explore": "…", "plan": "…", "work": "…", "verify": "…" },
   "verify": ["npm test"],
+  "format": "npx prettier --write --ignore-unknown",
   "exclude": [".agents", ".claude", ".engram", ".codegraph"],
   "limits": { "triageTurns": 4, "exploreTurns": 15, "planTurns": 8, "workTurns": 40 }
 }
@@ -512,7 +528,7 @@ odd/tasks/<feature>.md       large work only, committed
 
 ## Strands and Bun notes
 
-- **Without configured approvals, every tool runs.** xsidian does not use `HumanInTheLoop`: `adapters/shell.ts` is the only way to run a command and it asks first. The question must show the full command, because an approved command can leave the project.
+- **Without configured approvals, every tool runs.** xsidian does not use `HumanInTheLoop`: `adapters/shell.ts` is the only way to run a command. It asks first, unless that check or the `format` command was approved for the run. The question must show the full command, because an approved command can leave the project.
 - Strands runs the tools of a turn in parallel by default. The worker runs them in sequence.
 - The whole conversation is sent again on each turn, so reading is bounded per agent, and the last 2 turns are kept for the answer.
 - Reaching a limit without an answer counts as a failure, and its tokens are still counted.

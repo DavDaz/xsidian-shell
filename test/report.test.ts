@@ -377,3 +377,19 @@ test('a failure that was there before is told apart, and is why the change is no
   expect(report).toContain('- already failed before: a\nBOOM')
   expect(report).toContain('Not verified: a check already failed before the change.')
 })
+
+test('a format command that did not pass is told, with what it printed', () => {
+  const report = formatTask(
+    { ...task, id: 'T1', title: 'Add the table', status: 'pending' },
+    {
+      status: 'verified',
+      summary: 'Added it',
+      checks: [{ command: 'bun test', status: 'passed' }],
+      files: ['a.ts'],
+      diff: '',
+      format: { command: 'prettier --write', status: 'failed', output: 'No parser' },
+    },
+  )
+
+  expect(report).toContain('Not formatted:\n- failed: prettier --write\nNo parser')
+})

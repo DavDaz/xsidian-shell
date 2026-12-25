@@ -154,6 +154,7 @@ function worked(work: Outcome, decided: string[] = []): string[] {
     ...(work.summary ? [cleanLines(work.summary)] : []),
     ...decided,
     ...(work.checks.length > 0 ? [work.checks.map(checked).join('\n')] : []),
+    ...(work.format ? [`Not formatted:\n${checked(work.format)}`] : []),
     ...(work.review ? [reviewed(work.review)] : []),
     verdict(work),
     ...(work.diff ? [`Diff:\n${cleanLines(work.diff.trimEnd())}`] : []),

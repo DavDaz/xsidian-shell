@@ -270,3 +270,14 @@ test('a small change does not start when the commands leave files', async () => 
   expect(result.blocked).toContain('report.xml')
   expect(worker.requests).toHaveLength(0)
 })
+
+test('a small change is formatted with the configured command', async () => {
+  const { dependencies } = setup([triageData()])
+  const commands: string[] = []
+  dependencies.writer.format = 'fmt'
+  dependencies.writer.shell = { run: async (command) => (commands.push(command), { approved: true, exitCode: 0, output: '' }) }
+
+  await runFlow(dependencies, 'add an alias')
+
+  expect(commands[0]).toStartWith('fmt ')
+})
