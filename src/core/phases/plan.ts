@@ -39,9 +39,11 @@ export interface PlanBriefInput {
   files: string[]
   /** Files that list numbered ones, from `sequenceLists`. */
   sequences?: string
+  /** Commands the notes run test files with, from `documentedTests`. */
+  documented?: string
 }
 
-export function planBrief({ request, context, answers, explorations, triage, files, sequences }: PlanBriefInput): string {
+export function planBrief({ request, context, answers, explorations, triage, files, sequences, documented }: PlanBriefInput): string {
   const answered = listAnswers(answers)
 
   return [
@@ -54,6 +56,7 @@ export function planBrief({ request, context, answers, explorations, triage, fil
     triage.risks.length > 0 && `High risks seen:\n${triage.risks.map(({ item, reason }) => `item ${item} (${reason})`).join('\n')}`,
     projectFiles(files),
     sequences,
+    documented,
   ]
     .filter(Boolean)
     .join('\n\n')
@@ -65,14 +68,16 @@ export function revisionBrief({
   comment,
   files,
   sequences,
+  documented,
 }: {
   context: string
   document: string
   comment: string
   files: string[]
   sequences?: string
+  documented?: string
 }): string {
-  return [context, `The plan so far, as a document:\n${document}`, `The person asked for this change to the plan:\n${comment}`, projectFiles(files), sequences]
+  return [context, `The plan so far, as a document:\n${document}`, `The person asked for this change to the plan:\n${comment}`, projectFiles(files), sequences, documented]
     .filter(Boolean)
     .join('\n\n')
 }

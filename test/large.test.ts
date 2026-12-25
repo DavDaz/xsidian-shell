@@ -196,6 +196,16 @@ test('the planner is given the files that list numbered ones, also when the plan
   for (const request of planner.requests) expect(request.prompt).toContain('(last: 002_b.sql): test/setup.ts')
 })
 
+test('the planner is given the commands the notes run test files with, also when the plan is revised', async () => {
+  const { dependencies, start, planner } = setup({ decisions: [{ kind: 'change', comment: 'one task' }, { kind: 'stop' }] })
+  dependencies.project = fakeProject(['db/README.md', 'db/tests/verify.py'], { 'db/README.md': '```bash\npython3 db/tests/verify.py\n```' })
+
+  await start()
+
+  expect(planner.requests).toHaveLength(2)
+  for (const request of planner.requests) expect(request.prompt).toContain('- python3 db/tests/verify.py')
+})
+
 test('the plan step says which tools it used', async () => {
   const { dependencies, start } = setup({ decisions: [{ kind: 'stop' }] })
   const { planner } = dependencies

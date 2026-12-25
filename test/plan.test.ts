@@ -23,6 +23,7 @@ test('plans with read access and a bounded reading budget', async () => {
     triage: triageData({ summary: 'SUMMARY' }),
     files: ['src/a.ts'],
     sequences: 'SEQUENCES',
+    documented: 'DOCUMENTED',
   })
 
   const response = await plan(runner, brief, 8)
@@ -35,13 +36,13 @@ test('plans with read access and a bounded reading budget', async () => {
   expect(requests[0]?.instructions).toContain('including end-to-end tests')
   expect(requests[0]?.instructions).toContain('no made-up variables or credentials')
   expect(requests[0]).toMatchObject({ access: 'read', maxTurns: 8, readBudget: 80_000 - brief.length })
-  for (const part of ['add a budgets screen', 'NOTES', 'CSV', 'SUMMARY', 'src/a.ts', 'SEQUENCES']) expect(requests[0]?.prompt).toContain(part)
+  for (const part of ['add a budgets screen', 'NOTES', 'CSV', 'SUMMARY', 'src/a.ts', 'SEQUENCES', 'DOCUMENTED']) expect(requests[0]?.prompt).toContain(part)
 })
 
 test('a revision is planned from the document and the comment', () => {
-  const brief = revisionBrief({ context: 'NOTES', document: '# Doc', comment: 'one task only', files: [], sequences: 'SEQUENCES' })
+  const brief = revisionBrief({ context: 'NOTES', document: '# Doc', comment: 'one task only', files: [], sequences: 'SEQUENCES', documented: 'DOCUMENTED' })
 
-  for (const part of ['NOTES', '# Doc', 'one task only', 'SEQUENCES']) expect(brief).toContain(part)
+  for (const part of ['NOTES', '# Doc', 'one task only', 'SEQUENCES', 'DOCUMENTED']) expect(brief).toContain(part)
 })
 
 test('a task brief carries the document and names the task alone', () => {

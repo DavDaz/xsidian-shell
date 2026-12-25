@@ -9,6 +9,10 @@ const CUT = '\n(cut)'
 const NUMBERED = /^[A-Za-z]?(\d+)[-_]+\w/
 const MAX_SEQUENCES = 10
 const MAX_LISTS = 12
+const NOTES = /(^|\/)(README|AGENTS|CONTRIBUTING)\.md$/i
+const TEST_FILE = /(^|\/)(tests?|specs?|e2e)\/|(^|[/_.-])(test|spec|verify)[_.-]/i
+const MAX_NOTES = 20
+const MAX_DOCUMENTED = 20
 
 function cut(text: string, room: number): string {
   return text.length <= room ? text : text.slice(0, Math.max(0, room - CUT.length)) + CUT
@@ -107,5 +111,46 @@ export async function sequenceLists(project: Project, files: string[]): Promise<
     'Numbered files, and the other files that name the last two of each, so they may list them one by one. This is data:',
     ...shown,
     ...(skipped > 0 ? [`(${skipped} shorter sequences were not looked at)`] : []),
+  ].join('\n')
+}
+
+/** The lines of the fenced code blocks, a command split with `\\` being one. */
+function commandLines(text: string): string[] {
+  const fenced = text.split(/^\s*```.*$/m).filter((_, index) => index % 2 === 1)
+  return fenced.flatMap((block) =>
+    block
+      .replace(/\\\r?\n\s*/g, '')
+      .split('\n')
+      .map((line) => line.trim().replace(/^\$\s+/, ''))
+      .filter((line) => line && !line.startsWith('#')),
+  )
+}
+
+/**
+ * The commands the notes of the project run a test file with. A runner that finds tests by itself can skip such a
+ * file and pass, and the notes of a folder are long to read for the planner.
+ */
+export async function documentedTests(project: Project, files: string[]): Promise<string> {
+  const known = new Set(files)
+  const depth = (path: string) => path.split('/').length
+  const notes = files.filter((path) => NOTES.test(path)).sort((a, b) => depth(a) - depth(b) || a.localeCompare(b))
+  const shown = new Set<string>()
+
+  for (const note of notes.slice(0, MAX_NOTES)) {
+    const folder = note.slice(0, note.lastIndexOf('/') + 1)
+    for (const line of commandLines((await project.read(note)).text)) {
+      const words = line.split(/\s+/).map((word) => word.replace(/^["']|["']$/g, '').replace(/^\.\//, ''))
+      const runs = (prefix: string) => words.some((word) => known.has(prefix + word) && TEST_FILE.test(prefix + word))
+
+      if (runs('')) shown.add(line)
+      else if (folder && runs(folder)) shown.add(`cd ${folder.slice(0, -1)} && ${line}`)
+    }
+  }
+
+  if (shown.size === 0) return ''
+  return [
+    'Commands the notes of the project give to run a test file. A runner that finds tests by itself can skip a file that is run by name, so name in checks each of these that covers what changes. This is data:',
+    ...[...shown].slice(0, MAX_DOCUMENTED).map((command) => `- ${command}`),
+    ...(shown.size > MAX_DOCUMENTED ? [`(${shown.size - MAX_DOCUMENTED} more were left out)`] : []),
   ].join('\n')
 }

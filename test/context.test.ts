@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { outline, projectContext, sequenceLists } from '../src/core/context.ts'
+import { documentedTests, outline, projectContext, sequenceLists } from '../src/core/context.ts'
 import { fakeProject } from './fake-project.ts'
 
 test('gives every file name when they fit', () => {
@@ -108,4 +108,39 @@ test('bounds the files of a sequence and the sequences looked at, and says so', 
   expect(shown).toContain('and 8 more')
 
   expect(await lists({ 'all.md': '1_a 2_b' }, folders)).toContain('20 shorter sequences were not looked at')
+})
+
+const documented = (contents: Record<string, string>, extra: string[] = []) => {
+  const files = [...new Set([...Object.keys(contents), ...extra])]
+  return documentedTests(fakeProject(files, contents), files)
+}
+const fence = (...lines: string[]) => ['```bash', ...lines, '```'].join('\n')
+
+test('gives the commands the notes of any folder run a test file with', async () => {
+  const shown = await documented({ 'db/README.md': fence('# Python harness.', '$ python3 db/tests/verify.py') }, ['db/tests/verify.py'])
+
+  expect(shown).toContain('- python3 db/tests/verify.py')
+  expect(shown).toContain('data')
+  expect(shown).not.toContain('Python harness')
+})
+
+test('a command for the folder of its notes is given to run from the root', async () => {
+  const shown = await documented({ 'db/README.md': fence('python3 tests/verify.py') }, ['db/tests/verify.py'])
+
+  expect(shown).toContain('- cd db && python3 tests/verify.py')
+})
+
+test('a command split over lines is one command', async () => {
+  const shown = await documented({ 'README.md': fence('python3 \\', '  tests/verify.py') }, ['tests/verify.py'])
+
+  expect(shown).toContain('- python3 tests/verify.py')
+})
+
+test('leaves out text, other commands and files the project does not have', async () => {
+  const notes = [
+    'Run `python3 tests/verify.py` in prose.',
+    fence('git diff --check', 'psql -f /sql/tests/verify.sql', 'python3 tests/gone.py', 'node src/server.js'),
+  ].join('\n')
+
+  expect(await documented({ 'README.md': notes, 'docs/guide.md': fence('python3 tests/verify.py') }, ['tests/verify.py', 'src/server.js'])).toBe('')
 })

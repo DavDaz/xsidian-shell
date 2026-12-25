@@ -413,6 +413,16 @@ Trial (2026-12-25, Ergo, the large request, one run on a clean copy of 7f680ba p
 - T1 to T3 were left unverified by the old lint failure and were committed by answering yes.
 - Who approved and scored is Claude, as in the comparison.
 
+### Documented test commands (2026-12-25, branch `feat/documented-checks`)
+
+Cause: the planner named a discovery command for the database tests, which runs nothing of `database/tests/verify.py`, so the check passed while the file failed. The real command is in `database/README.md`, which the planner was not given.
+
+Changed: the code looks in the fenced blocks of every `README.md`, `AGENTS.md` and `CONTRIBUTING.md` for commands that name a test file of the project, and gives them to the planner as data.
+
+Known limits: the planner still chooses, a command may use a tool that is not installed (the run before the change shows it), and a check that passes without running a file is still not noticed.
+
+Tried with Ergo (2026-12-25, plan only, answered "Not now", `~/Work/xsidian-compare/checks-documented`, ~0.16 USD): the plan named `verify.py`, `verify_households.py` and `verify_subscriptions.py` as the README writes them, with `.venv/bin/python`. That copy has no `.venv`, so there they would fail before the change, and a new failure inside them would not be told apart. The tasks were not run.
+
 ## Resume a document in gentle-shell
 
 `gentle-shell` runs apart from Pi, in `~/.gentle-shell`, and uses the AWS credentials of the terminal.
