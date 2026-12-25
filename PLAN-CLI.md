@@ -353,7 +353,22 @@ Changed:
 
 Decided: not to set the changes aside to run a check again after it fails, which would move uncommitted work.
 
-Known limits: a new failure inside a check that was already failing is not told apart, and the warning does not see a path a command builds. Not tried with a real model.
+Known limits: a new failure inside a check that was already failing is not told apart, and the warning does not see a path a command builds. Seen in the trial below.
+
+Trial (2026-12-25, Ergo, the large request of the comparison, one run on a clean copy of 7f680ba, `~/Work/xsidian-compare/checks-large`), scored as before:
+
+| Test | Requirements met | Cost (USD) | Approvals / rescues |
+|---|---|---|---|
+| large, xsidian | 11 of 12 (L11 unmet); 4 of 4 tasks committed | 1.41 (plan 0.084, tasks 1.32) | 43 / 0 |
+
+- The plan named the database, API, e2e and frontend checks. The hidden tests passed (7 of 7), and so did the api tests and build, the frontend tests, check and build, and `verify.py` with a database.
+- The verifier found a real bug: a note of 280 characters outside the BMP was saved and then failed with a 500. One correction fixed it. A retry fixed a type error of the frontend check. No workaround or new dependency was added.
+- L11: 5 of 205 e2e tests fail in `api/test/app.e2e-spec.ts`, which no task named. Without a PostgreSQL, 201 already failed before the change, so the new failures were hidden inside that check. Naming the e2e tests is not enough if they cannot run.
+- Every task was left unverified by the two old failures (`psycopg` and the database were missing) and was committed by answering yes.
+- 6 changed files fail the format check, and `pnpm run build` of the api runs its tests again.
+- Who approved and scored is Claude, as in the comparison.
+
+Pending: run it with a PostgreSQL available from the start, to see whether the worker finds and fixes those e2e failures.
 
 ## Resume a document in gentle-shell
 
