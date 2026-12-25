@@ -389,8 +389,6 @@ Pending from this trial:
 
 ### After the trial (2026-12-25, branch `feat/trial-pending`)
 
-Not tried with a real model.
-
 - A new attempt is given the project files the failed check names (at most 5), before the files of the task. A file that does not fit in the first message is named, and can still be read for 6 turns after the write deadline. The reading budget is unchanged.
 - A check can be approved for the whole run, by its exact text. The worker's own commands are always asked about, and so is a command that names a path outside the project. The approval lives in memory only.
 - `format` in the configuration runs on the changed files, before the checks, under one approval. Each name is quoted and starts with `./`. A failure is reported and costs no attempt.
@@ -400,6 +398,20 @@ Decided by David: approval per run rather than with the plan, and `format` in th
 Accepted risk: a check approved for the run may run scripts or tests the worker edited afterwards.
 
 Known limit: a file that was not formatted before is formatted whole.
+
+Trial (2026-12-25, Ergo, the large request, one run on a clean copy of 7f680ba plus the `format` configuration, with the temporary PostgreSQL, `~/Work/xsidian-compare/checks-format`), scored as before:
+
+| Test | Requirements met | Cost (USD) | Approved / refused / rescues |
+|---|---|---|---|
+| large, xsidian | 11 of 12 (L11 unmet); 4 of 4 tasks committed | 1.55 | 13 / 0 / 0 |
+
+- Approvals: the 7 checks and `format` once each for the run, and 5 read-only `git` commands of the first worker. The last trial had 47.
+- `format` left every file it covers formatted. It also formatted `frontend/README.md`, so the lint that failed before the change passes after it. The api and database Markdown files are outside it and were unformatted before.
+- Three failed checks were offered to the worker and all three were fixed. No worker ran out of turns, so the retry of an unfinished worker is still not tried with a real model.
+- The hidden tests passed (7 of 7), the e2e 206 of 206, and the api and frontend tests, check and build.
+- L11: `database/tests/verify.py` fails with a foreign key error in the note test the worker added. The plan named `python3 -m unittest discover -p 'verify*.py'` as the database check, which imports `verify.py` and runs nothing of it, so the check passed. `database/README.md` gives the real command. A check that passes without running a file is not noticed.
+- T1 to T3 were left unverified by the old lint failure and were committed by answering yes.
+- Who approved and scored is Claude, as in the comparison.
 
 ## Resume a document in gentle-shell
 
