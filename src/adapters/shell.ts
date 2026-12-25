@@ -1,5 +1,8 @@
 // The only module that runs commands, and it never does without an approval.
 import { spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { resolve, sep } from 'node:path'
 import type { CommandResult, Shell } from '../core/project.ts'
 
 const TIMEOUT_MS = 5 * 60 * 1000
@@ -7,6 +10,41 @@ const MAX_OUTPUT = 10_000
 const CUT = '(cut: start not shown)\n'
 
 export type Approve = (command: string) => Promise<boolean>
+
+/** What ends a word of a command, roughly: enough to find the paths in it. */
+const SEPARATORS = /[\s;|&<>()="'`]+/
+const OWN_HOME = /^(~|\$HOME|\$\{HOME\})(?=\/|$)/
+const OTHER_HOME = /^~[a-z_][\w-]*(\/|$)/i
+const DEVICES = new Set(['/dev/null', '/dev/stdin', '/dev/stdout', '/dev/stderr'])
+
+/**
+ * The paths a command names that are outside the project, as written. It only warns the
+ * person: a command can build a path in ways this does not see.
+ */
+export function outsidePaths(root: string, command: string): string[] {
+  const found = new Set<string>()
+  const outside = (path: string) => path !== root && !path.startsWith(`${root}${sep}`)
+  const words = command.split(SEPARATORS).filter(Boolean)
+  /** Where a relative path starts from, after a `cd`. */
+  let folder = root
+
+  for (const [index, word] of words.entries()) {
+    if (word.includes('://')) continue
+    const home = OWN_HOME.exec(word)?.[0]
+    const expanded = home ? `${homedir()}${word.slice(home.length)}` : word
+    const path = resolve(folder, expanded)
+    if (words[index - 1] === 'cd' && !expanded.includes('$')) folder = path
+
+    if (OTHER_HOME.test(word)) found.add(word)
+    else if (expanded.startsWith('/')) {
+      // A `sed` or `awk` pattern starts like a path, so its first folder has to exist. `//` is a comment.
+      const first = `/${expanded.split('/')[1]}`
+      if (!/^\/{2,}$/.test(expanded) && existsSync(first) && !DEVICES.has(path) && outside(path)) found.add(word)
+    } else if (expanded.split('/').includes('..') && outside(path)) found.add(word)
+  }
+
+  return [...found]
+}
 
 export function createShell(
   root: string,

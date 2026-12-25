@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test'
 import { existsSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { createShell } from '../src/adapters/shell.ts'
+import { createShell, outsidePaths } from '../src/adapters/shell.ts'
 import { tempDirectory } from './temp-repo.ts'
 
 const yes = async () => true
@@ -54,4 +55,39 @@ test('kills the whole group when the time runs out, and says so', async () => {
   expect(result.approved && result.output).toContain('timed out')
   await Bun.sleep(1200)
   expect(existsSync(join(root, 'late'))).toBe(false)
+})
+
+const ROOT = '/home/someone/project'
+
+test.each([
+  ['find / -name "psycopg*" -maxdepth 6 2>/dev/null', ['/']],
+  ['ls -la /home/ec2-user/eval; find /home/ec2-user/compare', ['/home/ec2-user/eval', '/home/ec2-user/compare']],
+  ['cd /home/ec2-user/other 2>/dev/null', ['/home/ec2-user/other']],
+  ['pnpm test > /tmp/out.txt', ['/tmp/out.txt']],
+  ['cp --target-directory=/tmp a', ['/tmp']],
+  ['cat ../secret', ['../secret']],
+  ['cd api && cat ../../x', ['../../x']],
+  ['cat ~/notes "$HOME/a" ${HOME}/b', ['~/notes', '$HOME/a', '${HOME}/b']],
+  ['ls ~root', ['~root']],
+  ['cat /tmp/a /tmp/a', ['/tmp/a']],
+])('warns about %p', (command, paths) => {
+  expect(outsidePaths(ROOT, command)).toEqual(paths)
+})
+
+test.each([
+  'cd api && pnpm test --runInBand',
+  'DATABASE_URL=postgresql://user:pass@host/database python3 database/tests/verify.py',
+  'curl http://localhost:3000/api',
+  `cat ${ROOT}/a src/b ./c .`,
+  'cd api && cat ../README.md',
+  'sed -n "/pattern/p" a',
+  'git log main..feature/x HEAD~3..HEAD',
+  'echo hi 2>/dev/null >/dev/stderr',
+  "node -e '// a comment'",
+])('says nothing about %p', (command) => {
+  expect(outsidePaths(ROOT, command)).toEqual([])
+})
+
+test('a path under the home folder is fine when the project holds it', () => {
+  expect(outsidePaths(join(homedir(), 'work'), 'cat ~/work/a $HOME/work/b')).toEqual([])
 })

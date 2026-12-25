@@ -3,6 +3,7 @@ import * as clack from '@clack/prompts'
 import type { Decision, LargeDependencies } from '../core/large.ts'
 import type { Question } from '../core/schemas.ts'
 import { blockers, clean, cleanLines, outputTail } from './report.ts'
+import { outsidePaths } from './shell.ts'
 
 export type Prompts = Pick<typeof clack, 'select' | 'text' | 'isCancel'>
 export type ApprovePrompts = Pick<typeof clack, 'confirm' | 'isCancel'>
@@ -41,13 +42,16 @@ export function createAsk(
 
 /** Says no when nobody can be asked. The default answer is always no. */
 export function createApprove(
+  root: string,
   interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY),
   prompts: ApprovePrompts = clack,
 ): (command: string) => Promise<boolean> {
   return async (command) => {
     if (!interactive) return false
 
-    const answer = await prompts.confirm({ message: `Run this command?\n${visible(command)}`, initialValue: false })
+    const outside = outsidePaths(root, command)
+    const warning = outside.length > 0 ? `\nWarning: it names paths outside the project: ${visible(outside.join(', '))}` : ''
+    const answer = await prompts.confirm({ message: `Run this command?\n${visible(command)}${warning}`, initialValue: false })
     return !prompts.isCancel(answer) && answer === true
   }
 }
@@ -96,10 +100,8 @@ export function createReview(
 export function createLeftovers(
   interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY),
   prompts: Pick<ReviewPrompts, 'select' | 'isCancel'> = clack,
-  /** Whether there are commands to check the files with. */
-  checks = true,
 ): LargeDependencies['leftovers'] {
-  return async (task, files, reviewed) => {
+  return async (task, files, reviewed, checks) => {
     if (!interactive) return 'stop'
 
     const listed = files.map((file) => `- ${clean(file)}`).join('\n')

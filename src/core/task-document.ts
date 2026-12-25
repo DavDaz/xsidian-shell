@@ -20,6 +20,8 @@ export interface TaskDocument {
   /** Undefined when the header names none. */
   branch?: string
   risk?: string
+  /** The commands of the header, which check every task. Empty when it names none in this form. */
+  tests: string[]
   specs: { id: string; text: string }[]
   tasks: Task[]
 }
@@ -28,7 +30,7 @@ export interface DocumentInput {
   plan: Plan
   branch: string
   request: string
-  /** Commands of the configuration. */
+  /** Commands of the configuration. Without them, the checks of the plan are written. */
   tests: string[]
   risks: Triage['risks']
   decisions: { question: string; answer: string }[]
@@ -63,6 +65,14 @@ function sentence(text: string): string {
   return /[.!?]$/.test(one) ? one : `${one}.`
 }
 
+const HEADER = /^(Branch `[^`]+`\. Delivery: one commit per task, never pushed\. Tests: )(none configured|`[^`]+`(?:, `[^`]+`)*)\.$/
+
+/** The commands of the header. A check of the plan that it would change is left out. */
+function testRunner(configured: string[], planned: string[]): string {
+  const commands = configured.length > 0 ? configured.map(code) : planned.filter((command) => command === code(command))
+  return commands.length > 0 ? commands.map((command) => `\`${command}\``).join(', ') : 'none configured'
+}
+
 const asItems = (risks: number[]) => [...new Set(risks)].sort().map((item) => `item ${item}`).join(', ')
 
 /** The risk numbers a text names. */
@@ -93,7 +103,7 @@ function specsAndTasks({ specs, tasks }: Plan): string {
 }
 
 export function renderDocument({ plan, branch, request, tests, risks, decisions, date }: DocumentInput): string {
-  const runner = tests.length > 0 ? tests.map((command) => `\`${code(command)}\``).join(', ') : 'none configured'
+  const runner = testRunner(tests, plan.checks)
   const risk = risks.map(({ item, reason }) => `item ${item} (${line(reason)})`).join(', ') || 'none'
   const decided = decisions.map(({ question, answer }) => `${line(question)} ${line(answer)}`).join('; ')
 
@@ -110,6 +120,12 @@ export function renderDocument({ plan, branch, request, tests, risks, decisions,
     `- L1 (${date}, original request): "${request.replace(/\r?\n/g, '\n  ')}"`,
     ...(decided ? [`- L2 (${date}, decisions): ${decided}`] : []),
   ].join('\n')}\n`
+}
+
+/** Where the first section starts. */
+function headerEnd(lines: string[]): number {
+  const found = lines.findIndex((text) => text.startsWith('## '))
+  return found === -1 ? lines.length : found
 }
 
 /** The lines of one `## ` section: where it starts, and where the next one does. */
@@ -156,7 +172,11 @@ export function parseDocument(text: string): TaskDocument {
     return id ? [{ id, text: spec! }] : []
   })
 
+  const header = lines.slice(0, headerEnd(lines))
+  const runner = header.flatMap((entry) => HEADER.exec(entry)?.[2] ?? [])[0] ?? ''
+
   return {
+    tests: [...runner.matchAll(/`([^`]+)`/g)].map((match) => match[1]!),
     specs,
     branch: /^Branch `([^`]+)`/m.exec(text)?.[1],
     risk: /^Risk: (.*)$/m.exec(text)?.[1],
@@ -203,9 +223,12 @@ export function completeTask(text: string, id: string, entry: string, date: stri
   return appendLog(marked, id, entry, date)
 }
 
-/** Puts a new plan in place of the specs and tasks, and records what asked for it. */
-export function reviseDocument(text: string, plan: Plan, comment: string, date: string): string {
+/** Puts a new plan in place of the specs, tasks and checks, and records what asked for it. */
+export function reviseDocument(text: string, plan: Plan, comment: string, date: string, configured: string[] = []): string {
+  const runner = testRunner(configured, plan.checks)
   const lines = text.split('\n')
+  const header = headerEnd(lines)
+  for (let index = 0; index < header; index++) lines[index] = lines[index]!.replace(HEADER, (_, before) => `${before}${runner}.`)
   const specs = section(lines, 'Specs')
   const tasks = section(lines, 'Tasks')
   if (!specs || !tasks || tasks.start < specs.start) throw new XsidianError('The document needs ## Specs before ## Tasks to be changed.')

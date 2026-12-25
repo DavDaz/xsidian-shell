@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { formatCall, formatLarge, formatReport, formatSpent, formatStep, formatTask, formatTokens } from '../src/adapters/report.ts'
+import { formatBaseline, formatCall, formatLarge, formatReport, formatSpent, formatStep, formatTask, formatTokens } from '../src/adapters/report.ts'
 import type { FlowResult } from '../src/core/flow.ts'
 import { FAKE_TOKENS } from './fake-runner.ts'
 import { triageData } from './triage-data.ts'
@@ -360,4 +360,20 @@ test('says what a failed step spent, with its turns and tools', () => {
 
   expect(formatSpent(error)).toBe(`Spent by the failed step: ${formatTokens(FAKE_TOKENS)}, turns: 4, tools: read_file 3, 7s`)
   expect(formatSpent({ tokens: FAKE_TOKENS, turns: 0 })).toBe(`Spent by the failed step: ${formatTokens(FAKE_TOKENS)}`)
+})
+
+const oldFailure = { command: 'a', status: 'failed' as const, output: 'BOOM' }
+
+test('shows what the checks did before the change', () => {
+  expect(formatBaseline([oldFailure, { command: 'b', status: 'passed' }])).toBe('Checks before the change:\n- failed: a\nBOOM\n- passed: b')
+})
+
+test('a failure that was there before is told apart, and is why the change is not verified', () => {
+  const report = formatTask(
+    { ...task, id: 'T1', title: 'Add it', status: 'pending' },
+    { status: 'unverified', summary: '', checks: [{ ...oldFailure, before: true }], files: ['a'], diff: '' },
+  )
+
+  expect(report).toContain('- already failed before: a\nBOOM')
+  expect(report).toContain('Not verified: a check already failed before the change.')
 })

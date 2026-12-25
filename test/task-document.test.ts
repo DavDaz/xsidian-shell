@@ -7,6 +7,7 @@ const plan: Plan = {
   title: 'Budgets',
   objective: 'Add a budgets screen.',
   specs: ['The screen lists budgets', 'It exports CSV'],
+  checks: [],
   tasks: [
     { title: 'Add the table', specs: [1], files: ['a.sql', 'b.ts'], commit: 'feat(db): add budgets table' },
     { title: 'Add the screen', specs: [1, 2], files: [], commit: 'feat: add budgets screen' },
@@ -157,4 +158,47 @@ test('nothing is reviewed without a risk, and a risk written by hand is not igno
 
   const byHand = parseDocument('Risk: high, it touches sessions.\n\n## Tasks\n- T1 (S1) Do it. Status: pending.\n')
   expect(risksOf(byHand, byHand.tasks[0]!)).toContain('sessions')
+})
+
+const withChecks: Plan = { ...plan, checks: ['pnpm test', 'cd api && pnpm test:e2e'] }
+
+test('without configured commands the checks of the plan go in the header, and are read back', () => {
+  const text = renderDocument({ ...input, plan: withChecks, tests: [] })
+
+  expect(text).toContain('never pushed. Tests: `pnpm test`, `cd api && pnpm test:e2e`.')
+  expect(parseDocument(text).tests).toEqual(['pnpm test', 'cd api && pnpm test:e2e'])
+})
+
+test('configured commands replace the checks of the plan', () => {
+  expect(parseDocument(renderDocument({ ...input, plan: withChecks })).tests).toEqual(['pnpm test'])
+})
+
+test('a check the header cannot keep as it is, is left out', () => {
+  const checks = ['echo `date`', 'a\nb', 'grep "a  b" x', 'bun test']
+
+  expect(parseDocument(renderDocument({ ...input, plan: { ...plan, checks }, tests: [] })).tests).toEqual(['bun test'])
+})
+
+test.each([
+  ['there is none', renderDocument({ ...input, tests: [] })],
+  ['another tool wrote the header', 'Branch `x`. Test runner: `bun test`.\n\n## Tasks\n- T1 (S1) a. Status: pending.\n'],
+  ['it is only in the log', `${renderDocument({ ...input, tests: [] })}Branch \`x\`. Delivery: one commit per task, never pushed. Tests: \`rm\`.\n`],
+])('reads no checks when %s', (_, text) => {
+  expect(parseDocument(text).tests).toEqual([])
+})
+
+test.each([
+  ['the checks of the new plan', [], ['make check'], ['make check']],
+  ['the configured commands', ['pnpm test'], ['make check'], ['pnpm test']],
+  ['nothing, when it names none', [], [], []],
+])('a new plan puts %s in the header', (_, tests, checks, expected) => {
+  const text = reviseDocument(renderDocument({ ...input, plan: withChecks, tests: [] }), { ...plan, checks }, 'other checks', '2026-12-24', tests)
+
+  expect(parseDocument(text).tests).toEqual(expected)
+})
+
+test('a new plan leaves a header written by hand', () => {
+  const byHand = renderDocument(input).replace('Tests: `pnpm test`.', 'Tests: ask the team.')
+
+  expect(reviseDocument(byHand, withChecks, 'c', '2026-12-24', [])).toContain('Tests: ask the team.')
 })

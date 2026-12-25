@@ -19,6 +19,7 @@ tasks: as few as the work allows. In files, name each file, never a folder: only
 When a task adds the next file of a numbered sequence, put in the same task the files listing them that need the new one, such as the setup of the tests.
 A task has a limited amount to read, so keep it small: one layer, such as the database, the API or the interface, when that leaves the project working.
 commit: a conventional commit message.
+checks: the commands that show the whole change works. The program runs them before the first task and after each one. Take them from the project, such as its scripts, notes or CI, and run each from the project root. Cover every part the change can break, including end-to-end tests. Only what the project already has: no made-up variables or credentials, no installs and no formatting.
 risks: the numbers of this list that apply to what that task changes. A mistake there would be hard to detect, hard to undo, or reaches beyond the change, so another agent checks that task.
 ${HIGH_RISKS}
 

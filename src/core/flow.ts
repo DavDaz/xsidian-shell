@@ -2,6 +2,7 @@
 import { addTokens, type AgentRunner, type Tokens } from './agent-runner.ts'
 import { projectContext } from './context.ts'
 import type { LargeInput, LargeResult } from './large.ts'
+import { baseline, type Check } from './phases/checks.ts'
 import { exploreAll, type Exploration } from './phases/explore.ts'
 import { triage, type Answer } from './phases/triage.ts'
 import { smallBrief, smallReview, work, type Outcome, type WorkDependencies } from './phases/work.ts'
@@ -36,6 +37,8 @@ export interface FlowDependencies {
   writer: Pick<WorkDependencies, 'worker' | 'workspace' | 'shell' | 'verify' | 'retry' | 'verifier' | 'correct'> & {
     /** Whether the person can be asked to approve commands. */
     interactive: boolean
+    /** Shows what the configured commands did before anything was changed. */
+    onBaseline(checks: Check[]): void
   }
   /** Undefined when the person cancels, or cannot be asked. */
   ask(question: Question): Promise<string | undefined>
@@ -104,7 +107,7 @@ export async function runFlow(dependencies: FlowDependencies, request: string): 
     }
   }
 
-  async function doSmall(observed: Triage): Promise<Outcome> {
+  async function doSmall(observed: Triage, before?: Check[]): Promise<Outcome> {
     const { worker, workspace, shell, verify, retry, verifier, correct } = writer
     const input = { request, context, answers, explorations, triage: observed }
     const { tokens, ...outcome } = await work(
@@ -123,7 +126,7 @@ export async function runFlow(dependencies: FlowDependencies, request: string): 
         onReview: (tokens, turns, tools, ms) => onStep({ name: 'verify', tokens, turns: [turns], tools, ms }),
       },
       smallBrief(input),
-      { review: smallReview(input) },
+      { review: smallReview(input), before },
     )
     spent.push(tokens)
     return outcome
@@ -172,7 +175,16 @@ export async function runFlow(dependencies: FlowDependencies, request: string): 
       if (!writer.interactive) {
         return { ...result(), blocked: 'There is no terminal to approve commands, so xsidian changes nothing.' }
       }
-      const outcome = await doSmall(observed)
+      const { shell, verify, workspace, onBaseline } = writer
+      let before: Check[] | undefined
+      if (verify.length > 0) {
+        before = await baseline(shell, verify)
+        onBaseline(before)
+        // They would be taken for part of the change.
+        const left = await workspace.changes()
+        if (left.length > 0) return { ...result(), blocked: `The checks changed these files: ${left.join(', ')}. Remove or ignore them and run xsidian again.` }
+      }
+      const outcome = await doSmall(observed, before)
       return { ...result(), work: outcome }
     } else if (next.name === 'large') {
       const done = await large({ request, context, answers, explorations, triage: observed })

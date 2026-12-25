@@ -6,7 +6,7 @@ import { GitHistory } from './adapters/git-history.ts'
 import { GitProject } from './adapters/git-project.ts'
 import { GitWorkspace } from './adapters/git-workspace.ts'
 import { createMeter } from './adapters/pricing.ts'
-import { formatCall, formatLarge, formatReport, formatSpent, formatStep, formatTask, formatTokens } from './adapters/report.ts'
+import { formatBaseline, formatCall, formatLarge, formatReport, formatSpent, formatStep, formatTask, formatTokens } from './adapters/report.ts'
 import { createStrandsRunner } from './adapters/strands/agent.ts'
 import { createShell } from './adapters/shell.ts'
 import { TaskDocuments } from './adapters/task-documents.ts'
@@ -64,7 +64,7 @@ async function openRun(flags: ModelFlags) {
   const { config } = await loadConfig(project.root)
   const interactive = isInteractive()
   const workspace = new GitWorkspace(project.root, loadExclusions)
-  const shell = createShell(project.root, createApprove(interactive))
+  const shell = createShell(project.root, createApprove(project.root, interactive))
   const runner = (phase: keyof Config['models']) => createStrandsRunner(resolveModel(config, flags, phase), project)
   const worker = createStrandsRunner(resolveModel(config, flags, 'work'), project, undefined, { workspace, shell }, (call) =>
     console.log(formatCall(call)),
@@ -78,6 +78,7 @@ async function openRun(flags: ModelFlags) {
   const onStep = (step: Parameters<typeof formatStep>[0]) => console.log(formatStep(step, meter.add(step.name, step.tokens)))
 
   const retry = createRetry(interactive)
+  const onBaseline = (checks: Parameters<typeof formatBaseline>[0]) => console.log(`\n${formatBaseline(checks)}\n`)
 
   const large = {
     project,
@@ -97,18 +98,20 @@ async function openRun(flags: ModelFlags) {
     review: createReview(interactive),
     confirm: createConfirm(interactive),
     retry,
-    leftovers: createLeftovers(interactive, undefined, config.verify.length > 0),
+    leftovers: createLeftovers(interactive),
+    onBaseline,
     onStep,
     onTask: (...done: Parameters<typeof formatTask>) => console.log(`\n${formatTask(...done)}\n`),
   }
 
-  return { project, config, interactive, workspace, shell, worker, runner, retry, verifier, correct, meter, onStep, large }
+  return { project, config, interactive, workspace, shell, worker, runner, retry, verifier, correct, meter, onStep, onBaseline, large }
 }
 
 const stopped = (large: LargeResult | undefined) => large?.status === 'failed' || large?.status === 'blocked'
 
 async function request(text: string, flags: ModelFlags) {
-  const { project, config, interactive, workspace, shell, worker, runner, retry, verifier, correct, meter, onStep, large } = await openRun(flags)
+  const { project, config, interactive, workspace, shell, worker, runner, retry, verifier, correct, meter, onStep, onBaseline, large } =
+    await openRun(flags)
 
   // Said before spending tokens. The flow checks again before it writes.
   if (interactive && (await new GitWorkspace(project.root, loadExclusions).changes()).length > 0) {
@@ -121,7 +124,7 @@ async function request(text: string, flags: ModelFlags) {
       triager: runner('triage'),
       explorer: runner('explore'),
       limits: config.limits,
-      writer: { worker, workspace, shell, verify: config.verify, retry, verifier, correct, interactive },
+      writer: { worker, workspace, shell, verify: config.verify, retry, verifier, correct, interactive, onBaseline },
       ask: createAsk(),
       saveFindings: (findings) => saveFindings(project.root, findings),
       onStep,

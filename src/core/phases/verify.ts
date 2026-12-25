@@ -3,7 +3,7 @@ import { addTokens, toolTurns, type AgentRunner, type Tokens } from '../agent-ru
 import { AgentError } from '../errors.ts'
 import type { Project } from '../project.ts'
 import { HIGH_RISKS, Review } from '../schemas.ts'
-import type { Check } from './work.ts'
+import type { Check } from './checks.ts'
 
 /** The part of the diff sent in the first message. With more, the verifier cannot see what was removed past it. */
 const MAX_DIFF = 60_000
@@ -61,7 +61,9 @@ export interface Verification {
 }
 
 function brief({ context, asked, requirements, risks, checks, files, diff }: VerifyInput): string {
-  const ran = checks.map(({ command, status }) => `${status}: ${command}`).join('\n')
+  const ran = checks
+    .map(({ command, status, before }) => `${status}${before ? ' (already failed before the change)' : ''}: ${command}`)
+    .join('\n')
   const shown = diff.length > MAX_DIFF ? `${diff.slice(0, MAX_DIFF)}\n(cut: the rest of the diff is not shown)` : diff
 
   return [

@@ -100,6 +100,7 @@ A mistake would be hard to detect, hard to undo, or reaches beyond the change:
 - On the default branch, it creates a branch first.
 - It writes `odd/tasks/<feature>.md` in the format gentle-shell uses, so either tool can resume it: a short header (objective, branch, test runner), `## Specs` (`S1`…), `## Tasks` (`T1`…, each linked to its specs) and `## Log`, which starts with the request word for word.
 - The person approves the document before the first task.
+- The header names the checks: the `verify` commands, or else those of the planner. They run before the first task, so an old failure is known before the worker spends anything.
 - One task at a time, each with a new agent that receives the document and its task. After its checks pass, one commit per task. It never pushes.
 - `xsidian resume [feature]` continues with the next pending task.
 
@@ -338,7 +339,21 @@ What it showed about xsidian:
 - A command may leave the project, and only the person stops it.
 - The e2e tests were never proposed as a check, so their failure was not seen.
 
-Next, not started: run the checks on the unchanged tree before the worker, so that only new failures are retried.
+### Checks before the change (2026-12-25, branch `feat/checks-before`)
+
+Causes: the worker proposed the checks when it was done, so a check that could not pass was retried as its own failure, nobody proposed the e2e tests, and a command could leave the project without the question saying so.
+
+Changed:
+
+- The planner names the checks of the whole change, end-to-end tests included, in `Plan.checks`. They go in the `Tests:` header of the document and are approved with it. `verify` wins.
+- They run on the clean tree before the first task, and each result serves the next one. One that already fails is asked about before the worker starts, is not retried, and leaves the task unverified. The worker is told not to change anything to make it pass, and the verifier is told it was failing before.
+- A small change does the same with `verify`, without asking. Without `verify` it is as before.
+- Checks that leave files in the tree stop the run.
+- A command that names a path outside the project carries a warning.
+
+Decided: not to set the changes aside to run a check again after it fails, which would move uncommitted work.
+
+Known limits: a new failure inside a check that was already failing is not told apart, and the warning does not see a path a command builds. Not tried with a real model.
 
 ## Resume a document in gentle-shell
 
@@ -460,6 +475,7 @@ odd/tasks/<feature>.md       large work only, committed
 - Agents reach only project files that Git does not ignore. Files that may hold secrets are never listed, searched or read.
 - Writing (phase 5) refuses paths outside the project, inside `.git/`, sensitive files and links that lead out.
 - File contents can steer a model, so no permission depends on what a model says.
+- The question for a command that names a path outside the project says so. It is a warning: the approval is what stops it.
 - A commit would run the project's Git hooks, and the worker can edit files they call, so xsidian runs no hook.
 - Only `adapters/git-history.ts` creates branches and commits. The worker has no tool for it.
 

@@ -13,6 +13,7 @@ const plan = {
   title: 'Budgets',
   objective: 'Add budgets.',
   specs: ['It lists budgets'],
+  checks: [],
   tasks: [
     { title: 'Add the table', specs: [1], files: ['a.sql'], commit: 'feat: add table' },
     { title: 'Add the screen', specs: [1], files: ['b.ts'], commit: 'feat: add screen' },
@@ -39,9 +40,13 @@ function setup({
   reviews = [approval] as unknown[],
   corrects = true,
   risks = [] as LargeInput['triage']['risks'],
+  verify = [] as string[],
+  planned = [] as string[],
+  /** Commands that exit with 1 whenever they run. */
+  broken = [] as string[],
 } = {}) {
   const verifier = fakeRunner(...reviews)
-  const planner = fakeRunner(plan, { ...plan, tasks: [plan.tasks[0]] })
+  const planner = fakeRunner({ ...plan, checks: planned }, { ...plan, tasks: [plan.tasks[0]] })
   const fake = fakeRunner(...replies)
   const state = {
     branch: branch ?? undefined,
@@ -58,7 +63,9 @@ function setup({
     tasks: [] as string[],
     steps: [] as string[],
     checkpoints: 0,
-    found: [] as { task: string; files: string[]; reviewed: boolean }[],
+    found: [] as { task: string; files: string[]; reviewed: boolean; checked: boolean }[],
+    commands: [] as string[],
+    baselines: [] as string[][],
   }
   /** Worker runs at the last checkpoint: only later ones leave changes in the tree. */
   let before = 0
@@ -78,7 +85,12 @@ function setup({
         before = fake.requests.length
       },
     },
-    shell: { run: async () => result },
+    shell: {
+      run: async (command) => {
+        state.commands.push(command)
+        return broken.includes(command) ? { approved: true, exitCode: 1, output: 'BOOM' } : result
+      },
+    },
     history: {
       branch: async () => state.branch,
       isDefault: async (other) => other === 'main',
@@ -107,7 +119,8 @@ function setup({
       read: async (feature) => state.documents.get(feature)!,
       write: async (feature, text) => void state.documents.set(feature, text),
     },
-    verify: [],
+    verify,
+    onBaseline: (checks) => state.baselines.push(checks.map((check) => `${check.status} ${check.command}`)),
     limits: { planTurns: 8, workTurns: 20 },
     interactive: true,
     today: '2026-12-23',
@@ -122,8 +135,8 @@ function setup({
     retry: async () => true,
     verifier: { runner: verifier.runner, maxTurns: 12 },
     correct: async () => corrects,
-    leftovers: async (task, files, reviewed) => {
-      state.found.push({ task: task.id, files, reviewed })
+    leftovers: async (task, files, reviewed, checked) => {
+      state.found.push({ task: task.id, files, reviewed, checked })
       return leftovers
     },
     onStep: (step) => state.steps.push(step.name),
@@ -407,7 +420,7 @@ test('resume can check and commit what was left in the tree, without the model',
   const result = await resume()
 
   expect(result.status).toBe('paused')
-  expect(state.found).toEqual([{ task: 'T1', files: ['src/a.ts'], reviewed: false }])
+  expect(state.found).toEqual([{ task: 'T1', files: ['src/a.ts'], reviewed: false, checked: false }])
   expect(worker.requests).toHaveLength(0)
   expect(state.commits.at(-1)).toMatchObject({ paths: [PATH, 'src/a.ts', PATH].filter((path, index, all) => all.indexOf(path) === index) })
   expect(state.asked[0]?.question).toContain('not verified')
@@ -451,7 +464,7 @@ test('asks about changes that appeared between tasks, and a no commits none of t
 
   expect(result.status).toBe('blocked')
   expect(result.reason).toContain('notes.txt')
-  expect(state.found).toEqual([{ task: 'T2', files: ['notes.txt'], reviewed: false }])
+  expect(state.found).toEqual([{ task: 'T2', files: ['notes.txt'], reviewed: false, checked: false }])
   expect(statuses()).toEqual(['done', 'pending'])
   expect(state.commits.flatMap((commit) => commit.paths)).not.toContain('notes.txt')
 })
@@ -466,7 +479,7 @@ test('asks about changes made while the plan was being approved', async () => {
   const result = await start()
 
   expect(result.status).toBe('blocked')
-  expect(state.found).toEqual([{ task: 'T1', files: ['notes.txt'], reviewed: false }])
+  expect(state.found).toEqual([{ task: 'T1', files: ['notes.txt'], reviewed: false, checked: false }])
   expect(worker.requests).toHaveLength(0)
 })
 
@@ -576,4 +589,80 @@ test('resume says that checking the leftovers of a risky task reviews them', asy
 
   expect(state.found[0]?.reviewed).toBe(true)
   expect(verifier.requests).toHaveLength(1)
+})
+
+test('the checks run before the first task, and each result serves the next one', async () => {
+  const { start, state } = setup({ verify: ['bun test'] })
+
+  await start()
+
+  // Before T1, after T1 and after T2.
+  expect(state.commands).toEqual(['bun test', 'bun test', 'bun test'])
+  expect(state.baselines).toEqual([['passed bun test']])
+})
+
+test('without configured commands the checks of the plan are used, not the ones the worker proposes', async () => {
+  const { start, state } = setup({ planned: ['make check'] })
+
+  await start()
+
+  expect(state.commands).toEqual(['make check', 'make check', 'make check'])
+  expect(state.documents.get('budgets')).toContain('verified with `make check`')
+})
+
+test('a check that already fails is shown, and a no leaves the worker uncalled', async () => {
+  const { start, state, worker, statuses } = setup({ verify: ['a', 'b'], broken: ['a'], confirms: [false] })
+
+  const result = await start()
+
+  expect(result.status).toBe('paused')
+  expect(result.reason).toContain('T1 is not started')
+  expect(state.asked).toEqual([{ question: 'These checks already fail, before any change: a. Start T1 anyway?', defaultYes: false }])
+  expect(state.baselines).toEqual([['failed a', 'passed b']])
+  expect([worker.requests.length, state.commits.length]).toEqual([0, 1])
+  expect(statuses()).toEqual(['pending', 'pending'])
+})
+
+test('starting anyway leaves the task unverified, and does not ask about the same failure again', async () => {
+  const { start, state, worker } = setup({ verify: ['a'], broken: ['a'] })
+
+  const result = await start()
+
+  expect(result.status).toBe('finished')
+  expect(worker.requests).toHaveLength(2)
+  expect(worker.requests[1]?.prompt).toContain('already failed before your change:\na')
+  expect(state.asked.map((one) => one.question)).toEqual([
+    'These checks already fail, before any change: a. Start T1 anyway?',
+    'T1 was not verified. Commit it anyway?',
+    'Continue with T2: Add the screen?',
+    'T2 was not verified. Commit it anyway?',
+  ])
+})
+
+test('stops when the checks leave files, before the worker writes anything', async () => {
+  const { start, state, worker, dependencies } = setup({ verify: ['bun test'] })
+  dependencies.shell = {
+    run: async () => {
+      state.dirty = ['coverage/all.json']
+      return { approved: true, exitCode: 0, output: '' }
+    },
+  }
+
+  const result = await start()
+
+  expect(result.status).toBe('blocked')
+  expect(result.reason).toContain('coverage/all.json')
+  expect(worker.requests).toHaveLength(0)
+})
+
+test('with changes left in the tree there is nothing to compare with, so no check runs before', async () => {
+  const { resume, state } = unfinished('check', [false])
+  state.documents.set('budgets', state.documents.get('budgets')!.replace('Tests: none configured.', 'Tests: `make check`.'))
+  state.committed.set(PATH, state.documents.get('budgets')!)
+
+  await resume()
+
+  expect(state.found[0]?.checked).toBe(true)
+  expect(state.commands).toEqual(['make check'])
+  expect(state.baselines).toEqual([])
 })

@@ -3,7 +3,8 @@ import type { FlowResult, Step } from '../core/flow.ts'
 import type { LargeResult } from '../core/large.ts'
 import type { Exploration } from '../core/phases/explore.ts'
 import type { CheckedFinding, CheckedRequirement, Verdict } from '../core/phases/verify.ts'
-import type { Check, Outcome } from '../core/phases/work.ts'
+import type { Check } from '../core/phases/checks.ts'
+import type { Outcome } from '../core/phases/work.ts'
 import { recommended, type Question, type Triage } from '../core/schemas.ts'
 import type { Task } from '../core/task-document.ts'
 
@@ -92,9 +93,14 @@ export function outputTail(output: string): string {
   return cleanLines(output.trimEnd().split('\n').slice(-OUTPUT_LINES).join('\n'))
 }
 
-function checked({ command, status, output }: Check): string {
+function checked({ command, status, output, before }: Check): string {
   const tail = output && outputTail(output)
-  return `- ${status}: ${clean(command)}${tail ? `\n${tail}` : ''}`
+  return `- ${before ? 'already failed before' : status}: ${clean(command)}${tail ? `\n${tail}` : ''}`
+}
+
+/** What the commands did before anything was changed. */
+export function formatBaseline(checks: Check[]): string {
+  return ['Checks before the change:', ...checks.map(checked)].join('\n')
 }
 
 function verdict({ status, checks, error }: Outcome): string {
@@ -102,6 +108,7 @@ function verdict({ status, checks, error }: Outcome): string {
     case 'verified':
       return 'Verified: every check passed.'
     case 'unverified':
+      if (checks.some((check) => check.before)) return 'Not verified: a check already failed before the change.'
       return `Not verified: ${checks.length > 0 ? 'you refused a command.' : 'there is no command to check it.'}`
     case 'unchanged':
       return 'Nothing was changed.'

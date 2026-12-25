@@ -38,6 +38,7 @@ function setup(triages: unknown[], answer: (question: Question) => string | unde
       retry: async () => true,
       verifier: { runner: verifier.runner, maxTurns: 12 },
       correct: async () => true,
+      onBaseline: (checks) => void steps.push(`before ${checks.map((check) => check.status).join(' ')}`),
       get interactive() {
         return tree.interactive
       },
@@ -239,4 +240,33 @@ test('a small change without risk is not reviewed', async () => {
   await runFlow(dependencies, 'add an alias')
 
   expect(verifier.requests).toHaveLength(0)
+})
+
+test('a small change with configured commands runs them first, and keeps their failures apart', async () => {
+  const { dependencies, worker, steps } = setup([triageData()])
+  dependencies.writer.verify = ['bun test']
+  dependencies.writer.shell = { run: async () => ({ approved: true, exitCode: 1, output: 'BOOM' }) }
+
+  const result = await runFlow(dependencies, 'add an alias')
+
+  expect(steps).toEqual(['triage 3', 'before failed', 'work 3'])
+  expect(result.work).toMatchObject({ status: 'unverified' })
+  expect(worker.requests).toHaveLength(1)
+  expect(worker.requests[0]?.prompt).toContain('already failed before your change')
+})
+
+test('a small change does not start when the commands leave files', async () => {
+  const { dependencies, worker, tree } = setup([triageData()])
+  dependencies.writer.verify = ['bun test']
+  dependencies.writer.shell = {
+    run: async () => {
+      tree.dirty = ['report.xml']
+      return { approved: true, exitCode: 0, output: '' }
+    },
+  }
+
+  const result = await runFlow(dependencies, 'add an alias')
+
+  expect(result.blocked).toContain('report.xml')
+  expect(worker.requests).toHaveLength(0)
 })

@@ -73,6 +73,10 @@ export const Plan = z.object({
     .min(1)
     .max(20)
     .describe('Requirements the result must meet. Quote the exact strings and examples of the person. Add none they did not ask for'),
+  checks: z
+    .array(z.string().min(1))
+    .max(8)
+    .describe('Commands of the project that show the whole change works, run from its root. Empty when it has none'),
   tasks: z
     .array(
       z.object({

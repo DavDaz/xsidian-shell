@@ -2,6 +2,7 @@
 import { addTokens, type AgentRunner, type Tokens } from './agent-runner.ts'
 import { projectContext, sequenceLists } from './context.ts'
 import { XsidianError } from './errors.ts'
+import { baseline, type Check } from './phases/checks.ts'
 import type { Step } from './flow.ts'
 import { plan, planBrief, revisionBrief } from './phases/plan.ts'
 import type { Exploration } from './phases/explore.ts'
@@ -27,8 +28,13 @@ export interface LargeDependencies extends Pick<WorkDependencies, 'worker' | 'wo
   review(document: { path: string; text: string; canChange: boolean }): Promise<Decision>
   /** False when the person cancels. */
   confirm(question: string, defaultYes: boolean): Promise<boolean>
-  /** What to do with uncommitted changes found by resume, if they belong to this task. `reviewed`: checking them reviews them. */
-  leftovers(task: Task, files: string[], reviewed: boolean): Promise<Leftovers | 'stop'>
+  /**
+   * What to do with uncommitted changes found by resume, if they belong to this task.
+   * `reviewed`: checking them reviews them. `checked`: there are commands to check them with.
+   */
+  leftovers(task: Task, files: string[], reviewed: boolean, checked: boolean): Promise<Leftovers | 'stop'>
+  /** Shows what the commands did before anything was changed. */
+  onBaseline(checks: Check[]): void
   onStep(step: Step): void
   onTask(task: Task, outcome: Outcome): void
 }
@@ -63,6 +69,8 @@ class Run {
   private readonly spent: Tokens[] = []
   private feature?: string
   private document?: TaskDocument
+  /** What each command last did: what a task leaves is where the next one starts. */
+  private readonly checked = new Map<string, Check>()
 
   constructor(private readonly dependencies: LargeDependencies) {}
 
@@ -147,7 +155,8 @@ class Run {
 
     await workspace.checkpoint()
     const others = (await workspace.changes()).filter((file) => file !== documents.path(name))
-    const found = others.length > 0 ? await leftovers(next, others, risksOf(document, next) !== undefined) : undefined
+    const checks = this.commands(document).length > 0
+    const found = others.length > 0 ? await leftovers(next, others, risksOf(document, next) !== undefined, checks) : undefined
     if (found === 'stop') return blocked(`There are uncommitted changes: ${others.join(', ')}. Commit or discard them first.`)
 
     return this.run(name, await projectContext(project), found)
@@ -176,6 +185,34 @@ class Run {
     const elsewhere = pending.flatMap(({ name, branch }) => (branch ? [`${name} (git switch ${branch})`] : []))
     return {
       reason: elsewhere.length > 0 ? `No pending feature belongs to this branch. Elsewhere: ${elsewhere.join(', ')}` : 'There is nothing to resume.',
+    }
+  }
+
+  /** The configured commands, or else the ones approved with the document. */
+  private commands(document: TaskDocument): string[] {
+    const { verify } = this.dependencies
+    return verify.length > 0 ? verify : document.tests
+  }
+
+  /** Runs what has no result yet, so an old failure is known before anything is spent on the task. */
+  private async before(task: Task, commands: string[], path: string): Promise<End | undefined> {
+    const { shell, workspace, confirm, onBaseline } = this.dependencies
+    const unknown = commands.filter((command) => !this.checked.has(command))
+    if (unknown.length === 0) return
+
+    const checks = await baseline(shell, unknown)
+    for (const check of checks) this.checked.set(check.command, check)
+    onBaseline(checks)
+
+    // They would go into the commit of the task.
+    const left = (await workspace.changes()).filter((file) => file !== path)
+    if (left.length > 0) {
+      return { status: 'blocked', reason: `The checks changed these files: ${left.join(', ')}. Remove or ignore them, then resume.` }
+    }
+
+    const failing = checks.filter((check) => check.status === 'failed').map((check) => check.command)
+    if (failing.length > 0 && !(await confirm(`These checks already fail, before any change: ${failing.join(', ')}. Start ${task.id} anyway?`, false))) {
+      return { status: 'paused', reason: `${task.id} is not started. Fix what fails, then resume.` }
     }
   }
 
@@ -212,7 +249,7 @@ class Run {
       const { files } = await project.list()
       const sequences = await sequenceLists(project, files)
       const planned = await this.newPlan(revisionBrief({ context, document: text, comment: decision.comment, files, sequences }))
-      text = reviseDocument(text, planned, decision.comment, today)
+      text = reviseDocument(text, planned, decision.comment, today, this.dependencies.verify)
       await documents.write(name, text)
     }
 
@@ -223,7 +260,7 @@ class Run {
 
   /** Does the next task and commits it. Returns how the run ends, if it does. */
   private async task(name: string, context: string, leftovers?: Leftovers): Promise<End | undefined> {
-    const { project, worker, workspace, shell, verify, retry, verifier, correct, documents, history, limits, today, confirm, onStep, onTask } =
+    const { project, worker, workspace, shell, retry, verifier, correct, documents, history, limits, today, confirm, onStep, onTask } =
       this.dependencies
     const { leftovers: askLeftovers } = this.dependencies
     const path = documents.path(name)
@@ -233,26 +270,31 @@ class Run {
     if (!task) return { status: 'finished' }
     const risks = risksOf(this.document, task)
     const review = risks ? taskReview({ context, path, document: text, specs: this.document.specs, task, risks }) : undefined
+    const commands = this.commands(this.document)
 
     await workspace.checkpoint()
     // Whatever is in the tree now is not the work of this run, and would go into its commit.
     if (!leftovers) {
       const others = (await workspace.changes()).filter((file) => file !== path)
       if (others.length > 0) {
-        const found = await askLeftovers(task, others, review !== undefined)
+        const found = await askLeftovers(task, others, review !== undefined, commands.length > 0)
         if (found === 'stop') {
           return { status: 'blocked', reason: `There are uncommitted changes: ${others.join(', ')}. Commit or discard them first.` }
         }
         leftovers = found
       }
     }
+    // With changes already in the tree there is nothing to compare with.
+    const stopped = leftovers ? undefined : await this.before(task, commands, path)
+    if (stopped) return stopped
+
     const { tokens, ...outcome } = await work(
       {
         project,
         worker,
         workspace,
         shell,
-        verify,
+        verify: commands,
         maxTurns: limits.workTurns,
         retry,
         onAttempt: (tokens, turns, tools, ms) => onStep({ name: 'work', tokens, turns: [turns], tools, ms }),
@@ -261,8 +303,14 @@ class Run {
         onReview: (tokens, turns, tools, ms) => onStep({ name: 'verify', tokens, turns: [turns], tools, ms }),
       },
       taskBrief({ context, path, document: text, task }),
-      { leftovers, expected: task.files, review },
+      {
+        leftovers,
+        expected: task.files,
+        review,
+        before: leftovers ? undefined : commands.flatMap((command) => this.checked.get(command) ?? []),
+      },
     )
+    for (const check of outcome.checks) this.checked.set(check.command, check)
     this.spent.push(tokens)
     onTask(task, outcome)
 
@@ -290,9 +338,9 @@ class Run {
       }
     }
 
-    const commands = outcome.checks.map((check) => `\`${check.command}\``).join(', ')
+    const ran = outcome.checks.map((check) => `\`${check.command}\``).join(', ')
     const entry = {
-      verified: `verified with ${commands}`,
+      verified: `verified with ${ran}`,
       unverified: 'committed without verification',
       unchanged: 'nothing to change',
     }[status]

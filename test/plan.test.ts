@@ -9,6 +9,7 @@ const reply = {
   title: 'Budgets',
   objective: 'Add budgets.',
   specs: ['It lists budgets'],
+  checks: ['pnpm test'],
   tasks: [{ title: 'Add it', specs: [1], files: ['a.ts'], commit: 'feat: add budgets' }],
 }
 
@@ -31,6 +32,8 @@ test('plans with read access and a bounded reading budget', async () => {
   expect(requests[0]?.instructions).toContain('project notes ask of every change')
   expect(requests[0]?.instructions).toContain('never a folder')
   expect(requests[0]?.instructions).toContain('the next file of a numbered sequence')
+  expect(requests[0]?.instructions).toContain('including end-to-end tests')
+  expect(requests[0]?.instructions).toContain('no made-up variables or credentials')
   expect(requests[0]).toMatchObject({ access: 'read', maxTurns: 8, readBudget: 80_000 - brief.length })
   for (const part of ['add a budgets screen', 'NOTES', 'CSV', 'SUMMARY', 'src/a.ts', 'SEQUENCES']) expect(requests[0]?.prompt).toContain(part)
 })

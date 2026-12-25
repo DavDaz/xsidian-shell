@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 import { smallBrief, work, type WorkDependencies, type WorkInput } from '../src/core/phases/work.ts'
 import { AgentError } from '../src/core/errors.ts'
+import type { Check } from '../src/core/phases/checks.ts'
 import type { AgentRunner } from '../src/core/agent-runner.ts'
 import type { CommandResult } from '../src/core/project.ts'
 import { fakeProject } from './fake-project.ts'
@@ -29,6 +30,7 @@ function setup({
   review = false,
   reviews = [approval] as unknown[],
   corrects = true,
+  before = undefined as Check[] | undefined,
 } = {}) {
   const fake = fakeRunner(...replies)
   const commands: string[] = []
@@ -70,7 +72,7 @@ function setup({
   }
 
   const asked = { context: 'NOTES', asked: 'Request:\nadd an alias', requirements: [{ id: 'R1', text: 'add an alias' }], risks: 'item 2' }
-  const run = () => work(dependencies, smallBrief(input), { leftovers, expected: given, ...(review ? { review: asked } : {}) })
+  const run = () => work(dependencies, smallBrief(input), { leftovers, expected: given, before, ...(review ? { review: asked } : {}) })
 
   return { run, requests: fake.requests, reviews: verifier.requests, commands, attempts, offered, corrections, reviewed }
 }
@@ -487,4 +489,62 @@ test('checking what was left in the tree also reviews it', async () => {
 
   expect([requests.length, reviews.length]).toEqual([0, 1])
   expect(outcome.review?.status).toBe('approved')
+})
+
+const broken: Check[] = [{ command: 'a', status: 'failed', output: 'OLD' }, { command: 'b', status: 'passed' }]
+
+test('a check that already failed is not tried again, and the change stays unverified', async () => {
+  const { run, requests, commands, offered } = setup({ verify: ['a', 'b'], before: broken, results: [failed, passed] })
+
+  const outcome = await run()
+
+  expect(outcome.status).toBe('unverified')
+  expect(outcome.checks).toEqual([
+    { command: 'a', status: 'failed', output: 'BOOM', before: true },
+    { command: 'b', status: 'passed' },
+  ])
+  expect([requests.length, commands, offered]).toEqual([1, ['a', 'b'], []])
+})
+
+test('only a new failure goes to another attempt', async () => {
+  const broke: CommandResult = { approved: true, exitCode: 1, output: 'NEW' }
+  const { run, requests, offered } = setup({ verify: ['a', 'b'], before: broken, results: [failed, broke, failed, passed] })
+
+  expect((await run()).status).toBe('unverified')
+  expect(offered).toEqual(['b'])
+  expect(requests[1]?.prompt).toContain('Then `b` failed')
+  expect(requests[1]?.prompt).toContain('NEW')
+  expect(requests[1]?.prompt).not.toContain('BOOM')
+})
+
+test('the worker is told the checks, and which failed before its change', async () => {
+  const { run, requests } = setup({ verify: ['a', 'b'], before: broken })
+
+  await run()
+
+  expect(requests[0]?.prompt).toContain('after your change:\na\nb')
+  expect(requests[0]?.prompt).toContain('already failed before your change:\na\nDo not change anything to make them pass.')
+})
+
+test('nothing is said about checks nobody ran before', async () => {
+  const { run, requests } = setup({ verify: ['a'] })
+
+  await run()
+
+  expect(requests[0]?.prompt).not.toContain('after your change')
+})
+
+test('an unfinished worker has the checks after an old failure run too', async () => {
+  const { run, commands } = setup({ verify: ['a', 'b'], before: broken, results: [failed, passed], replies: [{ ...done, done: false }] })
+
+  await run()
+
+  expect(commands).toEqual(['a', 'b'])
+})
+
+test('the reviewer knows which failures were there before', async () => {
+  const { run, reviews } = setup({ verify: ['a', 'b'], before: broken, results: [failed, passed], review: true })
+
+  expect((await run()).status).toBe('unverified')
+  expect(reviews[0]?.prompt).toContain('failed (already failed before the change): a')
 })

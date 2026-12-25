@@ -37,6 +37,7 @@ test('one run does the first task, resume does the rest: a commit each, nothing 
     title: 'Two files',
     objective: 'Add two files.',
     specs: ['Both files exist'],
+    checks: ['test -f a.ts'],
     tasks: ['one', 'two'].map((name) => ({ title: `Add ${name}`, specs: [1], files: [`${name}.ts`], commit: `feat: add ${name}` })),
   }
   const planner = new ScriptedModel(() => ({ name: 'strands_structured_output', input: planned }))
@@ -77,6 +78,7 @@ test('one run does the first task, resume does the rest: a commit each, nothing 
       correct: async () => false,
       onStep: () => {},
       onTask: () => {},
+      onBaseline: () => {},
     }
   }
 
@@ -95,13 +97,14 @@ test('one run does the first task, resume does the rest: a commit each, nothing 
   expect(show(root, 'log', '--reverse', '--format=%s', 'main..HEAD').split('\n')).toEqual(['docs(odd): plan two-files', 'feat: add one', 'feat: add two'])
   expect(show(root, 'show', '--name-only', '--format=', 'HEAD~1').split('\n')).toEqual(['odd/tasks/two-files.md', 'one.ts'])
   expect([show(root, 'branch', '--show-current'), show(root, 'status', '--porcelain')]).toEqual(['feat/two-files', ''])
+  expect(show(root, 'show', 'HEAD:odd/tasks/two-files.md')).toContain('verified with `test -f a.ts`')
   expect([show(root, 'rev-parse', 'main'), show(remote, 'show-ref')]).toEqual([mainBefore, remoteBefore])
   expect(existsSync(`${root}/HOOK-RAN`)).toBe(false)
 })
 
 test('resume reviews what was left in a risky task, and commits only what is approved', async () => {
   const guard = 'export function read(user) {\n  if (!user.admin) throw new Error("no")\n  return "data"\n}\n'
-  const planned = { plan: { feature: 'reads', title: 'Reads', objective: 'Rename the read.', specs: ['Only admins can read'], tasks: [{ title: 'Rename', specs: [1], files: ['a.ts'], commit: 'refactor: rename', risks: [2] }] }, branch: 'feat/reads', request: 'rename the read', tests: [], risks: [{ item: 2, reason: 'permissions' }], decisions: [], date: '2026-12-23' }
+  const planned = { plan: { feature: 'reads', title: 'Reads', objective: 'Rename the read.', specs: ['Only admins can read'], checks: [], tasks: [{ title: 'Rename', specs: [1], files: ['a.ts'], commit: 'refactor: rename', risks: [2] }] }, branch: 'feat/reads', request: 'rename the read', tests: [], risks: [{ item: 2, reason: 'permissions' }], decisions: [], date: '2026-12-23' }
   const root = tempRepo({ 'a.ts': guard, 'odd/tasks/reads.md': renderDocument(planned) })
   git(root, 'symbolic-ref', 'HEAD', 'refs/heads/feat/reads')
   git(root, 'config', 'user.name', 't')
@@ -149,6 +152,7 @@ test('resume reviews what was left in a risky task, and commits only what is app
       leftovers: async () => 'check',
       onStep: () => {},
       onTask: () => {},
+      onBaseline: () => {},
     })
     return { result, seen: verifier.results }
   }

@@ -68,24 +68,24 @@ function fakeConfirm(reply: boolean | symbol) {
 test('approves a command only on an explicit yes, with no as the default', async () => {
   const { prompts, shown } = fakeConfirm(true)
 
-  expect(await createApprove(true, prompts)('npm test')).toBe(true)
+  expect(await createApprove('/repo', true, prompts)('npm test')).toBe(true)
   expect(shown[0].initialValue).toBe(false)
   expect(shown[0].message).toContain('npm test')
-  expect(await createApprove(true, fakeConfirm(false).prompts)('npm test')).toBe(false)
-  expect(await createApprove(true, fakeConfirm(cancelled).prompts)('npm test')).toBe(false)
+  expect(await createApprove('/repo', true, fakeConfirm(false).prompts)('npm test')).toBe(false)
+  expect(await createApprove('/repo', true, fakeConfirm(cancelled).prompts)('npm test')).toBe(false)
 })
 
 test('does not approve without a terminal', async () => {
   const { prompts, shown } = fakeConfirm(true)
 
-  expect(await createApprove(false, prompts)('rm x')).toBe(false)
+  expect(await createApprove('/repo', false, prompts)('rm x')).toBe(false)
   expect(shown).toEqual([])
 })
 
 test('shows hidden characters escaped instead of removing them', async () => {
   const { prompts, shown } = fakeConfirm(true)
 
-  await createApprove(true, prompts)('echo a\r\u001b[2K\u202e\ncat\tx')
+  await createApprove('/repo', true, prompts)('echo a\r\u001b[2K\u202e\ncat\tx')
 
   expect(shown[0].message).toContain('echo a\\u{d}\\u{1b}[2K\\u{202e}\ncat\tx')
 })
@@ -161,7 +161,7 @@ test('asks what to do with the files left in the tree, stopping by default', asy
     isCancel: (value: unknown) => value === cancelled,
   } as unknown as ReviewPrompts
 
-  expect(await createLeftovers(true, prompts)(task, ['a.sql', 'b\u0007.ts'], false)).toBe('check')
+  expect(await createLeftovers(true, prompts)(task, ['a.sql', 'b\u0007.ts'], false, true)).toBe('check')
   expect(shown[0].message).toContain('T1: Add [2Jtable')
   expect(shown[0].message).toContain('- a.sql\n- b.ts')
   expect(shown[0].initialValue).toBe('stop')
@@ -175,8 +175,8 @@ test('promises no check when there is no command to run', async () => {
     isCancel: (value: unknown) => value === cancelled,
   } as unknown as ReviewPrompts
 
-  await createLeftovers(true, prompts, false)(task, ['a.sql'], false)
-  await createLeftovers(true, prompts, true)(task, ['a.sql'], false)
+  await createLeftovers(true, prompts)(task, ['a.sql'], false, false)
+  await createLeftovers(true, prompts)(task, ['a.sql'], false, true)
 
   expect(shown.map((options) => options.options[0].label)).toEqual(['Yes, commit them unchecked', 'Yes, check and commit them'])
 })
@@ -187,7 +187,7 @@ test.each([
 ])('leaves the files alone when %s', async (_, interactive, reply) => {
   const prompts = { select: async () => reply, isCancel: (value: unknown) => value === cancelled } as unknown as ReviewPrompts
 
-  expect(await createLeftovers(interactive, prompts)(task, ['a.sql'], false)).toBe('stop')
+  expect(await createLeftovers(interactive, prompts)(task, ['a.sql'], false, true)).toBe('stop')
 })
 
 test('shows the end of a failed check before asking for another attempt', async () => {
@@ -251,8 +251,19 @@ test('says when checking the files also spends tokens on a review', async () => 
     isCancel: (value: unknown) => value === cancelled,
   } as unknown as ReviewPrompts
 
-  await createLeftovers(true, prompts)(task, ['a.sql'], false)
-  await createLeftovers(true, prompts)(task, ['a.sql'], true)
+  await createLeftovers(true, prompts)(task, ['a.sql'], false, true)
+  await createLeftovers(true, prompts)(task, ['a.sql'], true, true)
 
   expect(shown.map((options) => options.options[0].hint)).toEqual(['no model', 'then a review, which spends tokens'])
+})
+
+test('warns before a command that names paths outside the project', async () => {
+  const { prompts, shown } = fakeConfirm(true)
+  const approve = createApprove('/repo', true, prompts)
+
+  await approve('ls /tmp')
+  await approve('ls src')
+
+  expect(shown[0].message).toBe('Run this command?\nls /tmp\nWarning: it names paths outside the project: /tmp')
+  expect(shown[1].message).toBe('Run this command?\nls src')
 })
