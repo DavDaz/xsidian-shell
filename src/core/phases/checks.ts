@@ -2,16 +2,19 @@
 import type { Shell } from '../project.ts'
 
 export type Check = { command: string } & (
-  | { status: 'passed' | 'declined'; output?: undefined; before?: undefined }
-  /** `before`: it already failed before the change. */
-  | { status: 'failed'; output: string; before?: boolean }
+  | { status: 'passed' | 'declined'; output?: undefined; before?: undefined; unstartable?: undefined }
+  /** `before`: it already failed before the change. `unstartable`: it never ran, so it checked nothing. */
+  | { status: 'failed'; output: string; before?: boolean; unstartable?: boolean }
 )
+
+/** How a shell says that a command was not found, or could not be run. */
+const NOT_STARTED = new Set([126, 127])
 
 async function run(shell: Shell, command: string): Promise<Check> {
   const result = await shell.run(command, { remember: command })
   if (!result.approved) return { command, status: 'declined' }
   if (result.exitCode === 0) return { command, status: 'passed' }
-  return { command, status: 'failed', output: result.output }
+  return { command, status: 'failed', output: result.output, ...(NOT_STARTED.has(result.exitCode) ? { unstartable: true } : {}) }
 }
 
 /** Every command, before anything is changed. */

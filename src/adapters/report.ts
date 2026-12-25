@@ -93,9 +93,10 @@ export function outputTail(output: string): string {
   return cleanLines(output.trimEnd().split('\n').slice(-OUTPUT_LINES).join('\n'))
 }
 
-function checked({ command, status, output, before }: Check): string {
+function checked({ command, status, output, before, unstartable }: Check): string {
   const tail = output && outputTail(output)
-  return `- ${before ? 'already failed before' : status}: ${clean(command)}${tail ? `\n${tail}` : ''}`
+  const did = before ? 'already failed before' : unstartable ? 'could not start' : status
+  return `- ${did}: ${clean(command)}${tail ? `\n${tail}` : ''}`
 }
 
 /** What the commands did before anything was changed. */

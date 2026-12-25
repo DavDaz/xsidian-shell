@@ -44,6 +44,10 @@ function setup({
   planned = [] as string[],
   /** Commands that exit with 1 whenever they run. */
   broken = [] as string[],
+  /** Commands that exit with 127: they cannot start. */
+  missing = [] as string[],
+  /** What the person gives, in order, when asked for another command. */
+  instead = [] as string[],
 } = {}) {
   const verifier = fakeRunner(...reviews)
   const planner = fakeRunner({ ...plan, checks: planned }, { ...plan, tasks: [plan.tasks[0]] })
@@ -66,6 +70,7 @@ function setup({
     found: [] as { task: string; files: string[]; reviewed: boolean; checked: boolean }[],
     commands: [] as string[],
     baselines: [] as string[][],
+    unstarted: [] as string[],
   }
   /** Worker runs at the last checkpoint: only later ones leave changes in the tree. */
   let before = 0
@@ -88,6 +93,7 @@ function setup({
     shell: {
       run: async (command) => {
         state.commands.push(command)
+        if (missing.includes(command)) return { approved: true, exitCode: 127, output: 'not found' }
         return broken.includes(command) ? { approved: true, exitCode: 1, output: 'BOOM' } : result
       },
     },
@@ -133,6 +139,10 @@ function setup({
       return confirms[Math.min(state.asked.length, confirms.length) - 1]!
     },
     retry: async () => true,
+    newCommand: async ({ command }) => {
+      state.unstarted.push(command)
+      return instead[state.unstarted.length - 1]
+    },
     verifier: { runner: verifier.runner, maxTurns: 12 },
     correct: async () => corrects,
     leftovers: async (task, files, reviewed, checked) => {
@@ -684,4 +694,62 @@ test('the files of a task are formatted with the configured command', async () =
   await start()
 
   expect(state.commands).toContain("fmt './src/a.ts'")
+})
+
+test('a check that cannot start is replaced before the first task, and the document keeps the new one', async () => {
+  const { start, state } = setup({ planned: ['venv check', 'make test'], missing: ['venv check'], instead: ['python3 check'] })
+
+  const result = await start()
+
+  expect(result.status).toBe('finished')
+  expect(state.unstarted).toEqual(['venv check'])
+  expect(state.baselines).toEqual([['passed python3 check', 'passed make test']])
+  expect(state.asked.map((one) => one.question)).toEqual(['Continue with T2: Add the screen?'])
+  expect(state.commands.filter((command) => command === 'venv check')).toHaveLength(1)
+  expect(state.commits[1]).toEqual({ paths: [PATH], message: 'docs(odd): change the checks of budgets', body: '' })
+  const document = state.documents.get('budgets')!
+  expect(document).toContain('Tests: `python3 check`, `make test`.')
+  expect(document).toContain('`venv check` could not start, `python3 check` runs instead.')
+  expect(document).toContain('verified with `python3 check`, `make test`')
+})
+
+test('with no other command, a check that cannot start is one that already fails', async () => {
+  const { start, state } = setup({ planned: ['venv check'], missing: ['venv check'], confirms: [false] })
+
+  const result = await start()
+
+  expect(result.status).toBe('paused')
+  expect(state.asked.map((one) => one.question)).toEqual(['These checks already fail, before any change: venv check. Start T1 anyway?'])
+  expect(state.commits).toHaveLength(1)
+})
+
+test('asks again while the command given cannot start either', async () => {
+  const { start, state } = setup({ planned: ['a'], missing: ['a', 'b'], instead: ['b', 'c'] })
+
+  await start()
+
+  expect(state.unstarted).toEqual(['a', 'b'])
+  expect(state.documents.get('budgets')).toContain('`a` could not start, `c` runs instead.')
+})
+
+test('a configured command is replaced for the run only', async () => {
+  const { start, state } = setup({ verify: ['venv check'], missing: ['venv check'], instead: ['python3 check'] })
+
+  await start()
+
+  // Before T1, after T1 and after T2.
+  expect(state.commands).toEqual(['venv check', 'python3 check', 'python3 check', 'python3 check'])
+  expect(state.documents.get('budgets')).not.toContain('could not start')
+  expect(state.commits.map((commit) => commit.message)).not.toContain('docs(odd): change the checks of budgets')
+})
+
+test('a replacement the person does not approve leaves the check as it was', async () => {
+  const { start, state, dependencies } = setup({ planned: ['a'], instead: ['b'], confirms: [false] })
+  dependencies.shell = { run: async (command) => (command === 'a' ? { approved: true, exitCode: 127, output: 'no' } : { approved: false }) }
+
+  const result = await start()
+
+  expect(result.status).toBe('paused')
+  expect(state.unstarted).toEqual(['a'])
+  expect(state.documents.get('budgets')).toContain('Tests: `a`.')
 })

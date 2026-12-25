@@ -44,8 +44,8 @@ function line(text: string): string {
   return text.replace(/\s+/g, ' ').replace(/\p{Cc}/gu, '').trim()
 }
 
-/** For text inside backticks. */
-function code(text: string): string {
+/** For text inside backticks: a command of the header, as it is written and run. */
+export function code(text: string): string {
   return line(text).replaceAll('`', '')
 }
 
@@ -235,4 +235,17 @@ export function reviseDocument(text: string, plan: Plan, comment: string, date: 
 
   const revised = [...lines.slice(0, specs.start), ...specsAndTasks(plan).split('\n'), '', ...lines.slice(tasks.end)]
   return appendLog(revised.join('\n'), 'change requested', comment, date)
+}
+
+/** Puts another command in place of one of the header that cannot start. */
+export function replaceCheck(text: string, from: string, to: string, date: string): string {
+  const lines = text.split(/\r?\n/)
+  const header = headerEnd(lines)
+  for (let index = 0; index < header; index++) {
+    lines[index] = lines[index]!.replace(HEADER, (_, before: string, runner: string) => {
+      const commands = [...runner.matchAll(/`([^`]+)`/g)].map((match) => (match[1] === from ? to : match[1]!))
+      return `${before}${commands.map((command) => `\`${command}\``).join(', ')}.`
+    })
+  }
+  return appendLog(lines.join('\n'), 'check changed', `\`${from}\` could not start, \`${to}\` runs instead.`, date)
 }

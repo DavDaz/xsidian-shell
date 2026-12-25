@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { completeTask, nextTask, parseDocument, renderDocument, reviseDocument, risksOf, slug } from '../src/core/task-document.ts'
+import { completeTask, nextTask, parseDocument, renderDocument, replaceCheck, reviseDocument, risksOf, slug } from '../src/core/task-document.ts'
 import type { Plan } from '../src/core/schemas.ts'
 
 const plan: Plan = {
@@ -201,4 +201,13 @@ test('a new plan leaves a header written by hand', () => {
   const byHand = renderDocument(input).replace('Tests: `pnpm test`.', 'Tests: ask the team.')
 
   expect(reviseDocument(byHand, withChecks, 'c', '2026-12-24', [])).toContain('Tests: ask the team.')
+})
+
+test('a check is replaced in the header, and the log says why', () => {
+  const before = renderDocument({ ...input, tests: ['old a.py', 'pnpm  test'] })
+
+  const text = replaceCheck(before, 'old a.py', 'new a.py', '2026-12-24')
+
+  expect(parseDocument(text).tests).toEqual(['new a.py', parseDocument(before).tests[1]!])
+  expect(text).toEndWith('(2026-12-24, check changed): `old a.py` could not start, `new a.py` runs instead.\n')
 })

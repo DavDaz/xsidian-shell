@@ -10,7 +10,7 @@ import type { Answer } from './phases/triage.ts'
 import { taskBrief, taskReview, work, type Leftovers, type Outcome, type WorkDependencies } from './phases/work.ts'
 import type { Documents, History, Project } from './project.ts'
 import type { Triage } from './schemas.ts'
-import { completeTask, nextTask, parseDocument, renderDocument, reviseDocument, risksOf, slug, type Task, type TaskDocument } from './task-document.ts'
+import { code, completeTask, nextTask, parseDocument, renderDocument, replaceCheck, reviseDocument, risksOf, slug, type Task, type TaskDocument } from './task-document.ts'
 
 export type Decision = { kind: 'approve' } | { kind: 'change'; comment: string } | { kind: 'stop' }
 
@@ -33,6 +33,8 @@ export interface LargeDependencies extends Pick<WorkDependencies, 'worker' | 'wo
    * `reviewed`: checking them reviews them. `checked`: there are commands to check them with.
    */
   leftovers(task: Task, files: string[], reviewed: boolean, checked: boolean): Promise<Leftovers | 'stop'>
+  /** Another command for one that cannot start. Nothing keeps it. */
+  newCommand(check: { command: string; output: string }): Promise<string | undefined>
   /** Shows what the commands did before anything was changed. */
   onBaseline(checks: Check[]): void
   onStep(step: Step): void
@@ -71,6 +73,8 @@ class Run {
   private document?: TaskDocument
   /** What each command last did: what a task leaves is where the next one starts. */
   private readonly checked = new Map<string, Check>()
+  /** Configured commands that could not start, and what runs in their place until the program ends. */
+  private readonly replaced = new Map<string, string>()
 
   constructor(private readonly dependencies: LargeDependencies) {}
 
@@ -192,18 +196,70 @@ class Run {
   /** The configured commands, or else the ones approved with the document. */
   private commands(document: TaskDocument): string[] {
     const { verify } = this.dependencies
-    return verify.length > 0 ? verify : document.tests
+    return verify.length > 0 ? verify.map((command) => this.replaced.get(command) ?? command) : document.tests
+  }
+
+  /** Asks for another command while one cannot start: a check that never ran would hide what it covers. */
+  private async startable(check: Check): Promise<Check> {
+    const { shell, newCommand } = this.dependencies
+    let current = check
+    while (current.status === 'failed' && current.unstartable) {
+      const command = code((await newCommand(current)) ?? '')
+      if (!command) break
+      const next = (await baseline(shell, [command]))[0]!
+      if (next.status === 'declined') break
+      current = next
+    }
+    return current
+  }
+
+  /**
+   * The approved document takes the new commands in a commit of its own, so that it is not taken for the
+   * work of the task. Configured commands are not in it.
+   */
+  private async keep(name: string, changes: [from: string, to: string][]): Promise<End | undefined> {
+    const { documents, history, workspace, verify, today } = this.dependencies
+    if (verify.length > 0) {
+      for (const [from, to] of changes) {
+        // The command replaced may itself be the replacement of a configured one.
+        this.replaced.set(verify.find((command) => (this.replaced.get(command) ?? command) === from) ?? from, to)
+      }
+      return
+    }
+
+    const path = documents.path(name)
+    const text = await documents.read(name)
+    const changed = changes.reduce((document, [from, to]) => replaceCheck(document, from, to, today), text)
+    await documents.write(name, changed)
+    try {
+      await history.commit([path], `docs(odd): change the checks of ${name}`, '')
+    } catch (error) {
+      if (!(error instanceof XsidianError)) throw error
+      await documents.write(name, text)
+      return { status: 'failed', reason: error.message }
+    }
+    await workspace.checkpoint()
   }
 
   /** Runs what has no result yet, so an old failure is known before anything is spent on the task. */
-  private async before(task: Task, commands: string[], path: string): Promise<End | undefined> {
-    const { shell, workspace, confirm, onBaseline } = this.dependencies
+  private async before(name: string, task: Task, commands: string[]): Promise<End | undefined> {
+    const { documents, shell, workspace, confirm, onBaseline } = this.dependencies
+    const path = documents.path(name)
     const unknown = commands.filter((command) => !this.checked.has(command))
     if (unknown.length === 0) return
 
-    const checks = await baseline(shell, unknown)
+    const checks: Check[] = []
+    const changes: [string, string][] = []
+    for (const first of await baseline(shell, unknown)) {
+      const check = await this.startable(first)
+      if (check.command !== first.command) changes.push([first.command, check.command])
+      checks.push(check)
+    }
     for (const check of checks) this.checked.set(check.command, check)
     onBaseline(checks)
+
+    const unkept = changes.length > 0 ? await this.keep(name, changes) : undefined
+    if (unkept) return unkept
 
     // They would go into the commit of the task.
     const left = (await workspace.changes()).filter((file) => file !== path)
@@ -266,20 +322,19 @@ class Run {
       this.dependencies
     const { leftovers: askLeftovers } = this.dependencies
     const path = documents.path(name)
-    const text = await documents.read(name)
+    let text = await documents.read(name)
     this.document = parseDocument(text)
     const task = nextTask(this.document)
     if (!task) return { status: 'finished' }
     const risks = risksOf(this.document, task)
-    const review = risks ? taskReview({ context, path, document: text, specs: this.document.specs, task, risks }) : undefined
-    const commands = this.commands(this.document)
+    let commands = this.commands(this.document)
 
     await workspace.checkpoint()
     // Whatever is in the tree now is not the work of this run, and would go into its commit.
     if (!leftovers) {
       const others = (await workspace.changes()).filter((file) => file !== path)
       if (others.length > 0) {
-        const found = await askLeftovers(task, others, review !== undefined, commands.length > 0)
+        const found = await askLeftovers(task, others, risks !== undefined, commands.length > 0)
         if (found === 'stop') {
           return { status: 'blocked', reason: `There are uncommitted changes: ${others.join(', ')}. Commit or discard them first.` }
         }
@@ -287,8 +342,13 @@ class Run {
       }
     }
     // With changes already in the tree there is nothing to compare with.
-    const stopped = leftovers ? undefined : await this.before(task, commands, path)
+    const stopped = leftovers ? undefined : await this.before(name, task, commands)
     if (stopped) return stopped
+    // A check that could not start may have changed the document.
+    text = await documents.read(name)
+    this.document = parseDocument(text)
+    commands = this.commands(this.document)
+    const review = risks ? taskReview({ context, path, document: text, specs: this.document.specs, task, risks }) : undefined
 
     const { tokens, ...outcome } = await work(
       {

@@ -37,7 +37,8 @@ test('one run does the first task, resume does the rest: a commit each, nothing 
     title: 'Two files',
     objective: 'Add two files.',
     specs: ['Both files exist'],
-    checks: ['test -f a.ts'],
+    // Its program is not there, as with a virtual environment nobody made.
+    checks: ['.venv/bin/check a.ts'],
     tasks: ['one', 'two'].map((name) => ({ title: `Add ${name}`, specs: [1], files: [`${name}.ts`], commit: `feat: add ${name}` })),
   }
   const planner = new ScriptedModel(() => ({ name: 'strands_structured_output', input: planned }))
@@ -74,6 +75,7 @@ test('one run does the first task, resume does the rest: a commit each, nothing 
       confirm: async () => goOn,
       retry: async () => true,
       leftovers: async () => 'stop',
+      newCommand: async () => 'test -f a.ts',
       verifier: { runner: createStrandsRunner({ model: 'unused' }, project, verifier), maxTurns: 6 },
       correct: async () => false,
       onStep: () => {},
@@ -94,7 +96,12 @@ test('one run does the first task, resume does the rest: a commit each, nothing 
   const second = await resumeLarge(await dependencies(true))
 
   expect(second.status).toBe('finished')
-  expect(show(root, 'log', '--reverse', '--format=%s', 'main..HEAD').split('\n')).toEqual(['docs(odd): plan two-files', 'feat: add one', 'feat: add two'])
+  expect(show(root, 'log', '--reverse', '--format=%s', 'main..HEAD').split('\n')).toEqual([
+    'docs(odd): plan two-files',
+    'docs(odd): change the checks of two-files',
+    'feat: add one',
+    'feat: add two',
+  ])
   expect(show(root, 'show', '--name-only', '--format=', 'HEAD~1').split('\n')).toEqual(['odd/tasks/two-files.md', 'one.ts'])
   expect([show(root, 'branch', '--show-current'), show(root, 'status', '--porcelain')]).toEqual(['feat/two-files', ''])
   expect(show(root, 'show', 'HEAD:odd/tasks/two-files.md')).toContain('verified with `test -f a.ts`')
@@ -150,6 +157,7 @@ test('resume reviews what was left in a risky task, and commits only what is app
       retry: async () => false,
       correct: async () => false,
       leftovers: async () => 'check',
+      newCommand: async () => undefined,
       onStep: () => {},
       onTask: () => {},
       onBaseline: () => {},

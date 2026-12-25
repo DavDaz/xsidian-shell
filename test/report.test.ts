@@ -368,6 +368,10 @@ test('shows what the checks did before the change', () => {
   expect(formatBaseline([oldFailure, { command: 'b', status: 'passed' }])).toBe('Checks before the change:\n- failed: a\nBOOM\n- passed: b')
 })
 
+test('a command that did not start is told apart from one that fails', () => {
+  expect(formatBaseline([{ ...oldFailure, unstartable: true }])).toBe('Checks before the change:\n- could not start: a\nBOOM')
+})
+
 test('a failure that was there before is told apart, and is why the change is not verified', () => {
   const report = formatTask(
     { ...task, id: 'T1', title: 'Add it', status: 'pending' },

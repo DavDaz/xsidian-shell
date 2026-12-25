@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { createApprove, createAsk, createConfirm, createCorrect, createLeftovers, createRetry, createReview, type ApprovePrompts, type Prompts, type ReviewPrompts } from '../src/adapters/terminal.ts'
+import { createApprove, createAsk, createConfirm, createCorrect, createLeftovers, createNewCommand, createRetry, createReview, type ApprovePrompts, type Prompts, type ReviewPrompts } from '../src/adapters/terminal.ts'
 
 const cancelled = Symbol('cancelled')
 
@@ -296,4 +296,23 @@ test('a command that names paths outside the project is never approved for the r
   expect(await createApprove('/repo', true, prompts)('ls /tmp', true)).toBe('once')
 
   expect(shown[0].options).toBeUndefined()
+})
+
+const unstarted = { command: '.venv/bin/python a.py', output: 'sh: .venv/bin/python: not found' }
+
+test('asks for another command and shows why the one given did not start', async () => {
+  const { prompts } = fakePrompts('  python3 a.py  ')
+  const printed: string[] = []
+
+  expect(await createNewCommand(true, prompts, (text) => void printed.push(text))(unstarted)).toBe('python3 a.py')
+  expect(printed.join()).toContain('Could not start: .venv/bin/python a.py')
+  expect(printed.join()).toContain('not found')
+})
+
+test.each([
+  ['an empty answer', '', true],
+  ['a cancel', cancelled, true],
+  ['no terminal', 'python3 a.py', false],
+])('keeps the command after %s', async (_, reply, interactive) => {
+  expect(await createNewCommand(interactive, fakePrompts(reply).prompts, () => {})(unstarted)).toBeUndefined()
 })

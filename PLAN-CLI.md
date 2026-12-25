@@ -423,6 +423,16 @@ Known limits: the planner still chooses, a command may use a tool that is not in
 
 Tried with Ergo (2026-12-25, plan only, answered "Not now", `~/Work/xsidian-compare/checks-documented`, ~0.16 USD): the plan named `verify.py`, `verify_households.py` and `verify_subscriptions.py` as the README writes them, with `.venv/bin/python`. That copy has no `.venv`, so there they would fail before the change, and a new failure inside them would not be told apart. The tasks were not run.
 
+### A check that cannot start (2026-12-25, branch `feat/check-cannot-start`)
+
+Cause: the planner copied `.venv/bin/python` from a README into a project without `.venv`. Such a check fails before the change, so a new failure inside what it covers is not told apart.
+
+Changed: a check that exits with 126 or 127 did not start. On the large route, before the first task, xsidian asks for another command (empty keeps it), which needs its own approval. It goes in the `Tests:` header and the log, committed on its own so it is not taken for the work of the task. A configured command is replaced for the run only.
+
+Tried with the built binary and no model (`~/Work/xsidian-compare/checks-documented`, resume of the planned document, header cut to the three database checks): each `.venv` command was asked about, two were replaced and one kept, the document was committed, and T1 was declined. 0 tokens.
+
+Known limits: a command that starts and then fails for the environment, such as a missing module or database, is a failure like any other. A small change does not ask.
+
 ## Resume a document in gentle-shell
 
 `gentle-shell` runs apart from Pi, in `~/.gentle-shell`, and uses the AWS credentials of the terminal.

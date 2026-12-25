@@ -47,3 +47,11 @@ test('each check can be remembered by its own text', async () => {
 
   expect(remembered).toEqual(['a', 'b'])
 })
+
+test('a command that is not found or cannot be run did not start', async () => {
+  const { run } = shell({ missing: 127, locked: 126, wrong: 1 })
+
+  const checks = await baseline(run, ['missing', 'locked', 'wrong'])
+
+  expect(checks.map((check) => check.status === 'failed' && Boolean(check.unstartable))).toEqual([true, true, false])
+})
