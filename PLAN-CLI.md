@@ -92,7 +92,7 @@ A mistake would be hard to detect, hard to undo, or reaches beyond the change:
 
 - It starts only on a clean Git tree, so the diff holds only what xsidian did.
 - It edits files without asking. **Every shell command asks for approval**, showing the full command.
-- The `verify` commands come from the repository, so they are shown and approved before they run. On failure the output goes back to the worker, 3 attempts at most.
+- The `verify` commands come from the repository, so they are shown and approved before they run. On failure the output goes back to the worker, 3 attempts at most, also when it did not finish: the failing check says what is left.
 - It ends with the diff and a `Risk:` line. It does not commit.
 
 ### Large
@@ -382,7 +382,7 @@ Again the same day with a temporary PostgreSQL and `psycopg` for the checks (the
 
 Pending from this trial:
 
-- A worker that does not finish is not tried again, even when a check says what is left.
+- ~~A worker that does not finish is not tried again, even when a check says what is left.~~ Done on 2026-12-25 (branch `feat/retry-unfinished`): a failing check offers another attempt. Not tried with a real model.
 - The write deadline can leave a large file unread.
 - Every run of a check asks again: 47 approvals, most of them the same six commands.
 

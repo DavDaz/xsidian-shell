@@ -74,7 +74,7 @@ A worker makes the change, then commands check it. It needs a terminal and a cle
 
 - Each file the worker reads or edits is shown as it happens, so you can stop a run that is getting nowhere with Ctrl-C.
 - Files are edited without asking. **Every command asks for your approval**, showing it in full. The default answer is no.
-- The checks are the `verify` commands of the configuration. Without them, the worker proposes up to 3. When one fails, xsidian shows the end of its output and asks before giving it to a new worker, 3 attempts in all.
+- The checks are the `verify` commands of the configuration. Without them, the worker proposes up to 3. When one fails, xsidian shows the end of its output and asks before giving it to a new worker, 3 attempts in all. A worker that did not finish gets the same offer when a check fails; if it is declined, or no check fails, the change ends as incomplete.
 - With `verify` set, its commands also run **before** the worker, so you approve each one once more. One that already fails is not tried again and the worker is told not to chase it; the change then ends as not verified. If those commands leave files in the tree, xsidian stops before writing anything.
 - It ends with the diff and one of: verified, not verified, nothing changed, rejected, failed or incomplete. The last three exit with code 1, as does a change that could not start.
 - It never commits or pushes. To drop a change, use Git (`git restore` and, for new files, `git clean`).

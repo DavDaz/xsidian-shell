@@ -89,6 +89,8 @@ interface Failure {
   command: string
   output: string
   files: string[]
+  /** Set when the attempt stopped short, with what it said was left. */
+  unfinished?: { left: string }
 }
 
 /** What a small change is reviewed against: the request itself, which has no specs. */
@@ -137,7 +139,16 @@ export function taskBrief({ context, path, document, task }: { context: string; 
 
 function retry(brief: string, failure?: Failure): string {
   if (!failure) return brief
-  return `${brief}\n\nA previous attempt changed these files, which you may read:\n${failure.files.join('\n')}\nThen \`${failure.command}\` failed. Fix it. Its output:\n${failure.output}`
+  const { command, output, files, unfinished } = failure
+
+  return [
+    `${brief}\n`,
+    unfinished && `A previous attempt did not finish the change.${unfinished.left ? ` It said: ${unfinished.left}` : ''}`,
+    `${unfinished ? 'It' : 'A previous attempt'} changed these files, which you may read:\n${files.join('\n')}`,
+    `Then \`${command}\` failed. ${unfinished ? 'Finish the change and fix it' : 'Fix it'}. Its output:\n${output}`,
+  ]
+    .filter(Boolean)
+    .join('\n')
 }
 
 /** What one task of a large change is reviewed against. */
@@ -256,13 +267,6 @@ export async function work(
     tokens: addTokens(...spent),
   })
 
-  // What was written is checked even when the worker stops short, so its errors are seen.
-  // It stays incomplete: nothing is tried again.
-  const unfinished = async (commands: string[], error?: string) => {
-    checks = (await workspace.changes()).length > 0 ? await check(commands) : []
-    return finish('incomplete', error)
-  }
-
   /** The first review of the change, or the check of its correction. */
   const reviewed = async (files: string[]): Promise<Verdict> => {
     const input = { ...review!, checks, files, diff: await workspace.diff() }
@@ -282,11 +286,12 @@ export async function work(
     // Checking what is already there takes the place of the first attempt.
     const checkOnly = leftovers === 'check' && attempt === 1
     let proposed: string[] = []
+    /** Set when the worker stopped short. */
+    let short: { left: string; error?: string } | undefined
 
     if (checkOnly) {
       summary = 'The changes were already in the tree.'
     } else {
-      let data: Work
       const given = await give(project, expected)
       try {
         const response = await worker.run({
@@ -299,29 +304,32 @@ export async function work(
           writeBy: WRITE_BY,
           given: given.paths,
         })
-        data = response.data
         spent.push(response.tokens)
         onAttempt(response.tokens, response.turns, response.tools, response.ms)
+        const { data } = response
+        summary = data.summary
+        proposed = data.checks.slice(0, MAX_PROPOSED_CHECKS)
+        if (!data.done) short = { left: data.summary }
       } catch (error) {
         if (!(error instanceof AgentError)) throw error
         spent.push(error.tokens)
         onAttempt(error.tokens, error.turns, error.tools, error.ms)
-        return unfinished(verify, error.message)
+        short = { left: '', error: error.message }
       }
-
-      summary = data.summary
-      if (!data.done) return unfinished(verify.length > 0 ? verify : data.checks.slice(0, MAX_PROPOSED_CHECKS))
-      proposed = data.checks.slice(0, MAX_PROPOSED_CHECKS)
     }
 
     const files = await workspace.changes()
     // A correction that undoes everything does not fix what was asked for.
-    if (files.length === 0) return finish(corrected ? 'rejected' : 'unchanged')
+    if (files.length === 0 && !short) return finish(corrected ? 'rejected' : 'unchanged')
 
-    checks = await check(verify.length > 0 ? verify : proposed)
+    // What was written is checked even when the worker stops short, so its errors are seen.
+    checks = files.length > 0 ? await check(verify.length > 0 ? verify : proposed) : []
     const failed = checks.find((check) => check.status === 'failed' && !check.before)
 
+    // Only a failing check says what is left, so without one nothing is tried again.
     if (!failed) {
+      if (short) return finish('incomplete', short.error)
+
       const passed = checks.length > 0 && checks.every((check) => check.status === 'passed')
       const status = passed ? 'verified' : 'unverified'
       if (!review) return finish(status)
@@ -334,7 +342,14 @@ export async function work(
       failure = undefined
       continue
     }
-    if (attempt >= MAX_ATTEMPTS || !(await mayRetry(failed))) return finish('failed')
-    failure = { command: failed.command, output: failed.output!, files: await visible(project, files) }
+    if (attempt >= MAX_ATTEMPTS || !(await mayRetry(failed))) {
+      return short ? finish('incomplete', short.error) : finish('failed')
+    }
+    failure = {
+      command: failed.command,
+      output: failed.output!,
+      files: await visible(project, files),
+      ...(short ? { unfinished: { left: short.left } } : {}),
+    }
   }
 }

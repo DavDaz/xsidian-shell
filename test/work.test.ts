@@ -158,8 +158,49 @@ test('a worker that changed nothing runs no check', async () => {
   expect(commands).toEqual([])
 })
 
+const halfway = { done: false, summary: 'The old expectations are left', checks: ['bun test'] }
+
+test('a worker that did not finish gets another attempt when a check shows what is left', async () => {
+  const { run, requests, offered } = setup({ replies: [halfway, done], results: [failed, passed] })
+
+  expect((await run()).status).toBe('verified')
+  expect(offered).toEqual(['bun test'])
+  for (const part of ['did not finish', 'The old expectations are left', 'src/a.ts', 'bun test', 'BOOM']) {
+    expect(requests[1]?.prompt).toContain(part)
+  }
+})
+
+test('a run that failed is tried again too when a check fails', async () => {
+  const fake = fakeRunner(done)
+  let calls = 0
+  const worker: AgentRunner = {
+    run: async (request) => {
+      if (calls++ === 0) throw new AgentError('limitTurns', FAKE_TOKENS)
+      return fake.runner.run(request)
+    },
+  }
+  const { run } = setup({ worker, verify: ['npm test'], results: [failed, passed] })
+
+  expect((await run()).status).toBe('verified')
+  expect(fake.requests[0]?.prompt).toContain('did not finish')
+})
+
+test('an unfinished worker is tried 3 times at most, and stays incomplete', async () => {
+  const { run, requests } = setup({ replies: [halfway], results: [failed] })
+
+  expect((await run()).status).toBe('incomplete')
+  expect(requests).toHaveLength(3)
+})
+
+test('a worker that did not finish is not tried again when no check fails', async () => {
+  const { run, requests, offered } = setup({ replies: [halfway] })
+
+  expect((await run()).status).toBe('incomplete')
+  expect([offered.length, requests.length]).toEqual([0, 1])
+})
+
 test('a worker that did not finish is incomplete, and its changes are still checked', async () => {
-  const { run, commands, offered, requests } = setup({ replies: [{ ...done, done: false }], results: [failed] })
+  const { run, commands, offered, requests } = setup({ replies: [{ ...done, done: false }], results: [failed], retries: false })
 
   expect(await run()).toMatchObject({
     status: 'incomplete',
@@ -167,7 +208,7 @@ test('a worker that did not finish is incomplete, and its changes are still chec
     checks: [{ command: 'bun test', status: 'failed', output: 'BOOM' }],
   })
   expect(commands).toEqual(['bun test'])
-  expect([offered.length, requests.length]).toEqual([0, 1])
+  expect([offered, requests.length]).toEqual([['bun test'], 1])
 })
 
 test('a worker that did not finish and changed nothing runs no check', async () => {
