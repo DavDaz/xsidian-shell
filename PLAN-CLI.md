@@ -368,7 +368,23 @@ Trial (2026-12-25, Ergo, the large request of the comparison, one run on a clean
 - 6 changed files fail the format check, and `pnpm run build` of the api runs its tests again.
 - Who approved and scored is Claude, as in the comparison.
 
-Pending: run it with a PostgreSQL available from the start, to see whether the worker finds and fixes those e2e failures.
+Again the same day with a temporary PostgreSQL and `psycopg` for the checks (the embedded ones of the evaluation folder), from another clean copy (`~/Work/xsidian-compare/checks-pg`), with a new plan:
+
+| Test | Requirements met | Cost (USD) | Approved / refused / rescues |
+|---|---|---|---|
+| large, xsidian | 12 of 12; 4 of 4 tasks committed, all verified | 2.11 | 47 / 1 / 2 |
+
+- All six checks passed before the change, so every failure was new. The e2e check caught the stale expectations and the worker fixed them in `api/test/app.e2e-spec.ts`. The hidden tests passed (7 of 7), the e2e 207 of 207 and `verify.py`.
+- This plan left `verify.py` out of its checks. The first plan named it: what the planner names changes between runs.
+- Rescue 1: Ergo wrote a literal `\n` into a TypeScript file, spent about 30 edits on it and ran out of its 40 turns.
+- Rescue 2: the worker lost its reading tools after its write deadline before it had read the e2e expectations. It asked for a script to edit them, refused, and then read with commands. An unfinished worker is not tried again, although the failing check showed what was missing.
+- 9 changed files fail the format check.
+
+Pending from this trial:
+
+- A worker that does not finish is not tried again, even when a check says what is left.
+- The write deadline can leave a large file unread.
+- Every run of a check asks again: 47 approvals, most of them the same six commands.
 
 ## Resume a document in gentle-shell
 
