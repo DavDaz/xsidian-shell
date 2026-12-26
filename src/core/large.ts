@@ -33,8 +33,8 @@ export interface LargeDependencies extends Pick<WorkDependencies, 'worker' | 'wo
    * `reviewed`: checking them reviews them. `checked`: there are commands to check them with.
    */
   leftovers(task: Task, files: string[], reviewed: boolean, checked: boolean): Promise<Leftovers | 'stop'>
-  /** Another command for one that cannot start. Nothing keeps it. */
-  newCommand(check: { command: string; output: string }): Promise<string | undefined>
+  /** Another command for one that fails before anything is changed. Nothing keeps it. */
+  newCommand(check: { command: string; output: string; unstartable?: boolean }): Promise<string | undefined>
   /** Shows what the commands did before anything was changed. */
   onBaseline(checks: Check[]): void
   onStep(step: Step): void
@@ -66,6 +66,9 @@ const NO_TERMINAL = 'There is no terminal to approve the plan and the commands, 
 
 type End = Pick<LargeResult, 'status' | 'reason'>
 
+/** A command put in place of another. `unstartable`: the first one never ran. */
+type Replacement = { from: string; to: string; unstartable: boolean }
+
 /** One run over a large change: what it spent and how it ends. */
 class Run {
   private readonly spent: Tokens[] = []
@@ -73,7 +76,7 @@ class Run {
   private document?: TaskDocument
   /** What each command last did: what a task leaves is where the next one starts. */
   private readonly checked = new Map<string, Check>()
-  /** Configured commands that could not start, and what runs in their place until the program ends. */
+  /** Configured commands replaced before the change, and what runs in their place until the program ends. */
   private readonly replaced = new Map<string, string>()
 
   constructor(private readonly dependencies: LargeDependencies) {}
@@ -199,11 +202,14 @@ class Run {
     return verify.length > 0 ? verify.map((command) => this.replaced.get(command) ?? command) : document.tests
   }
 
-  /** Asks for another command while one cannot start: a check that never ran would hide what it covers. */
-  private async startable(check: Check): Promise<Check> {
+  /**
+   * Asks for another command while one fails before anything is changed: what it covers could not be told
+   * apart from an old failure. The same command runs again, as what it needs may have been fixed.
+   */
+  private async settle(check: Check): Promise<Check> {
     const { shell, newCommand } = this.dependencies
     let current = check
-    while (current.status === 'failed' && current.unstartable) {
+    while (current.status === 'failed') {
       const command = code((await newCommand(current)) ?? '')
       if (!command) break
       const next = (await baseline(shell, [command]))[0]!
@@ -217,10 +223,10 @@ class Run {
    * The approved document takes the new commands in a commit of its own, so that it is not taken for the
    * work of the task. Configured commands are not in it.
    */
-  private async keep(name: string, changes: [from: string, to: string][]): Promise<End | undefined> {
+  private async keep(name: string, changes: Replacement[]): Promise<End | undefined> {
     const { documents, history, workspace, verify, today } = this.dependencies
     if (verify.length > 0) {
-      for (const [from, to] of changes) {
+      for (const { from, to } of changes) {
         // The command replaced may itself be the replacement of a configured one.
         this.replaced.set(verify.find((command) => (this.replaced.get(command) ?? command) === from) ?? from, to)
       }
@@ -229,7 +235,7 @@ class Run {
 
     const path = documents.path(name)
     const text = await documents.read(name)
-    const changed = changes.reduce((document, [from, to]) => replaceCheck(document, from, to, today), text)
+    const changed = changes.reduce((document, { from, to, unstartable }) => replaceCheck(document, from, to, unstartable, today), text)
     await documents.write(name, changed)
     try {
       await history.commit([path], `docs(odd): change the checks of ${name}`, '')
@@ -249,10 +255,13 @@ class Run {
     if (unknown.length === 0) return
 
     const checks: Check[] = []
-    const changes: [string, string][] = []
+    const changes: Replacement[] = []
     for (const first of await baseline(shell, unknown)) {
-      const check = await this.startable(first)
-      if (check.command !== first.command) changes.push([first.command, check.command])
+      const check = await this.settle(first)
+      if (check.command !== first.command) {
+        const unstartable = first.status === 'failed' && Boolean(first.unstartable)
+        changes.push({ from: first.command, to: check.command, unstartable })
+      }
       checks.push(check)
     }
     for (const check of checks) this.checked.set(check.command, check)
@@ -344,7 +353,7 @@ class Run {
     // With changes already in the tree there is nothing to compare with.
     const stopped = leftovers ? undefined : await this.before(name, task, commands)
     if (stopped) return stopped
-    // A check that could not start may have changed the document.
+    // A check that was replaced changed the document.
     text = await documents.read(name)
     this.document = parseDocument(text)
     commands = this.commands(this.document)

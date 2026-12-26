@@ -70,7 +70,8 @@ function setup({
     found: [] as { task: string; files: string[]; reviewed: boolean; checked: boolean }[],
     commands: [] as string[],
     baselines: [] as string[][],
-    unstarted: [] as string[],
+    /** The commands another one was asked for. */
+    replacing: [] as string[],
   }
   /** Worker runs at the last checkpoint: only later ones leave changes in the tree. */
   let before = 0
@@ -140,8 +141,8 @@ function setup({
     },
     retry: async () => true,
     newCommand: async ({ command }) => {
-      state.unstarted.push(command)
-      return instead[state.unstarted.length - 1]
+      state.replacing.push(command)
+      return instead[state.replacing.length - 1]
     },
     verifier: { runner: verifier.runner, maxTurns: 12 },
     correct: async () => corrects,
@@ -702,7 +703,7 @@ test('a check that cannot start is replaced before the first task, and the docum
   const result = await start()
 
   expect(result.status).toBe('finished')
-  expect(state.unstarted).toEqual(['venv check'])
+  expect(state.replacing).toEqual(['venv check'])
   expect(state.baselines).toEqual([['passed python3 check', 'passed make test']])
   expect(state.asked.map((one) => one.question)).toEqual(['Continue with T2: Add the screen?'])
   expect(state.commands.filter((command) => command === 'venv check')).toHaveLength(1)
@@ -728,7 +729,7 @@ test('asks again while the command given cannot start either', async () => {
 
   await start()
 
-  expect(state.unstarted).toEqual(['a', 'b'])
+  expect(state.replacing).toEqual(['a', 'b'])
   expect(state.documents.get('budgets')).toContain('`a` could not start, `c` runs instead.')
 })
 
@@ -750,6 +751,54 @@ test('a replacement the person does not approve leaves the check as it was', asy
   const result = await start()
 
   expect(result.status).toBe('paused')
-  expect(state.unstarted).toEqual(['a'])
+  expect(state.replacing).toEqual(['a'])
   expect(state.documents.get('budgets')).toContain('Tests: `a`.')
+})
+
+test('a check that fails before any change can be replaced, and the log says it was failing', async () => {
+  const { start, state } = setup({ planned: ['make e2e'], broken: ['make e2e'], instead: ['make e2e-local'] })
+
+  const result = await start()
+
+  expect(result.status).toBe('finished')
+  expect(state.replacing).toEqual(['make e2e'])
+  expect(state.baselines).toEqual([['passed make e2e-local']])
+  expect(state.asked.map((one) => one.question)).toEqual(['Continue with T2: Add the screen?'])
+  expect(state.commits[1]?.message).toBe('docs(odd): change the checks of budgets')
+  const document = state.documents.get('budgets')!
+  expect(document).toContain('Tests: `make e2e-local`.')
+  expect(document).toContain('`make e2e` already failed before the change, `make e2e-local` runs instead.')
+})
+
+test('the same command given again runs again, and one that now passes changes nothing', async () => {
+  const { start, state, dependencies } = setup({ planned: ['a'], instead: ['a'] })
+  let runs = 0
+  dependencies.shell = { run: async () => ({ approved: true, exitCode: runs++ === 0 ? 1 : 0, output: 'no database' }) }
+
+  const result = await start()
+
+  expect(result.status).toBe('finished')
+  expect(state.replacing).toEqual(['a'])
+  expect(state.baselines).toEqual([['passed a']])
+  expect(state.documents.get('budgets')).not.toContain('runs instead')
+  expect(state.commits.map((commit) => commit.message)).not.toContain('docs(odd): change the checks of budgets')
+})
+
+test('asks again while the replacement fails too, and keeps the last one', async () => {
+  const { start, state } = setup({ planned: ['a'], broken: ['a', 'b'], instead: ['b'], confirms: [false] })
+
+  const result = await start()
+
+  expect(result.status).toBe('paused')
+  expect(state.replacing).toEqual(['a', 'b'])
+  expect(state.asked.map((one) => one.question)).toEqual(['These checks already fail, before any change: b. Start T1 anyway?'])
+})
+
+test('a configured command that fails before the change is replaced for the run only', async () => {
+  const { start, state } = setup({ verify: ['a'], broken: ['a'], instead: ['b'] })
+
+  await start()
+
+  expect(state.commands).toEqual(['a', 'b', 'b', 'b'])
+  expect(state.documents.get('budgets')).not.toContain('runs instead')
 })

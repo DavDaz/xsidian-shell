@@ -431,7 +431,15 @@ Changed: a check that exits with 126 or 127 did not start. On the large route, b
 
 Tried with the built binary and no model (`~/Work/xsidian-compare/checks-documented`, resume of the planned document, header cut to the three database checks): each `.venv` command was asked about, two were replaced and one kept, the document was committed, and T1 was declined. 0 tokens.
 
-Known limits: a command that starts and then fails for the environment, such as a missing module or database, is a failure like any other. A small change does not ask.
+Known limits: a small change does not ask.
+
+### A check that already fails (2026-12-26, branch `feat/check-already-fails`)
+
+Cause: a check that starts and fails for the environment, such as a missing module or database, was kept as an old failure, so a new failure inside what it covers was not told apart.
+
+Changed: before the first task, every failing check can be given another command, not only one that cannot start. The same command runs again, for when what it needs was fixed in the meantime; an empty answer keeps it. The code does not guess why it fails: it shows the output and the person decides. The log says which of the two it was.
+
+Known limits: a real old failure costs one more Enter. The person can give a weaker command; the log of the document shows it, except for a configured one. A small change does not ask.
 
 ## Resume a document in gentle-shell
 

@@ -206,8 +206,14 @@ test('a new plan leaves a header written by hand', () => {
 test('a check is replaced in the header, and the log says why', () => {
   const before = renderDocument({ ...input, tests: ['old a.py', 'pnpm  test'] })
 
-  const text = replaceCheck(before, 'old a.py', 'new a.py', '2026-12-24')
+  const text = replaceCheck(before, 'old a.py', 'new a.py', true, '2026-12-24')
 
   expect(parseDocument(text).tests).toEqual(['new a.py', parseDocument(before).tests[1]!])
   expect(text).toEndWith('(2026-12-24, check changed): `old a.py` could not start, `new a.py` runs instead.\n')
+})
+
+test('the log tells a check that was failing from one that could not start', () => {
+  const text = replaceCheck(renderDocument({ ...input, tests: ['old'] }), 'old', 'new', false, '2026-12-24')
+
+  expect(text).toEndWith('(2026-12-24, check changed): `old` already failed before the change, `new` runs instead.\n')
 })

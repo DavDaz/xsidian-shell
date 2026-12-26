@@ -150,17 +150,18 @@ export function createRetry(
   }
 }
 
-/** Shows why a check did not start and asks for the command to run instead. */
+/** Shows why a check fails before any change and asks for the command to run instead. */
 export function createNewCommand(
   interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY),
   prompts: Pick<ReviewPrompts, 'text' | 'isCancel'> = clack,
   print: (text: string) => void = console.log,
 ): LargeDependencies['newCommand'] {
-  return async ({ command, output }) => {
+  return async ({ command, output, unstartable }) => {
     if (!interactive) return undefined
 
-    print(`\nCould not start: ${clean(command)}\n${outputTail(output)}`)
-    const answer = await prompts.text({ message: 'Command to run instead? Leave it empty to keep this one.' })
+    const how = unstartable ? 'Could not start' : 'Already fails, before any change'
+    print(`\n${how}: ${clean(command)}\n${outputTail(output)}`)
+    const answer = await prompts.text({ message: 'Command to run instead? The same one runs it again; leave it empty to keep it.' })
     return prompts.isCancel(answer) ? undefined : String(answer ?? '').trim() || undefined
   }
 }

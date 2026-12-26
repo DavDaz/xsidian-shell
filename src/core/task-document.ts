@@ -237,8 +237,8 @@ export function reviseDocument(text: string, plan: Plan, comment: string, date: 
   return appendLog(revised.join('\n'), 'change requested', comment, date)
 }
 
-/** Puts another command in place of one of the header that cannot start. */
-export function replaceCheck(text: string, from: string, to: string, date: string): string {
+/** Puts another command in place of one of the header that fails before any change. */
+export function replaceCheck(text: string, from: string, to: string, unstartable: boolean, date: string): string {
   const lines = text.split(/\r?\n/)
   const header = headerEnd(lines)
   for (let index = 0; index < header; index++) {
@@ -247,5 +247,6 @@ export function replaceCheck(text: string, from: string, to: string, date: strin
       return `${before}${commands.map((command) => `\`${command}\``).join(', ')}.`
     })
   }
-  return appendLog(lines.join('\n'), 'check changed', `\`${from}\` could not start, \`${to}\` runs instead.`, date)
+  const cause = unstartable ? 'could not start' : 'already failed before the change'
+  return appendLog(lines.join('\n'), 'check changed', `\`${from}\` ${cause}, \`${to}\` runs instead.`, date)
 }

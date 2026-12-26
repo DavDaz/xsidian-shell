@@ -298,7 +298,7 @@ test('a command that names paths outside the project is never approved for the r
   expect(shown[0].options).toBeUndefined()
 })
 
-const unstarted = { command: '.venv/bin/python a.py', output: 'sh: .venv/bin/python: not found' }
+const unstarted = { command: '.venv/bin/python a.py', output: 'sh: .venv/bin/python: not found', unstartable: true }
 
 test('asks for another command and shows why the one given did not start', async () => {
   const { prompts } = fakePrompts('  python3 a.py  ')
@@ -307,6 +307,17 @@ test('asks for another command and shows why the one given did not start', async
   expect(await createNewCommand(true, prompts, (text) => void printed.push(text))(unstarted)).toBe('python3 a.py')
   expect(printed.join()).toContain('Could not start: .venv/bin/python a.py')
   expect(printed.join()).toContain('not found')
+})
+
+test('asks for another command when a check already fails, and says the same one runs it again', async () => {
+  const { prompts, shown } = fakePrompts('make e2e')
+  const printed: string[] = []
+
+  await createNewCommand(true, prompts, (text) => void printed.push(text))({ command: 'make e2e', output: 'connection refused' })
+
+  expect(printed.join()).toContain('Already fails, before any change: make e2e')
+  expect(printed.join()).toContain('connection refused')
+  expect(shown[0]?.options.message).toContain('The same one runs it again')
 })
 
 test.each([
