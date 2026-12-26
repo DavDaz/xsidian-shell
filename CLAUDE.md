@@ -1,0 +1,94 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+xsidian is a terminal agent, compiled with Bun, that sizes a request and does what it needs: answer it, make a small change, or plan a large one. `README.md` says what it does today. `PLAN-CLI.md` holds the working rules, the design decisions with their reasons, and the results of real runs: read its relevant section before changing a behavior.
+
+## Commands
+
+```bash
+bun install
+bun check                                  # types and tests (runs the "check" script); must pass before work is done
+bun check --no-script                      # types only
+bun test test/work.test.ts                 # one file
+bun test test/work.test.ts -t "some name"  # one test, by name
+bun run build                              # runs check, then compiles dist/xsidian
+bun run dev doctor                         # run from source; doctor calls no model
+```
+
+- There is no linter or formatter: match the surrounding style (no semicolons, single quotes, `.ts` in import paths).
+- Tests spend no tokens. **A request or `resume` calls Amazon Bedrock and spends money**, so do not run one unless asked.
+- `bun run dev` works on this repository. To try another project, run `dist/xsidian` from its folder.
+- Routes that write need a terminal on stdin and stdout. Without one they stop before changing anything, so they cannot be tried from a non-interactive shell.
+
+## Working rules
+
+From `PLAN-CLI.md`:
+
+- One phase at a time, with approval before starting each one. Add nothing from its "Out of scope for now" list.
+- Test first: see the test fail, then implement.
+- Everything in the repository is in English.
+- xsidian works on any project: assume no language, framework or layout of the target.
+- If the Strands API differs from the document, the types in `node_modules/@strands-agents` win. Read "Strands and Bun notes" before touching `src/adapters/strands/`.
+- Avoid over-engineering: an interface needs two real implementations (a test fake counts) or a safety boundary; DRY at the third repetition; classes only to protect state; steps are functions.
+
+A change of behavior also updates `README.md` and, when it has a cause or a decision worth keeping, a dated section of `PLAN-CLI.md`.
+
+## Architecture
+
+**The model observes, the code decides.** Models only fill Zod schemas (`core/schemas.ts`). Routes, permissions, limits, approvals and verdicts are plain TypeScript, and nothing a model says may grant a permission.
+
+### Layers
+
+- `src/core/` holds the rules. It may import only its own files and `zod`; everything else arrives as a parameter. `test/architecture.test.ts` enforces it, and also rejects the text `process.`, `Bun.` or `console.` anywhere in core, comments included.
+- `src/adapters/` touches the outside world: Git, disk, shell, terminal, Strands.
+- `src/cli.ts` only wires the adapters into core and sets the exit code.
+
+### Flow
+
+- `core/flow.ts` loops: triage, then `route()` (`core/route.ts`, a pure function where the first rule that applies wins), then that step, until a route is final. Clarifying, exploring and asking happen at most once each, and triage runs again after each one.
+- `core/large.ts` plans, gets the document approved, then does one task and one commit at a time. `resume` enters here directly.
+- Both writing routes go through `work()` in `core/phases/work.ts`: worker → format → checks → up to 3 attempts → review of risky changes (`phases/verify.ts`) → at most one correction. A change there affects both routes.
+- Checks also run before the change (`phases/checks.ts`). One that already failed is marked `before`: it is not retried, and it keeps the change from being `verified`.
+
+### Agents
+
+Each step calls `AgentRunner.run()` (`core/agent-runner.ts`) with a fresh agent, an access level (`none`, `read`, `write`), a turn limit and a reading budget. `adapters/strands/agent.ts` is the only implementation outside the tests. It enforces what asking the model did not achieve: the last 2 turns are reserved for the answer, and a worker that has not tried to edit after `writeBy` turns loses its reading tools.
+
+A failed run throws `AgentError`, which carries the tokens spent: catch it where the flow can go on, and still count them. `XsidianError` is for messages meant for the person.
+
+The budgets and turn constants come from measured real runs, noted beside them or in `PLAN-CLI.md`. Do not adjust them by guess.
+
+### State of a large change
+
+`odd/tasks/<feature>.md` in the target project is the only state, and people or gentle-shell may edit it. `core/task-document.ts` both writes and parses it, so keep `renderDocument`, `parseDocument` and the `HEADER` expression in step, and compatible with gentle-shell. A document committed as it is counts as approved. Task status travels in the commit of the task.
+
+### Safety boundaries
+
+The interfaces in `core/project.ts` are split by permission, and each has one adapter allowed to do that thing:
+
+| Interface | Adapter | Rule |
+|---|---|---|
+| `Project` | `git-project.ts` | Read only. Never shows ignored, excluded or sensitive files |
+| `Workspace` | `git-workspace.ts` | The only one that edits files for the worker. Checks every path first |
+| `Shell` | `shell.ts` | The only one that runs commands, always with an approval |
+| `History` | `git-history.ts` | The only one that branches and commits. Never pushes, deletes or rewrites |
+
+- Run Git only through `runGit()`: no shell, with hooks and `core.fsmonitor` disabled. The one exception is `GitProject.open`, which finds the root with `rev-parse`.
+- Text from a model or a command goes through `clean`, `cleanLines` or `visible` before it is printed. A command shown for approval uses `visible`, which escapes hidden characters instead of removing them.
+- The configuration is a strict Zod object, so an unknown field is an error. A new field goes in `adapters/config.ts` and in the table of `README.md`.
+- The build flags keep the executable from loading the `.env` or `bunfig.toml` of the project where it runs. Keep them.
+
+## Tests
+
+`test/` mirrors the modules. Use the existing helpers instead of new mocks:
+
+- `fakeRunner(...replies)`: a fake `AgentRunner` for core logic. It validates replies against the schema and records the requests.
+- `fakeProject(files, contents)`: an in-memory `Project`.
+- `ScriptedModel`: a Strands model that plays tool calls, for the real agent loop.
+- `tempRepo(files)`: a real temporary Git repository, for the adapters and end-to-end routes.
+- `triageData(overrides)`: a valid triage answer.
+
+## Not part of the application
+
+`.claude/skills/` (installed AWS skills) and `.engram/` (synced memory, committed on its own as `chore: sync engram memories`) are most of the tracked files. Leave them out of searches and of feature commits.

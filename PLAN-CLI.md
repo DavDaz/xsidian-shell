@@ -555,7 +555,7 @@ Not used for now: Abstract Factory, Builder, Prototype and Singleton.
   "verify": ["npm test"],
   "format": "npx prettier --write --ignore-unknown",
   "exclude": [".agents", ".claude", ".engram", ".codegraph"],
-  "limits": { "triageTurns": 4, "exploreTurns": 15, "planTurns": 8, "workTurns": 40 }
+  "limits": { "triageTurns": 4, "exploreTurns": 15, "planTurns": 8, "workTurns": 40, "verifyTurns": 12 }
 }
 ```
 
