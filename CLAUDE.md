@@ -34,6 +34,17 @@ From `PLAN-CLI.md`:
 
 A change of behavior also updates `README.md` and, when it has a cause or a decision worth keeping, a dated section of `PLAN-CLI.md`.
 
+## Design
+
+Start with the simplest design that works. As the code grows, look for where a pattern (creational, structural or behavioral) would improve it, such as repeated conditionals, duplication or a part that keeps changing, and introduce it then. When proposing one, name the pattern and the problem it solves.
+
+- Encapsulate what varies.
+- Program to an interface, not an implementation.
+- Favor composition over inheritance.
+- Follow SOLID.
+
+These never justify complexity ahead of need: the over-engineering limit above decides when an interface or a class is earned. `PLAN-CLI.md` ("SOLID" and "Patterns") shows how they apply today.
+
 ## Architecture
 
 **The model observes, the code decides.** Models only fill Zod schemas (`core/schemas.ts`). Routes, permissions, limits, approvals and verdicts are plain TypeScript, and nothing a model says may grant a permission.
