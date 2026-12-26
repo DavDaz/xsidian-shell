@@ -732,3 +732,10 @@ test('tells apart the files that appeared while formatting', async () => {
   expect(outcome.files).toEqual(['src/a.ts', '.formatter-cache'])
   expect(outcome.checkFiles).toEqual(['.formatter-cache'])
 })
+
+test('the commit message is the one of the first attempt, as the next ones only say what they fixed', async () => {
+  const first = { ...done, commit: 'feat: add alias' }
+  const { run } = setup({ replies: [first, { ...done, commit: 'fix: typo' }], results: [failed, passed] })
+
+  expect((await run()).commit).toBe('feat: add alias')
+})

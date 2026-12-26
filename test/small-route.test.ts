@@ -1,12 +1,15 @@
 import { expect, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
+import { chmodSync, existsSync } from 'node:fs'
+import { GitHistory } from '../src/adapters/git-history.ts'
+import { commitSmall } from '../src/core/commit.ts'
 import { GitProject } from '../src/adapters/git-project.ts'
 import { GitWorkspace } from '../src/adapters/git-workspace.ts'
 import { createShell } from '../src/adapters/shell.ts'
 import { createStrandsRunner } from '../src/adapters/strands/agent.ts'
 import { smallBrief, work } from '../src/core/phases/work.ts'
 import { ScriptedModel } from './scripted-model.ts'
-import { git, tempRepo } from './temp-repo.ts'
+import { git, tempRepo, write } from './temp-repo.ts'
 import { triageData } from './triage-data.ts'
 
 test('a scripted worker writes a real file, an approved command checks it, and nothing is committed', async () => {
@@ -45,4 +48,34 @@ test('a scripted worker writes a real file, an approved command checks it, and n
   expect(outcome.diff).toContain('+fresh')
   expect(asked).toEqual(['test -f b.ts'])
   expect(head()).toBe(before)
+})
+
+test('a committed change goes to a new branch with only its files, and runs no hook', async () => {
+  const root = tempRepo({ 'a.ts': 'a\n' })
+  git(root, 'symbolic-ref', 'HEAD', 'refs/heads/main')
+  git(root, 'config', 'user.name', 't')
+  git(root, 'config', 'user.email', 't@t')
+  git(root, 'commit', '--quiet', '-m', 'init')
+  write(root, '.git/hooks/pre-commit', '#!/bin/sh\ntouch HOOK-RAN\n')
+  chmodSync(`${root}/.git/hooks/pre-commit`, 0o755)
+  const show = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim()
+  const main = show('rev-parse', 'main')
+
+  const load = async () => []
+  const project = await GitProject.open(root, load)
+  const workspace = new GitWorkspace(project.root, load)
+  await workspace.create('b.ts', 'fresh\n')
+  const outcome = { status: 'verified' as const, summary: '', checks: [], files: await workspace.changes(), diff: '', commit: 'feat: add b' }
+
+  const result = await commitSmall(
+    { history: new GitHistory(project.root), offer: async () => ({ kind: 'branch' }), confirm: async () => false },
+    outcome,
+    'add b',
+  )
+
+  expect(result).toMatchObject({ status: 'committed', branch: 'feat/add-b', previous: 'main', skippedHooks: ['pre-commit'] })
+  expect([show('branch', '--show-current'), show('status', '--porcelain')]).toEqual(['feat/add-b', ''])
+  expect(show('show', '--name-status', '--format=%s', 'HEAD')).toBe('feat: add b\n\nA\tb.ts')
+  expect(show('rev-parse', 'main')).toBe(main)
+  expect(existsSync(`${root}/HOOK-RAN`)).toBe(false)
 })

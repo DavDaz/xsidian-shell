@@ -6,12 +6,13 @@ import { GitHistory } from './adapters/git-history.ts'
 import { GitProject } from './adapters/git-project.ts'
 import { GitWorkspace } from './adapters/git-workspace.ts'
 import { createMeter } from './adapters/pricing.ts'
-import { formatBaseline, formatCall, formatLarge, formatReport, formatSpent, formatStep, formatTask, formatTokens } from './adapters/report.ts'
+import { formatBaseline, formatCall, formatCommit, formatLarge, formatReport, formatSpent, formatStep, formatTask, formatTokens } from './adapters/report.ts'
 import { createStrandsRunner } from './adapters/strands/agent.ts'
 import { createShell } from './adapters/shell.ts'
 import { TaskDocuments } from './adapters/task-documents.ts'
 import { saveFindings } from './adapters/task-store.ts'
-import { createApprove, createAsk, createConfirm, createCorrect, createLeftovers, createNewCommand, createRetry, createReview, visible } from './adapters/terminal.ts'
+import { createApprove, createAsk, createConfirm, createCorrect, createLeftovers, createNewCommand, createOffer, createRetry, createReview, visible } from './adapters/terminal.ts'
+import { commitSmall } from './core/commit.ts'
 import { runDoctor } from './core/doctor.ts'
 import { AgentError, XsidianError } from './core/errors.ts'
 import { runFlow } from './core/flow.ts'
@@ -30,7 +31,8 @@ doctor checks Git, the configuration and the visible files. It does not call a m
 A request calls Bedrock: xsidian sizes it, asks what only you can decide, explores
 the code when needed and answers questions. Changes need a clean Git tree: files
 are edited without asking and every command asks for your approval.
-A small change is made directly and is not committed. A large one is planned in
+A small change is made directly and committed only if you say so, on a new branch
+if you choose one. A large one is planned in
 odd/tasks/<feature>.md, which you approve, then done task by task with one commit
 each, on a new branch when you are on the default one. Commit hooks are not run.
 A change with a high risk is also checked by a separate agent that only reads. What
@@ -141,6 +143,11 @@ async function request(text: string, flags: ModelFlags) {
   console.log(`\n${formatReport(result)}`)
   console.log(`\nTokens:   ${formatTokens(result.tokens, meter.total())}`)
   if (result.findingsPath) console.log(`Findings: ${result.findingsPath}`)
+
+  const committed =
+    result.work && (await commitSmall({ history: large.history, offer: createOffer(interactive), confirm: large.confirm }, result.work, text))
+  if (committed) console.log(`\n${formatCommit(committed)}`)
+  if (committed?.status === 'failed') process.exitCode = 1
 
   const status = result.work?.status
   if (result.blocked || status === 'failed' || status === 'incomplete' || status === 'rejected' || stopped(result.large)) process.exitCode = 1

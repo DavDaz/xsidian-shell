@@ -60,6 +60,7 @@ export const Work = z.object({
   done: z.boolean().describe('false: you could not finish the change'),
   summary: z.string().describe('What you changed, or why you could not'),
   checks: z.array(z.string().min(1)).describe('Commands that would show the change works, at most 3'),
+  commit: z.string().optional().describe('Conventional commit message for the whole change, such as "fix: keep the totals"'),
 })
 
 export type Work = z.infer<typeof Work>

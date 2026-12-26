@@ -1,4 +1,5 @@
 import type { Tokens, ToolCall } from '../core/agent-runner.ts'
+import type { Committed } from '../core/commit.ts'
 import type { FlowResult, Step } from '../core/flow.ts'
 import type { LargeResult } from '../core/large.ts'
 import type { Exploration } from '../core/phases/explore.ts'
@@ -160,6 +161,25 @@ function worked(work: Outcome, decided: string[] = []): string[] {
     verdict(work),
     ...(work.diff ? [`Diff:\n${cleanLines(work.diff.trimEnd())}`] : []),
   ]
+}
+
+/** Where the commit of a small change went, or why there is none. */
+export function formatCommit(committed: Committed): string {
+  if (committed.status === 'left') return 'Not committed. The changes stay in the tree.'
+  if (committed.status === 'unavailable') return committed.reason
+  if (committed.status === 'failed') {
+    const where = committed.branch ? `, on ${committed.branch}` : ''
+    return `Not committed: ${clean(committed.reason)}\nThe changes stay in the tree${where}.`
+  }
+
+  const { message, branch, previous, left, skippedHooks } = committed
+  const back = previous ? `You are on ${clean(branch)}: \`git switch ${clean(previous)}\` goes back. ` : ''
+  return [
+    `Committed on ${clean(branch)}: ${clean(message)}`,
+    ...(left.length > 0 ? [`Left out: ${left.map(clean).join(', ')}`] : []),
+    `${back}Nothing was pushed.`,
+    ...(skippedHooks.length > 0 ? [`Commit hooks not run: ${skippedHooks.join(', ')}.`] : []),
+  ].join('\n')
 }
 
 /** What one task of a large change did. */

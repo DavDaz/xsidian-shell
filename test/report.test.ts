@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { formatBaseline, formatCall, formatLarge, formatReport, formatSpent, formatStep, formatTask, formatTokens } from '../src/adapters/report.ts'
+import { formatBaseline, formatCall, formatCommit, formatLarge, formatReport, formatSpent, formatStep, formatTask, formatTokens } from '../src/adapters/report.ts'
 import type { FlowResult } from '../src/core/flow.ts'
 import { FAKE_TOKENS } from './fake-runner.ts'
 import { triageData } from './triage-data.ts'
@@ -396,4 +396,28 @@ test('a format command that did not pass is told, with what it printed', () => {
   )
 
   expect(report).toContain('Not formatted:\n- failed: prettier --write\nNo parser')
+})
+
+test('a commit says where it is, how to go back and which hooks did not run', () => {
+  const text = formatCommit({
+    status: 'committed',
+    message: 'fix: it',
+    branch: 'fix/it',
+    previous: 'main',
+    left: ['report.xml'],
+    skippedHooks: ['pre-commit'],
+  })
+
+  expect(text).toBe(
+    'Committed on fix/it: fix: it\nLeft out: report.xml\nYou are on fix/it: `git switch main` goes back. Nothing was pushed.\nCommit hooks not run: pre-commit.',
+  )
+})
+
+test.each([
+  [{ status: 'left' as const }, 'Not committed. The changes stay in the tree.'],
+  [{ status: 'unavailable' as const, reason: 'Git does not know.' }, 'Git does not know.'],
+  [{ status: 'failed' as const, reason: 'git commit failed', branch: 'fix/it' }, 'Not committed: git commit failed\nThe changes stay in the tree, on fix/it.'],
+  [{ status: 'failed' as const, reason: 'git switch failed' }, 'Not committed: git switch failed\nThe changes stay in the tree.'],
+])('tells a change that was not committed: %p', (committed, text) => {
+  expect(formatCommit(committed)).toBe(text)
 })

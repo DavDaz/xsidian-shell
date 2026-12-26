@@ -37,10 +37,10 @@ export interface DocumentInput {
   date: string
 }
 
-const CONVENTIONAL = /^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([^()]+\))?!?: \S/
+export const CONVENTIONAL = /^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([^()]+\))?!?: \S/
 
 /** Model text on one line, so it cannot add lines or sections to the document. */
-function line(text: string): string {
+export function line(text: string): string {
   return text.replace(/\s+/g, ' ').replace(/\p{Cc}/gu, '').trim()
 }
 

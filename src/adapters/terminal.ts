@@ -1,5 +1,6 @@
 // Questions to the person at the terminal.
 import * as clack from '@clack/prompts'
+import type { Choice, CommitDependencies } from '../core/commit.ts'
 import type { Decision, LargeDependencies } from '../core/large.ts'
 import type { Question } from '../core/schemas.ts'
 import { blockers, clean, cleanLines, outputTail } from './report.ts'
@@ -178,5 +179,35 @@ export function createCorrect(
     print(`\nThe review blocks this change:\n${blockers(verdict).join('\n')}`)
     const answer = await prompts.confirm({ message: 'Let the worker correct it once?', initialValue: true })
     return !prompts.isCancel(answer) && answer === true
+  }
+}
+
+/** Asks whether and where to commit a small change. Leaves it when nobody can be asked. */
+export function createOffer(
+  interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY),
+  prompts: Pick<ReviewPrompts, 'select' | 'text' | 'isCancel'> = clack,
+): CommitDependencies['offer'] {
+  return async ({ message, current, branch, initial, doubt }) => {
+    if (!interactive) return { kind: 'leave' }
+
+    const choice = await prompts.select<Choice['kind']>({
+      message: `${doubt ? `${doubt} ` : ''}Commit this change?\n${clean(message)}`,
+      options: [
+        ...(branch ? [{ value: 'branch' as const, label: `Yes, on a new branch: ${branch}` }] : []),
+        ...(current ? [{ value: 'here' as const, label: `Yes, on ${clean(current)}` }] : []),
+        { value: 'message', label: 'Change the message' },
+        { value: 'leave', label: 'No', hint: 'the changes stay in the tree' },
+      ],
+      initialValue: initial,
+    })
+    if (prompts.isCancel(choice)) return { kind: 'leave' }
+    if (choice !== 'message') return { kind: choice }
+
+    const typed = await prompts.text({
+      message: 'Commit message',
+      initialValue: message,
+      validate: (value) => (value?.trim() ? undefined : 'Write a message'),
+    })
+    return { kind: 'message', message: prompts.isCancel(typed) ? message : String(typed).trim() }
   }
 }

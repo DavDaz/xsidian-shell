@@ -92,8 +92,8 @@ A mistake would be hard to detect, hard to undo, or reaches beyond the change:
 
 - It starts only on a clean Git tree, so the diff holds only what xsidian did.
 - It edits files without asking. **Every shell command asks for approval**, showing the full command.
-- The `verify` commands come from the repository, so they are shown and approved before they run. On failure the output goes back to the worker, 3 attempts at most, also when it did not finish: the failing check says what is left.
-- It ends with the diff and a `Risk:` line. It does not commit.
+- The `verify` commands come from the repository, so they are shown and approved before they run. One that fails before the change can be given another command, for that run only. On failure the output goes back to the worker, 3 attempts at most, also when it did not finish: the failing check says what is left.
+- It ends with the diff and a `Risk:` line. It commits only if the person says so (see “Finishing a small change”).
 
 ### Large
 
@@ -440,6 +440,22 @@ Cause: a check that starts and fails for the environment, such as a missing modu
 Changed: before the first task, every failing check can be given another command, not only one that cannot start. The same command runs again, for when what it needs was fixed in the meantime; an empty answer keeps it. The code does not guess why it fails: it shows the output and the person decides. The log says which of the two it was.
 
 Known limits: a real old failure costs one more Enter. The person can give a weaker command; the log of the document shows it, except for a configured one. A small change does not ask.
+
+### Finishing a small change (2026-12-26, branch `feat/finish-small-changes`)
+
+Cause: a large change commits each task and lets a check that already fails be replaced. A small one did neither: it ended with an uncommitted diff, and a broken `verify` command left it unverified.
+
+Changed:
+
+- Each `verify` command that fails before the change can be given another one, for that run only. Keeping it works as before.
+- A change that ends verified or unverified is offered to be committed. The message comes from the worker's answer, so it costs no model call. On the default branch the person chooses between a new branch and that one.
+- The commit runs no hook and is never pushed, as in the large route.
+
+Decided by David: the branch is chosen each time.
+
+Known limits: without `verify` the checks come from the worker when it is done, so there is nothing to replace before. After a commit on a new branch the person stays on it, so the next small change is added there unless they switch back.
+
+Tried with the built binary and Ergo (2026-12-26, a temporary repository whose `verify` command named a missing `.venv`): the command was replaced before the change, the change was verified and committed on a new branch, and `main` did not move. ~0.007 USD.
 
 ## Resume a document in gentle-shell
 

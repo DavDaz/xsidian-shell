@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { createApprove, createAsk, createConfirm, createCorrect, createLeftovers, createNewCommand, createRetry, createReview, type ApprovePrompts, type Prompts, type ReviewPrompts } from '../src/adapters/terminal.ts'
+import { createApprove, createAsk, createConfirm, createCorrect, createLeftovers, createNewCommand, createOffer, createRetry, createReview, type ApprovePrompts, type Prompts, type ReviewPrompts } from '../src/adapters/terminal.ts'
 
 const cancelled = Symbol('cancelled')
 
@@ -326,4 +326,52 @@ test.each([
   ['no terminal', 'python3 a.py', false],
 ])('keeps the command after %s', async (_, reply, interactive) => {
   expect(await createNewCommand(interactive, fakePrompts(reply).prompts, () => {})(unstarted)).toBeUndefined()
+})
+
+const offer = { message: 'fix: it', current: 'main', branch: 'fix/it', initial: 'branch' as const }
+
+function offering(choice: string | symbol, typed: string | symbol = '') {
+  const shown: any[] = []
+  const prompts = {
+    select: async (options: object) => (shown.push(options), choice),
+    text: async (options: object) => (shown.push(options), typed),
+    isCancel: (value: unknown) => value === cancelled,
+  } as unknown as Prompts
+  return { prompts, shown }
+}
+
+test('offers where to commit, starting on the given choice', async () => {
+  const { prompts, shown } = offering('here')
+
+  expect(await createOffer(true, prompts)(offer)).toEqual({ kind: 'here' })
+  expect(shown[0].message).toBe('Commit this change?\nfix: it')
+  expect(shown[0].options.map((option: { value: string }) => option.value)).toEqual(['branch', 'here', 'message', 'leave'])
+  expect(shown[0].options.map((option: { label: string }) => option.label).join()).toContain('fix/it')
+  expect(shown[0].initialValue).toBe('branch')
+})
+
+test('offers only what can be done, and says why leaving it comes first', async () => {
+  const { prompts, shown } = offering('leave')
+
+  await createOffer(true, prompts)({ message: 'fix: it', current: 'feat/x', initial: 'leave', doubt: 'It was not verified.' })
+
+  expect(shown[0].message).toStartWith('It was not verified. Commit this change?')
+  expect(shown[0].options.map((option: { value: string }) => option.value)).toEqual(['here', 'message', 'leave'])
+})
+
+test.each([
+  ['docs: why', { kind: 'message', message: 'docs: why' }],
+  [cancelled, { kind: 'message', message: 'fix: it' }],
+])('asks for another message, and a cancel keeps the one there', async (typed, expected) => {
+  const { prompts, shown } = offering('message', typed)
+
+  expect(await createOffer(true, prompts)(offer)).toEqual(expected as never)
+  expect(shown[1].initialValue).toBe('fix: it')
+})
+
+test.each([
+  ['a cancel', cancelled, true],
+  ['no terminal', 'here', false],
+])('leaves the change after %s', async (_, choice, interactive) => {
+  expect(await createOffer(interactive, offering(choice).prompts)(offer)).toEqual({ kind: 'leave' })
 })

@@ -49,6 +49,8 @@ export interface Outcome {
   error?: string
   /** Set when the format command did not pass, so the files are not all formatted. */
   format?: Check
+  /** The commit message the worker proposes, for a small change. A task takes it from the document. */
+  commit?: string
 }
 
 export interface WorkDependencies {
@@ -277,6 +279,8 @@ export async function work(
   const byChecks = new Set<string>()
   let verdict: Verdict | undefined
   let unformatted: Check | undefined
+  /** Of the first attempt that gave one: later ones only say what they fixed. */
+  let message: string | undefined
   /** The brief once the review asked for a correction. */
   let corrected: string | undefined
   const failing = new Set(before.filter((check) => check.status === 'failed').map((check) => check.command))
@@ -311,6 +315,7 @@ export async function work(
     diff: await workspace.diff(),
     ...(verdict ? { review: verdict } : {}),
     ...(unformatted ? { format: unformatted } : {}),
+    ...(message ? { commit: message } : {}),
     error,
     tokens: addTokens(...spent),
   })
@@ -359,6 +364,7 @@ export async function work(
         onAttempt(response.tokens, response.turns, response.tools, response.ms)
         const { data } = response
         summary = data.summary
+        message ||= data.commit
         proposed = data.checks.slice(0, MAX_PROPOSED_CHECKS)
         if (!data.done) short = { left: data.summary }
       } catch (error) {
