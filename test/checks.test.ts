@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { baseline, runChecks } from '../src/core/phases/checks.ts'
+import { baseline, runChecks, settle } from '../src/core/phases/checks.ts'
 import type { CommandResult, Shell } from '../src/core/project.ts'
 
 function shell(results: Record<string, number>) {
@@ -54,4 +54,33 @@ test('a command that is not found or cannot be run did not start', async () => {
   const checks = await baseline(run, ['missing', 'locked', 'wrong'])
 
   expect(checks.map((check) => check.status === 'failed' && Boolean(check.unstartable))).toEqual([true, true, false])
+})
+
+const failing = { command: 'a', status: 'failed' as const, output: 'BOOM' }
+const answers = (...replies: (string | undefined)[]) => {
+  const asked: string[] = []
+  return { asked, another: async ({ command }: { command: string }) => (asked.push(command), replies[asked.length - 1]) }
+}
+
+test('asks for another command while the one given fails, and an empty answer keeps the last', async () => {
+  const { asked, another } = answers(' b ', '  ')
+  const shell = { run: async () => ({ approved: true as const, exitCode: 1, output: 'BOOM' }) }
+
+  expect(await settle(shell, failing, another)).toEqual({ command: 'b', status: 'failed', output: 'BOOM' })
+  expect(asked).toEqual(['a', 'b'])
+})
+
+test('asks nothing about a check that passed', async () => {
+  const { asked, another } = answers('b')
+  const shell = { run: async () => ({ approved: true as const, exitCode: 0, output: '' }) }
+
+  await settle(shell, { command: 'a', status: 'passed' }, another)
+
+  expect(asked).toEqual([])
+})
+
+test('a replacement that is not approved leaves the check as it was', async () => {
+  const { another } = answers('b')
+
+  expect(await settle({ run: async () => ({ approved: false }) }, failing, another)).toEqual(failing)
 })

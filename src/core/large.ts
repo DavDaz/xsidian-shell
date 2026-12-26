@@ -2,7 +2,7 @@
 import { addTokens, type AgentRunner, type Tokens } from './agent-runner.ts'
 import { documentedTests, projectContext, sequenceLists } from './context.ts'
 import { XsidianError } from './errors.ts'
-import { baseline, type Check } from './phases/checks.ts'
+import { baseline, settle, type Check, type NewCommand } from './phases/checks.ts'
 import type { Step } from './flow.ts'
 import { plan, planBrief, revisionBrief } from './phases/plan.ts'
 import type { Exploration } from './phases/explore.ts'
@@ -33,8 +33,8 @@ export interface LargeDependencies extends Pick<WorkDependencies, 'worker' | 'wo
    * `reviewed`: checking them reviews them. `checked`: there are commands to check them with.
    */
   leftovers(task: Task, files: string[], reviewed: boolean, checked: boolean): Promise<Leftovers | 'stop'>
-  /** Another command for one that fails before anything is changed. Nothing keeps it. */
-  newCommand(check: { command: string; output: string; unstartable?: boolean }): Promise<string | undefined>
+  /** Asked for each check that fails before anything is changed. */
+  newCommand: NewCommand
   /** Shows what the commands did before anything was changed. */
   onBaseline(checks: Check[]): void
   onStep(step: Step): void
@@ -203,23 +203,6 @@ class Run {
   }
 
   /**
-   * Asks for another command while one fails before anything is changed: what it covers could not be told
-   * apart from an old failure. The same command runs again, as what it needs may have been fixed.
-   */
-  private async settle(check: Check): Promise<Check> {
-    const { shell, newCommand } = this.dependencies
-    let current = check
-    while (current.status === 'failed') {
-      const command = code((await newCommand(current)) ?? '')
-      if (!command) break
-      const next = (await baseline(shell, [command]))[0]!
-      if (next.status === 'declined') break
-      current = next
-    }
-    return current
-  }
-
-  /**
    * The approved document takes the new commands in a commit of its own, so that it is not taken for the
    * work of the task. Configured commands are not in it.
    */
@@ -249,7 +232,7 @@ class Run {
 
   /** Runs what has no result yet, so an old failure is known before anything is spent on the task. */
   private async before(name: string, task: Task, commands: string[]): Promise<End | undefined> {
-    const { documents, shell, workspace, confirm, onBaseline } = this.dependencies
+    const { documents, shell, workspace, confirm, newCommand, onBaseline } = this.dependencies
     const path = documents.path(name)
     const unknown = commands.filter((command) => !this.checked.has(command))
     if (unknown.length === 0) return
@@ -257,7 +240,8 @@ class Run {
     const checks: Check[] = []
     const changes: Replacement[] = []
     for (const first of await baseline(shell, unknown)) {
-      const check = await this.settle(first)
+      // Cleaned as it will be written in the document.
+      const check = await settle(shell, first, async (failed) => code((await newCommand(failed)) ?? ''))
       if (check.command !== first.command) {
         const unstartable = first.status === 'failed' && Boolean(first.unstartable)
         changes.push({ from: first.command, to: check.command, unstartable })

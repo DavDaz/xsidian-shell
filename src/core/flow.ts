@@ -2,7 +2,7 @@
 import { addTokens, type AgentRunner, type Tokens } from './agent-runner.ts'
 import { projectContext } from './context.ts'
 import type { LargeInput, LargeResult } from './large.ts'
-import { baseline, type Check } from './phases/checks.ts'
+import { baseline, settle, type Check, type NewCommand } from './phases/checks.ts'
 import { exploreAll, type Exploration } from './phases/explore.ts'
 import { triage, type Answer } from './phases/triage.ts'
 import { smallBrief, smallReview, work, type Outcome, type WorkDependencies } from './phases/work.ts'
@@ -37,6 +37,8 @@ export interface FlowDependencies {
   writer: Pick<WorkDependencies, 'worker' | 'workspace' | 'shell' | 'verify' | 'format' | 'retry' | 'verifier' | 'correct'> & {
     /** Whether the person can be asked to approve commands. */
     interactive: boolean
+    /** Asked for each configured command that fails before anything is changed. What it gives lasts this run. */
+    newCommand: NewCommand
     /** Shows what the configured commands did before anything was changed. */
     onBaseline(checks: Check[]): void
   }
@@ -108,7 +110,9 @@ export async function runFlow(dependencies: FlowDependencies, request: string): 
   }
 
   async function doSmall(observed: Triage, before?: Check[]): Promise<Outcome> {
-    const { worker, workspace, shell, verify, format, retry, verifier, correct } = writer
+    const { worker, workspace, shell, format, retry, verifier, correct } = writer
+    // What ran before the change, which may not be what was configured.
+    const verify = before?.map((check) => check.command) ?? writer.verify
     const input = { request, context, answers, explorations, triage: observed }
     const { tokens, ...outcome } = await work(
       {
@@ -176,10 +180,12 @@ export async function runFlow(dependencies: FlowDependencies, request: string): 
       if (!writer.interactive) {
         return { ...result(), blocked: 'There is no terminal to approve commands, so xsidian changes nothing.' }
       }
-      const { shell, verify, workspace, onBaseline } = writer
+      const { shell, verify, workspace, newCommand, onBaseline } = writer
       let before: Check[] | undefined
       if (verify.length > 0) {
-        before = await baseline(shell, verify)
+        const checks: Check[] = []
+        for (const check of await baseline(shell, verify)) checks.push(await settle(shell, check, newCommand))
+        before = checks
         onBaseline(before)
         // They would be taken for part of the change.
         const left = await workspace.changes()

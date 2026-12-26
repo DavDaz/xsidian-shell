@@ -7,6 +7,9 @@ export type Check = { command: string } & (
   | { status: 'failed'; output: string; before?: boolean; unstartable?: boolean }
 )
 
+/** Another command for one that fails before anything is changed. Undefined or empty keeps it. */
+export type NewCommand = (check: { command: string; output: string; unstartable?: boolean }) => Promise<string | undefined>
+
 /** How a shell says that a command was not found, or could not be run. */
 const NOT_STARTED = new Set([126, 127])
 
@@ -22,6 +25,22 @@ export async function baseline(shell: Shell, commands: string[]): Promise<Check[
   const checks: Check[] = []
   for (const command of commands) checks.push(await run(shell, command))
   return checks
+}
+
+/**
+ * Asks for another command while one fails before anything is changed: what it covers could not be told
+ * apart from an old failure. The same command runs again, as what it needs may have been fixed.
+ */
+export async function settle(shell: Shell, check: Check, another: NewCommand): Promise<Check> {
+  let current = check
+  while (current.status === 'failed') {
+    const command = (await another(current))?.trim()
+    if (!command) break
+    const next = await run(shell, command)
+    if (next.status === 'declined') break
+    current = next
+  }
+  return current
 }
 
 /** One command at a time, after a change. A new failure ends the round; a refusal or an old failure does not. */

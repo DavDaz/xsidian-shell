@@ -80,6 +80,7 @@ async function openRun(flags: ModelFlags) {
   const onStep = (step: Parameters<typeof formatStep>[0]) => console.log(formatStep(step, meter.add(step.name, step.tokens)))
 
   const retry = createRetry(interactive)
+  const newCommand = createNewCommand(interactive)
   const onBaseline = (checks: Parameters<typeof formatBaseline>[0]) => console.log(`\n${formatBaseline(checks)}\n`)
 
   const large = {
@@ -102,19 +103,19 @@ async function openRun(flags: ModelFlags) {
     confirm: createConfirm(interactive),
     retry,
     leftovers: createLeftovers(interactive),
-    newCommand: createNewCommand(interactive),
+    newCommand,
     onBaseline,
     onStep,
     onTask: (...done: Parameters<typeof formatTask>) => console.log(`\n${formatTask(...done)}\n`),
   }
 
-  return { project, config, interactive, workspace, shell, worker, runner, retry, verifier, correct, meter, onStep, onBaseline, large }
+  return { project, config, interactive, workspace, shell, worker, runner, retry, newCommand, verifier, correct, meter, onStep, onBaseline, large }
 }
 
 const stopped = (large: LargeResult | undefined) => large?.status === 'failed' || large?.status === 'blocked'
 
 async function request(text: string, flags: ModelFlags) {
-  const { project, config, interactive, workspace, shell, worker, runner, retry, verifier, correct, meter, onStep, onBaseline, large } =
+  const { project, config, interactive, workspace, shell, worker, runner, retry, newCommand, verifier, correct, meter, onStep, onBaseline, large } =
     await openRun(flags)
 
   // Said before spending tokens. The flow checks again before it writes.
@@ -128,7 +129,7 @@ async function request(text: string, flags: ModelFlags) {
       triager: runner('triage'),
       explorer: runner('explore'),
       limits: config.limits,
-      writer: { worker, workspace, shell, verify: config.verify, format: config.format, retry, verifier, correct, interactive, onBaseline },
+      writer: { worker, workspace, shell, verify: config.verify, format: config.format, retry, verifier, correct, interactive, newCommand, onBaseline },
       ask: createAsk(),
       saveFindings: (findings) => saveFindings(project.root, findings),
       onStep,

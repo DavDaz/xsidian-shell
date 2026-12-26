@@ -38,6 +38,7 @@ function setup(triages: unknown[], answer: (question: Question) => string | unde
       retry: async () => true,
       verifier: { runner: verifier.runner, maxTurns: 12 },
       correct: async () => true,
+      newCommand: async () => undefined,
       onBaseline: (checks) => void steps.push(`before ${checks.map((check) => check.status).join(' ')}`),
       get interactive() {
         return tree.interactive
@@ -253,6 +254,26 @@ test('a small change with configured commands runs them first, and keeps their f
   expect(result.work).toMatchObject({ status: 'unverified' })
   expect(worker.requests).toHaveLength(1)
   expect(worker.requests[0]?.prompt).toContain('already failed before your change')
+})
+
+test('a configured command that fails before a small change can be replaced, and the new one checks it', async () => {
+  const { dependencies, worker, steps } = setup([triageData()])
+  const commands: string[] = []
+  const replaced: string[] = []
+  dependencies.writer.verify = ['bun test']
+  dependencies.writer.shell = {
+    run: async (command) => (commands.push(command), { approved: true, exitCode: command === 'bun test' ? 1 : 0, output: 'BOOM' }),
+  }
+  dependencies.writer.newCommand = async ({ command }) => (replaced.push(command), '  bun run test  ')
+
+  const result = await runFlow(dependencies, 'add an alias')
+
+  expect(replaced).toEqual(['bun test'])
+  expect(commands).toEqual(['bun test', 'bun run test', 'bun run test'])
+  expect(steps).toEqual(['triage 3', 'before passed', 'work 3'])
+  expect(result.work).toMatchObject({ status: 'verified' })
+  expect(worker.requests[0]?.prompt).toContain('bun run test')
+  expect(worker.requests[0]?.prompt).not.toContain('already failed')
 })
 
 test('a small change does not start when the commands leave files', async () => {
