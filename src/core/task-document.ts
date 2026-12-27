@@ -27,6 +27,8 @@ export interface TaskDocument {
   tests: string[]
   specs: { id: string; text: string }[]
   tasks: Task[]
+  /** The log has a final review of the whole feature after the last task done. */
+  reviewed: boolean
 }
 
 export interface DocumentInput {
@@ -206,7 +208,31 @@ export function parseDocument(text: string): TaskDocument {
     branch: /^Branch `([^`]+)`/m.exec(text)?.[1],
     risk: /^Risk: (.*)$/m.exec(text)?.[1],
     tasks,
+    reviewed: logEntries(lines).findLast((entry) => entry.label)?.label === FINAL_REVIEW,
   }
+}
+
+const FINAL_REVIEW = 'final review'
+/** The entries a task or the final review leave. The others are written by the person or about the plan. */
+const LOG_LABEL = /^(?:- )?L\d+ \([^)]*, (T\d+|final review)\)/
+
+/** The lines of the log, each with the task or review that wrote it. Indented lines go with the entry above. */
+function logEntries(lines: string[]): { at: number; label?: string }[] {
+  const found = section(lines, 'Log')
+  if (!found) return []
+
+  let label: string | undefined
+  return lines.slice(found.start + 1, found.end).map((text, index) => {
+    if (!/^\s/.test(text)) label = LOG_LABEL.exec(text)?.[1]
+    return { at: found.start + 1 + index, label }
+  })
+}
+
+/** The document without what its tasks logged, which is what their workers said of their own work. */
+export function withoutTaskEntries(text: string): string {
+  const lines = text.split(/\r?\n/)
+  const dropped = new Set(logEntries(lines).flatMap(({ at, label }) => (label && label !== FINAL_REVIEW ? [at] : [])))
+  return lines.filter((_, index) => !dropped.has(index)).join('\n')
 }
 
 /** The first task still open. `aside` names those left for another run. */
@@ -226,6 +252,30 @@ export function risksOf({ risk, tasks }: TaskDocument, task: Task): string | und
 
   if (!task.risks) return undefined
   return header ? `${asItems(task.risks)} of: ${header}` : asItems(task.risks)
+}
+
+/** The risks of the whole feature, or undefined when it has none. */
+export function featureRisk({ risk, tasks }: TaskDocument): string | undefined {
+  const header = risk && !/^none\b/i.test(risk) ? risk : undefined
+  const named = new Set(itemsIn(header ?? ''))
+  const marked = tasks.flatMap((task) => (task.status === 'dropped' ? [] : (task.risks ?? []))).filter((item) => !named.has(item))
+  return [header, marked.length > 0 && asItems(marked)].filter(Boolean).join(', ') || undefined
+}
+
+/** What the whole feature has to meet: its specs, without those only dropped tasks cover. */
+export function featureRequirements({ specs, tasks }: TaskDocument): { id: string; text: string }[] {
+  const covering = (id: string) => tasks.filter((task) => task.specs.includes(id))
+  const wanted = specs.filter(({ id }) => {
+    const covered = covering(id)
+    return covered.length === 0 || covered.some((task) => task.status !== 'dropped')
+  })
+  if (wanted.length > 0) return wanted
+  return tasks.filter((task) => task.status !== 'dropped').map(({ id, title }) => ({ id, text: title }))
+}
+
+/** Records the final review in the log, which is how a later run knows it was made. */
+export function closeReview(text: string, entry: string, date: string): string {
+  return appendLog(text, FINAL_REVIEW, entry, date)
 }
 
 function appendLog(text: string, label: string, entry: string, date: string): string {

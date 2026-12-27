@@ -39,10 +39,10 @@ export interface Workspace {
   create(path: string, content: string): Promise<void>
   /** Replaces a text that appears exactly once. */
   edit(path: string, from: string, to: string): Promise<void>
-  /** What `changes` lists, as a patch. */
-  diff(): Promise<string>
-  /** Starts again from the current commit: what was changed before it no longer counts. */
-  checkpoint(): Promise<void>
+  /** What `changes` lists, as a patch, without the files in `except`. */
+  diff(except?: string[]): Promise<string>
+  /** Starts again from the current commit, or `from`: what was changed before it no longer counts. */
+  checkpoint(from?: string): Promise<void>
 }
 
 /** The feature documents, odd/tasks/<feature>.md. */
@@ -68,6 +68,8 @@ export interface History {
   blocker(): Promise<string | undefined>
   /** True when the file is as in the last commit. */
   isCommitted(path: string): Promise<boolean>
+  /** The commit a feature started from: the one before the commit that last added this file. */
+  startOf(path: string): Promise<string | undefined>
   /** Commits these files only. It fails on one that may hold secrets. */
   commit(paths: string[], message: string, body: string): Promise<void>
   /** Commit hooks of the project, which these commits do not run. */

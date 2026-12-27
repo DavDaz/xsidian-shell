@@ -42,6 +42,14 @@ export class GitHistory implements History {
     return status === '' && (await this.isTracked(path))
   }
 
+  async startOf(path: string): Promise<string | undefined> {
+    const log = ['--literal-pathspecs', 'log', '--diff-filter=A', '--no-renames', '--format=%H', '-1', '--', path]
+    const added = (await runGit(this.root, log)).trim()
+    if (!added) return undefined
+    // The first commit of a repository has none before it.
+    return (await this.ask(['rev-parse', '--verify', '--quiet', `${added}^`])) || added
+  }
+
   async commit(paths: string[], message: string, body: string): Promise<void> {
     const secret = paths.filter(isSensitive)
     if (secret.length > 0) throw new XsidianError(`Not committed, as these files may hold secrets: ${secret.join(', ')}`)

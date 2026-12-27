@@ -1,4 +1,5 @@
 // The large route: plan the request into a feature document, get it approved, then do one task and one commit at a time.
+// A feature with a risk is reviewed whole when the last task is done.
 import { addTokens, type AgentRunner, type Tokens } from './agent-runner.ts'
 import { documentedTests, projectContext, sequenceLists } from './context.ts'
 import { XsidianError } from './errors.ts'
@@ -7,10 +8,28 @@ import type { Step } from './flow.ts'
 import { plan, planBrief, revisionBrief } from './phases/plan.ts'
 import type { Exploration } from './phases/explore.ts'
 import type { Answer } from './phases/triage.ts'
-import { taskBrief, taskReview, work, type Leftovers, type Outcome, type WorkDependencies } from './phases/work.ts'
+import { reviewFeature, type FinalReview } from './phases/final.ts'
+import { featureBrief, featureAsked, taskBrief, taskReview, work, type Leftovers, type Outcome, type WorkDependencies } from './phases/work.ts'
 import type { Documents, History, Project } from './project.ts'
 import type { Triage } from './schemas.ts'
-import { code, completeTask, nextTask, parseDocument, renderDocument, replaceCheck, reviseDocument, risksOf, slug, type Task, type TaskDocument } from './task-document.ts'
+import {
+  closeReview,
+  code,
+  completeTask,
+  CONVENTIONAL,
+  featureRequirements,
+  featureRisk,
+  nextTask,
+  parseDocument,
+  renderDocument,
+  replaceCheck,
+  reviseDocument,
+  risksOf,
+  slug,
+  withoutTaskEntries,
+  type Task,
+  type TaskDocument,
+} from './task-document.ts'
 
 export type Decision = { kind: 'approve' } | { kind: 'change'; comment: string } | { kind: 'stop' }
 
@@ -44,6 +63,8 @@ export interface LargeDependencies extends Pick<WorkDependencies, 'worker' | 'wo
   onBaseline(checks: Check[]): void
   onStep(step: Step): void
   onTask(task: Task, outcome: Outcome): void
+  /** What the review of the whole feature found, and did. */
+  onFinal(review: FinalReview): void
 }
 
 export interface LargeInput {
@@ -63,6 +84,8 @@ export interface LargeResult {
   risk?: string
   /** The tasks of the document, as it was left. */
   tasks: Task[]
+  /** What the checks of this run last did, when it was not passing. */
+  unpassed: Check[]
   skippedHooks: string[]
   tokens: Tokens
 }
@@ -77,6 +100,12 @@ type Replacement = { from: string; to: string; unstartable: boolean }
 const waits = ({ note }: Task) => (note ? ` (${note})` : '')
 
 type Chosen = { task: Task; end?: undefined } | { task?: undefined; end: End }
+
+/** Whether a feature with every task closed still has to be reviewed whole. */
+function awaitsReview(document: TaskDocument): boolean {
+  const done = document.tasks.some((task) => task.status === 'done')
+  return !nextTask(document) && done && !document.reviewed && featureRisk(document) !== undefined
+}
 
 /** One run over a large change: what it spent and how it ends. */
 class Run {
@@ -101,6 +130,7 @@ class Run {
       path: this.feature && this.dependencies.documents.path(this.feature),
       risk: this.document?.risk,
       tasks: this.document?.tasks ?? [],
+      unpassed: [...this.checked.values()].filter((check) => check.status !== 'passed'),
       skippedHooks: this.feature ? await this.dependencies.history.skippedHooks() : [],
       tokens: addTokens(...this.spent),
     }
@@ -184,11 +214,14 @@ class Run {
     const document = parseDocument(await documents.read(name))
     this.feature = name
     this.document = document
-    if (!nextTask(document)) return this.end({ status: 'finished' })
+    if (!nextTask(document) && !awaitsReview(document)) return this.end({ status: 'finished' })
     if (document.branch && document.branch !== current) return blocked(`Run \`git switch ${document.branch}\` first.`)
     if (!document.branch && (await history.isDefault(current))) {
       return blocked('The document names no branch. Switch to the branch of the feature and run xsidian again.')
     }
+
+    // With no task left, only the review is, which looks at the tree itself.
+    if (!nextTask(document)) return this.end(await this.close(name, await projectContext(project)))
 
     await workspace.checkpoint()
     const others = (await workspace.changes()).filter((file) => file !== documents.path(name))
@@ -203,27 +236,34 @@ class Run {
     return this.run(name, await projectContext(project), found)
   }
 
-  /** The one document with pending tasks on this branch. Documents of another format are left alone. */
+  /**
+   * The one document with pending tasks on this branch, or else the one that waits for its review and
+   * names it. Documents of another format are left alone.
+   */
   private async pick(names: string[], current: string): Promise<{ name: string } | { name?: undefined; reason: string }> {
     const { documents, history } = this.dependencies
     const onDefault = await history.isDefault(current)
     const pending: { name: string; branch?: string }[] = []
+    const unreviewed: string[] = []
     let unreadable = 0
 
     for (const name of names) {
       try {
         const document = parseDocument(await documents.read(name))
         if (nextTask(document)) pending.push({ name, branch: document.branch })
+        else if (document.branch === current && awaitsReview(document)) unreviewed.push(name)
       } catch (error) {
         if (!(error instanceof XsidianError)) throw error
         unreadable++
       }
     }
 
-    const here = pending.filter(({ branch }) => (branch ? branch === current : !onDefault))
-    if (here.length === 1) return { name: here[0]!.name }
+    const withTasks = pending.filter(({ branch }) => (branch ? branch === current : !onDefault)).map(({ name }) => name)
+    const here = withTasks.length > 0 ? withTasks : unreviewed
+    if (here.length === 1) return { name: here[0]! }
     if (here.length > 1) {
-      return { reason: `More than one feature has pending tasks here: ${here.map(({ name }) => name).join(', ')}. Name one: xsidian resume <feature>` }
+      const waiting = withTasks.length > 0 ? 'has pending tasks' : 'waits for its final review'
+      return { reason: `More than one feature ${waiting} here: ${here.join(', ')}. Name one: xsidian resume <feature>` }
     }
     const elsewhere = pending.flatMap(({ name, branch }) => (branch ? [`${name} (git switch ${branch})`] : []))
     const reason = elsewhere.length > 0 ? `No pending feature belongs to this branch. Elsewhere: ${elsewhere.join(', ')}` : 'There is nothing to resume.'
@@ -313,7 +353,7 @@ class Run {
 
     for (;;) {
       const stopped = await this.task(name, context, leftovers)
-      if (stopped) return this.end(stopped)
+      if (stopped) return this.end(stopped.status === 'finished' ? await this.close(name, context) : stopped)
       leftovers = undefined
     }
   }
@@ -345,10 +385,132 @@ class Run {
     await history.commit([path], `docs(odd): plan ${name}`, '')
   }
 
+  /** What the worker writes with, and what checks and reviews what it wrote. */
+  private writing(commands: string[]): WorkDependencies {
+    const { project, worker, workspace, shell, format, retry, verifier, correct, limits, onStep } = this.dependencies
+    return {
+      project,
+      worker,
+      workspace,
+      shell,
+      verify: commands,
+      format,
+      maxTurns: limits.workTurns,
+      retry,
+      onAttempt: (tokens, turns, tools, ms) => onStep({ name: 'work', tokens, turns: [turns], tools, ms }),
+      verifier,
+      correct,
+      onReview: (tokens, turns, tools, ms) => onStep({ name: 'verify', tokens, turns: [turns], tools, ms }),
+    }
+  }
+
+  /**
+   * What is asked before a change is committed. `subject` is the task or the correction, and `missing` what
+   * could not be said of it. Returns how the run ends, on a no.
+   */
+  private async held(subject: string, missing: string[], files: string[], checkFiles: string[] = []): Promise<End | undefined> {
+    const { confirm } = this.dependencies
+    // In the middle of a sentence.
+    const named = subject.replace(/^The /, 'the ')
+
+    if (missing.length > 0 && !(await confirm(`${subject} was not ${missing.join(' or ')}. Commit it anyway?`, false))) {
+      return { status: 'paused', reason: `${subject} is not committed. Its changes are left in the tree.` }
+    }
+    const created = checkFiles.filter((file) => files.includes(file))
+    if (created.length > 0 && !(await confirm(`The checks also changed these files: ${created.join(', ')}. Commit them with ${named}?`, false))) {
+      return { status: 'paused', reason: `${subject} is not committed. Remove or ignore what the checks left, then resume: ${created.join(', ')}` }
+    }
+  }
+
+  /** Reviews the whole feature, if it still has to be, and records it. Returns how the run ends. */
+  private async close(name: string, context: string): Promise<End> {
+    const { documents, history, shell, workspace, confirm, today, onFinal } = this.dependencies
+    const path = documents.path(name)
+    const text = await documents.read(name)
+    const document = (this.document = parseDocument(text))
+    if (!awaitsReview(document)) return { status: 'finished' }
+
+    /** The review is of what was committed, so nothing else may be in the tree. */
+    const uncommitted = async (cause: string): Promise<End | undefined> => {
+      await workspace.checkpoint()
+      const files = await workspace.changes()
+      if (files.length === 0) return
+      return { status: 'blocked', reason: `${cause}: ${files.join(', ')}. The final review needs a clean tree: commit or discard them, then resume.` }
+    }
+
+    const dirty = await uncommitted('There are uncommitted changes')
+    if (dirty) return dirty
+    const from = await history.startOf(path)
+    if (!from) return { status: 'blocked', reason: `${path} is not committed, so where the feature starts is not known.` }
+
+    const commands = this.commands(document)
+    for (const check of await baseline(shell, commands.filter((command) => !this.checked.has(command)))) {
+      this.checked.set(check.command, check)
+    }
+    const left = await uncommitted('The checks changed these files')
+    if (left) return left
+
+    const checks = commands.flatMap((command) => this.checked.get(command) ?? [])
+    const logged = withoutTaskEntries(text)
+    const result = await reviewFeature(this.writing(commands), {
+      review: {
+        context,
+        asked: featureAsked(path, logged),
+        requirements: featureRequirements(document),
+        risks: featureRisk(document)!,
+      },
+      brief: featureBrief(context, path, logged),
+      from,
+      except: [path],
+      checks,
+    })
+    const { verdict, correction } = result
+    this.spent.push(result.tokens)
+    for (const check of correction?.checks ?? []) this.checked.set(check.command, check)
+    onFinal(result)
+
+    const corrected = correction?.files ?? []
+    if (verdict.status === 'rejected') {
+      const left = corrected.length > 0 ? ' The correction is left in the tree and the document is untouched.' : ''
+      return { status: 'failed', reason: `The final review blocks the feature.${left}` }
+    }
+
+    if (verdict.status === 'inconclusive' && !(await confirm('The final review was inconclusive. Close the feature anyway?', false))) {
+      const left = corrected.length > 0 ? ' The correction is left in the tree.' : ''
+      return { status: 'paused', reason: `The feature is not closed.${left}` }
+    }
+    if (correction) {
+      const missing = correction.status === 'unverified' ? ['verified'] : []
+      const held = await this.held('The correction', missing, corrected, correction.checkFiles)
+      if (held) return held
+    }
+
+    const ran = correction?.checks.map((check) => `\`${check.command}\``).join(', ')
+    const how = correction?.status === 'verified' ? `verified with ${ran}` : 'committed without verification'
+    const entry = [
+      `${verdict.status === 'approved' ? 'approved' : 'inconclusive, closed anyway'}, of the changes since ${from.slice(0, 7)}`,
+      correction ? `, after one correction, ${how}. ${correction.summary}` : '.',
+    ].join('')
+    const done = closeReview(text, entry, today)
+    await documents.write(name, done)
+
+    const proposed = correction?.commit && CONVENTIONAL.test(correction.commit) ? correction.commit : undefined
+    try {
+      if (correction) await history.commit([...new Set([...corrected, path])], proposed ?? `fix: correct ${name} after its review`, `Final review of ${path}`)
+      else await history.commit([path], `docs(odd): review ${name}`, '')
+    } catch (error) {
+      if (!(error instanceof XsidianError)) throw error
+      await documents.write(name, text)
+      return { status: 'failed', reason: error.message }
+    }
+
+    this.document = parseDocument(done)
+    return { status: 'finished' }
+  }
+
   /** Does the next task and commits it. Returns how the run ends, if it does. */
   private async task(name: string, context: string, leftovers?: Leftovers): Promise<End | undefined> {
-    const { project, worker, workspace, shell, retry, verifier, correct, documents, history, limits, today, confirm, onStep, onTask } =
-      this.dependencies
+    const { workspace, documents, history, today, confirm, onTask } = this.dependencies
     const { leftovers: askLeftovers } = this.dependencies
     const path = documents.path(name)
     let text = await documents.read(name)
@@ -380,20 +542,7 @@ class Run {
     const review = risks ? taskReview({ context, path, document: text, specs: this.document.specs, task, risks }) : undefined
 
     const { tokens, ...outcome } = await work(
-      {
-        project,
-        worker,
-        workspace,
-        shell,
-        verify: commands,
-        format: this.dependencies.format,
-        maxTurns: limits.workTurns,
-        retry,
-        onAttempt: (tokens, turns, tools, ms) => onStep({ name: 'work', tokens, turns: [turns], tools, ms }),
-        verifier,
-        correct,
-        onReview: (tokens, turns, tools, ms) => onStep({ name: 'verify', tokens, turns: [turns], tools, ms }),
-      },
+      this.writing(commands),
       taskBrief({ context, path, document: text, task }),
       {
         leftovers,
@@ -415,19 +564,10 @@ class Run {
     const unsure = outcome.review?.status === 'inconclusive'
     const missing = [...(status === 'unverified' ? ['verified'] : []), ...(unsure ? ['fully reviewed'] : [])]
     // A task that changed nothing is asked about on its own.
-    if (status !== 'unchanged' && missing.length > 0 && !(await confirm(`${task.id} was not ${missing.join(' or ')}. Commit it anyway?`, false))) {
-      return { status: 'paused', reason: `${task.id} is not committed. Its changes are left in the tree.` }
-    }
+    const held = await this.held(task.id, status === 'unchanged' ? [] : missing, outcome.files, outcome.checkFiles?.filter((file) => file !== path))
+    if (held) return held
     if (status === 'unchanged' && !(await confirm(`${task.id} changed nothing. Mark it done?`, false))) {
       return { status: 'paused', reason: `${task.id} is still pending.` }
-    }
-
-    const created = (outcome.checkFiles ?? []).filter((file) => outcome.files.includes(file) && file !== path)
-    if (created.length > 0 && !(await confirm(`The checks also changed these files: ${created.join(', ')}. Commit them with ${task.id}?`, false))) {
-      return {
-        status: 'paused',
-        reason: `${task.id} is not committed. Remove or ignore what the checks left, then resume: ${created.join(', ')}`,
-      }
     }
 
     const ran = outcome.checks.map((check) => `\`${check.command}\``).join(', ')

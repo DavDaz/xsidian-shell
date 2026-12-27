@@ -175,3 +175,58 @@ describe('changes and diff', () => {
     expect(diff).not.toContain('TOKEN_VALUE')
   })
 })
+
+describe('the changes of a whole feature', () => {
+  async function committed() {
+    const { root, workspace } = await open({ 'a.ts': 'one\n', 'odd/tasks/x.md': 'plan\n' })
+    const start = head(root).trim()
+    write(root, 'a.ts', 'two\n')
+    write(root, 'b.ts', 'new\n')
+    write(root, 'odd/tasks/x.md', 'plan, done\n')
+    git(root, 'add', '--all')
+    commit(root)
+    return { root, workspace, start }
+  }
+
+  test('a checkpoint at an older commit shows what changed since', async () => {
+    const { workspace, start } = await committed()
+
+    await workspace.checkpoint(start)
+
+    expect(await workspace.changes()).toEqual(['a.ts', 'b.ts', 'odd/tasks/x.md'])
+    const diff = await workspace.diff()
+    expect(diff).toContain('+two')
+    expect(diff).toContain('+new')
+  })
+
+  test('the diff can leave a file out', async () => {
+    const { workspace, start } = await committed()
+    await workspace.checkpoint(start)
+
+    const diff = await workspace.diff(['odd/tasks/x.md'])
+
+    expect(diff).toContain('+two')
+    expect(diff).not.toContain('plan, done')
+  })
+
+  test('the next checkpoint starts at the current commit again', async () => {
+    const { workspace, start } = await committed()
+    await workspace.checkpoint(start)
+
+    await workspace.checkpoint()
+
+    expect(await workspace.changes()).toEqual([])
+  })
+})
+
+test('looking back keeps what was written, even if it is ignored afterwards', async () => {
+  const { root, workspace } = await open({ 'a.ts': 'one\n', '.gitignore': '' })
+  const start = head(root).trim()
+  await workspace.create('hidden.ts', 'secret door\n')
+  write(root, '.gitignore', 'hidden.ts\n')
+
+  await workspace.checkpoint(start)
+
+  expect(await workspace.changes()).toContain('hidden.ts')
+  expect(await workspace.diff()).toContain('+secret door')
+})

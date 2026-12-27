@@ -3,6 +3,7 @@ import type { Committed } from '../core/commit.ts'
 import { AgentError, XsidianError } from '../core/errors.ts'
 import type { FlowResult, Step } from '../core/flow.ts'
 import type { LargeResult } from '../core/large.ts'
+import type { FinalReview } from '../core/phases/final.ts'
 import type { Exploration } from '../core/phases/explore.ts'
 import type { CheckedFinding, CheckedRequirement, Verdict } from '../core/phases/verify.ts'
 import type { Check } from '../core/phases/checks.ts'
@@ -220,8 +221,20 @@ export function formatTask(task: Task, work: Outcome): string {
   return [`${task.id}: ${clean(task.title)}`, ...worked(work)].join('\n\n')
 }
 
+/** What the review of the whole feature found, after its correction when it had one. */
+export function formatFinal({ verdict, correction }: FinalReview): string {
+  return ['Final review of the whole feature', ...(correction ? ['One correction:', ...worked(correction)] : []), reviewed(verdict)].join('\n\n')
+}
+
+/** The checks of the run that did not pass, whose output was shown when they ran. */
+function notPassed(checks: Check[]): string[] {
+  if (checks.length === 0) return []
+  const listed = checks.map((check) => checked({ ...check, output: undefined } as Check))
+  return [['Checks that did not pass:', ...listed].join('\n')]
+}
+
 /** How a large change was left. */
-export function formatLarge({ status, reason, feature, path, tasks, skippedHooks }: LargeResult): string {
+export function formatLarge({ status, reason, feature, path, tasks, unpassed, skippedHooks }: LargeResult): string {
   if (!feature) return clean(reason ?? '')
 
   const list = tasks.map((task) => `- ${task.id} ${task.status}${task.note ? ` (${clean(task.note)})` : ''}: ${clean(task.title)}`)
@@ -230,6 +243,7 @@ export function formatLarge({ status, reason, feature, path, tasks, skippedHooks
 
   return [
     [`Feature: ${clean(path ?? feature)}`, ...list].join('\n'),
+    ...notPassed(unpassed),
     [...(reason ? [clean(reason)] : []), `${next}${status === 'failed' || reason ? '' : ' Nothing was pushed.'}`].join('\n'),
     ...(skippedHooks.length > 0 ? [`Commit hooks not run: ${skippedHooks.join(', ')}.`] : []),
   ].join('\n\n')

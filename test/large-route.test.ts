@@ -82,6 +82,7 @@ test('one run does the first task, resume does the rest: a commit each, nothing 
       onStep: () => {},
       onTask: () => {},
       onBaseline: () => {},
+      onFinal: () => {},
     }
   }
 
@@ -163,6 +164,7 @@ test('resume reviews what was left in a risky task, and commits only what is app
       onStep: () => {},
       onTask: () => {},
       onBaseline: () => {},
+      onFinal: () => {},
     })
     return { result, seen: verifier.results }
   }
@@ -174,7 +176,7 @@ test('resume reviews what was left in a risky task, and commits only what is app
 
   const accepted = await run('advisory')
   expect(accepted.result.status).toBe('finished')
-  expect(show(root, 'log', '-1', '--format=%s')).toBe('refactor: rename')
+  expect(show(root, 'log', '-2', '--format=%s')).toBe('docs(odd): review reads\nrefactor: rename')
 })
 
 test('resume finishes a document marked by gentle-shell, leaving alone what is dropped or blocked', async () => {
@@ -241,6 +243,7 @@ Risk: none.
       onStep: () => {},
       onTask: () => {},
       onBaseline: () => {},
+      onFinal: () => {},
     })
   }
 
@@ -255,5 +258,73 @@ Risk: none.
   expect(left).toContain('Status: dropped (L2).')
   expect(left).toContain('Commit: `feat: add three`. Route: inline. Status: done.')
   expect(left).toContain('It was blocked: waits for the key.')
+  expect(show(root, 'status', '--porcelain')).toBe('')
+})
+
+test('the final review sees what every task committed, not the document', async () => {
+  const task = (name: string) => ({ title: `Add ${name}`, specs: [1], files: [`${name}.ts`], commit: `feat: add ${name}`, risks: [2] })
+  const planned = { feature: 'pair', title: 'Pair', objective: 'Add two.', specs: ['Both exist'], checks: [], tasks: [task('one'), task('two')] }
+  const root = tempRepo({ 'a.ts': 'a\n' })
+  git(root, 'symbolic-ref', 'HEAD', 'refs/heads/main')
+  git(root, 'config', 'user.name', 't')
+  git(root, 'config', 'user.email', 't@t')
+  git(root, 'commit', '--quiet', '-m', 'init')
+
+  const planner = new ScriptedModel(() => ({ name: 'strands_structured_output', input: planned }))
+  const worker = new ScriptedModel((self) => {
+    const name = self.turns <= 2 ? 'one' : 'two'
+    return self.turns % 2 === 1
+      ? { name: 'create_file', input: { path: `${name}.ts`, content: `export const ${name} = 1\n` } }
+      : { name: 'strands_structured_output', input: { done: true, summary: `Added ${name}`, checks: [] } }
+  })
+  const prompts: string[] = []
+  const verifier = new ScriptedModel(() => ({
+    name: 'strands_structured_output',
+    input: { requirements: [{ id: 'S1', verdict: 'met', reason: 'seen' }], findings: [] },
+  }))
+
+  const load = async () => []
+  const project = await GitProject.open(root, load)
+  const workspace = new GitWorkspace(project.root, load)
+  const shell = createShell(project.root, async () => 'once')
+  const reviewer = createStrandsRunner({ model: 'unused' }, project, verifier)
+  const result = await startLarge(
+    {
+      project,
+      planner: createStrandsRunner({ model: 'unused' }, project, planner),
+      worker: createStrandsRunner({ model: 'unused' }, project, worker, { workspace, shell }),
+      verifier: {
+        runner: { run: (request) => (prompts.push(request.prompt), reviewer.run(request)) },
+        maxTurns: 6,
+      },
+      workspace,
+      shell,
+      history: new GitHistory(project.root),
+      documents: new TaskDocuments(project.root),
+      verify: ['test -f a.ts'],
+      limits: { planTurns: 4, workTurns: 6 },
+      interactive: true,
+      today: '2026-12-27',
+      review: async () => ({ kind: 'approve' }),
+      confirm: async () => true,
+      retry: async () => false,
+      correct: async () => false,
+      leftovers: async () => 'stop',
+      blocked: async () => 'stop',
+      newCommand: async () => undefined,
+      onStep: () => {},
+      onTask: () => {},
+      onBaseline: () => {},
+      onFinal: () => {},
+    },
+    { request: 'add two files', context: '', answers: [], explorations: [], triage: triageData({ resumable: false }) },
+  )
+
+  expect(result.status).toBe('finished')
+  const last = prompts.at(-1)!
+  expect(last).toContain('Files changed:\none.ts\ntwo.ts\n')
+  for (const part of ['+export const one = 1', '+export const two = 1']) expect(last).toContain(part)
+  expect(last).not.toContain('+++ b/odd/tasks/pair.md')
+  expect(show(root, 'log', '-1', '--format=%s')).toBe('docs(odd): review pair')
   expect(show(root, 'status', '--porcelain')).toBe('')
 })

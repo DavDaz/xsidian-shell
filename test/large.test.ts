@@ -50,6 +50,8 @@ function setup({
   missing = [] as string[],
   /** What the person gives, in order, when asked for another command. */
   instead = [] as string[],
+  /** What the whole feature changed, as seen from where it started. */
+  feature = ['a.sql', 'b.ts', PATH],
 } = {}) {
   const verifier = fakeRunner(...reviews)
   const planner = fakeRunner({ ...plan, checks: planned }, { ...plan, tasks: [plan.tasks[0]] })
@@ -75,6 +77,9 @@ function setup({
     baselines: [] as string[][],
     /** The commands another one was asked for. */
     replacing: [] as string[],
+    finals: [] as string[],
+    /** Where the changes are compared from, when it is not the current commit. */
+    from: undefined as string | undefined,
   }
   /** Worker runs at the last checkpoint: only later ones leave changes in the tree. */
   let before = 0
@@ -85,11 +90,12 @@ function setup({
     planner: planner.runner,
     worker: worker ?? fake.runner,
     workspace: {
-      changes: async () => (fake.requests.length > before ? files : state.dirty),
+      changes: async () => (state.from ? feature : fake.requests.length > before ? files : state.dirty),
       create: async () => {},
       edit: async () => {},
-      diff: async () => 'THE DIFF',
-      checkpoint: async () => {
+      diff: async () => (state.from ? 'THE WHOLE DIFF' : 'THE DIFF'),
+      checkpoint: async (from) => {
+        state.from = from
         state.checkpoints++
         before = fake.requests.length
       },
@@ -110,6 +116,7 @@ function setup({
         state.branch = other
       },
       blocker: async () => state.blocker,
+      startOf: async () => 'abc1234def',
       isCommitted: async (path) => state.committed.get(path) === state.documents.get(name(path)),
       commit: async (paths, message, body) => {
         if (state.failCommit && body) throw new XsidianError('git commit failed')
@@ -159,6 +166,7 @@ function setup({
     },
     onStep: (step) => state.steps.push(step.name),
     onTask: (task, outcome) => state.tasks.push(`${task.id} ${outcome.status}`),
+    onFinal: ({ verdict, correction }) => state.finals.push(correction ? `${verdict.status} after ${correction.status}` : verdict.status),
   }
   const input: LargeInput = {
     request: 'add a budgets screen',
@@ -568,13 +576,13 @@ test('each task of a risky feature is reviewed against the document, and the log
   const result = await start()
 
   expect(result.status).toBe('finished')
-  expect(verifier.requests).toHaveLength(2)
+  expect(verifier.requests).toHaveLength(3)
   for (const part of ['add a budgets screen', 'S1. It lists budgets', 'T1 (S1): Add the table', 'item 2 (permissions)', 'THE DIFF']) {
     expect(verifier.requests[0]?.prompt).toContain(part)
   }
   expect(state.documents.get('budgets')).toContain('verified with `bun test`, review approved. Added it')
-  expect(state.steps).toEqual(['plan', 'work', 'verify', 'work', 'verify'])
-  expect(result.tokens.total).toBe(FAKE_TOKENS.total * 5)
+  expect(state.steps).toEqual(['plan', 'work', 'verify', 'work', 'verify', 'verify'])
+  expect(result.tokens.total).toBe(FAKE_TOKENS.total * 6)
 })
 
 test('a rejected task is not committed and the document stays', async () => {
@@ -894,4 +902,174 @@ test.each([
 
   expect(result.reason).toContain('There is nothing to resume.')
   expect(result.reason).toContain(message)
+})
+
+/** A risky feature with every task in the given status, committed as it is. */
+function closed(statuses: string[], options: Parameters<typeof setup>[0] = {}, branch = 'feat/x') {
+  const text = marked(...statuses).replace('Risk: none.', 'Risk: item 2 (permissions).')
+  const made = setup({ branch: 'feat/x', documents: { budgets: text.replace('Branch `feat/x`', `Branch \`${branch}\``) }, verify: ['bun test'], ...options })
+  made.state.committed.set(PATH, made.state.documents.get('budgets')!)
+  return made
+}
+const fixed = { requirements: [{ id: 'B1', verdict: 'met', reason: 'fixed' }], findings: [] }
+const fix = { done: true, summary: 'Added the owner', checks: [], commit: 'fix: keep the owner' }
+const log = (state: { documents: Map<string, string> }) => state.documents.get('budgets')!
+
+test('a finished feature with a risk is reviewed whole, and the log and a commit say so', async () => {
+  const { resume, state, worker, verifier } = closed(['done', 'done'])
+
+  const result = await resume()
+
+  expect(result.status).toBe('finished')
+  expect(worker.requests).toHaveLength(0)
+  expect(verifier.requests).toHaveLength(1)
+  for (const part of ['THE WHOLE DIFF', 'S1. It lists budgets', 'item 2 (permissions)', 'passed: bun test', 'original request']) {
+    expect(verifier.requests[0]?.prompt).toContain(part)
+  }
+  expect(verifier.requests[0]?.prompt).toContain('Files changed:\na.sql\nb.ts\n')
+  expect(log(state)).toContain('(2026-12-23, final review): approved, of the changes since abc1234.')
+  expect(state.commits).toEqual([{ paths: [PATH], message: 'docs(odd): review budgets', body: '' }])
+  expect(state.finals).toEqual(['approved'])
+})
+
+test('the reviewer does not get what the workers said of their own tasks', async () => {
+  const { start, verifier } = setup({ risks: risky })
+
+  await start()
+
+  expect(verifier.requests[2]?.prompt).toContain('THE WHOLE DIFF')
+  expect(verifier.requests[2]?.prompt).not.toContain('Added it')
+})
+
+test('a feature already reviewed is left alone', async () => {
+  const { resume, state, verifier } = closed(['done'])
+  await resume()
+
+  const again = await resume('budgets')
+
+  expect(again.status).toBe('finished')
+  expect(verifier.requests).toHaveLength(1)
+  expect(state.commits).toHaveLength(1)
+})
+
+test('a feature whose tasks were all dropped is not reviewed', async () => {
+  const { resume, verifier } = closed(['dropped'])
+
+  expect((await resume('budgets')).status).toBe('finished')
+  expect(verifier.requests).toHaveLength(0)
+})
+
+test('an inconclusive final review closes the feature only if the person says so', async () => {
+  const refused = closed(['done'], { reviews: [unsure], confirms: [false] })
+  expect((await refused.resume()).status).toBe('paused')
+  expect(refused.state.asked).toEqual([{ question: 'The final review was inconclusive. Close the feature anyway?', defaultYes: false }])
+  expect(refused.state.commits).toHaveLength(0)
+  expect(log(refused.state)).not.toContain('final review')
+
+  const accepted = closed(['done'], { reviews: [unsure] })
+  expect((await accepted.resume()).status).toBe('finished')
+  expect(log(accepted.state)).toContain('inconclusive, closed anyway')
+})
+
+test('a blocked feature the person does not correct fails, with nothing written', async () => {
+  const { resume, state } = closed(['done'], { reviews: [refusal], corrects: false })
+
+  const result = await resume()
+
+  expect([result.status, result.reason]).toEqual(['failed', 'The final review blocks the feature.'])
+  expect(state.commits).toHaveLength(0)
+  expect(log(state)).not.toContain('final review')
+})
+
+test('what blocks the feature is corrected and committed with the log', async () => {
+  const { resume, state, worker } = closed(['done'], { reviews: [refusal, fixed], replies: [fix] })
+
+  const result = await resume()
+
+  expect(result.status).toBe('finished')
+  expect(worker.requests[0]?.prompt).toContain('No owner column')
+  expect(state.commits).toEqual([{ paths: ['a.sql', PATH], message: 'fix: keep the owner', body: `Final review of ${PATH}` }])
+  expect(log(state)).toContain('approved, of the changes since abc1234, after one correction, verified with `bun test`. Added the owner')
+  expect(state.finals).toEqual(['approved after verified'])
+  expect(result.tokens.total).toBe(FAKE_TOKENS.total * 3)
+})
+
+test('a correction without a conventional message gets one', async () => {
+  const { resume, state } = closed(['done'], { reviews: [refusal, fixed], replies: [{ ...fix, commit: 'owner' }] })
+
+  await resume()
+
+  expect(state.commits[0]?.message).toBe('fix: correct budgets after its review')
+})
+
+test('a correction that does not fix it is left uncommitted', async () => {
+  const still = { requirements: [{ id: 'B1', verdict: 'unmet', reason: 'same' }], findings: [] }
+  const { resume, state } = closed(['done'], { reviews: [refusal, still], replies: [fix] })
+
+  const result = await resume()
+
+  expect(result.status).toBe('failed')
+  expect(result.reason).toContain('The correction is left in the tree')
+  expect(state.commits).toHaveLength(0)
+  expect(log(state)).not.toContain('final review')
+})
+
+test('a correction that was not verified is committed only if the person says so', async () => {
+  const { resume, state } = closed(['done'], { reviews: [refusal, fixed], replies: [fix], result: { approved: false }, confirms: [false] })
+
+  const result = await resume()
+
+  expect(result.status).toBe('paused')
+  expect(state.asked).toEqual([{ question: 'The correction was not verified. Commit it anyway?', defaultYes: false }])
+  expect(state.commits).toHaveLength(0)
+})
+
+test('a commit of the review that fails leaves the document as it was', async () => {
+  const { resume, state } = closed(['done'], { reviews: [refusal, fixed], replies: [fix] })
+  state.failCommit = true
+
+  const result = await resume()
+
+  expect([result.status, result.reason]).toEqual(['failed', 'git commit failed'])
+  expect(log(state)).not.toContain('final review')
+})
+
+test('the final review is not made with uncommitted changes', async () => {
+  const { resume, state, verifier } = closed(['done'])
+  state.dirty = ['src/a.ts']
+
+  const result = await resume()
+
+  expect(result.status).toBe('blocked')
+  expect(result.reason).toContain('src/a.ts')
+  expect(verifier.requests).toHaveLength(0)
+})
+
+test('the checks that did not pass are part of the result, with or without a review', async () => {
+  const { start } = setup({ verify: ['bun test'], broken: ['bun test'], confirms: [true] })
+
+  const result = await start()
+
+  expect(result.unpassed.map((check) => [check.command, check.status])).toEqual([['bun test', 'failed']])
+  expect((await setup({ verify: ['bun test'] }).start()).unpassed).toEqual([])
+})
+
+test('a feature waiting for its review is resumed only from the branch it names', async () => {
+  const elsewhere = closed(['done'], {}, 'feat/y')
+  const result = await elsewhere.resume()
+
+  expect(result.reason).toBe('There is nothing to resume.')
+  expect((await elsewhere.resume('budgets')).reason).toBe('Run `git switch feat/y` first.')
+  expect(elsewhere.verifier.requests).toHaveLength(0)
+})
+
+test('pending tasks come before a feature that only waits for its review', async () => {
+  const { resume, state, worker } = closed(['done'])
+  state.documents.set('other', written('feat/x', 'Other'))
+  state.committed.set('odd/tasks/other.md', state.documents.get('other')!)
+
+  const result = await resume()
+
+  expect(result.feature).toBe('other')
+  expect(worker.requests.length).toBeGreaterThan(0)
 })

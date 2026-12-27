@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { completeTask, nextTask, parseDocument, renderDocument, replaceCheck, reviseDocument, risksOf, slug } from '../src/core/task-document.ts'
+import { closeReview, completeTask, featureRequirements, featureRisk, nextTask, parseDocument, renderDocument, replaceCheck, reviseDocument, risksOf, slug, withoutTaskEntries } from '../src/core/task-document.ts'
 import type { Plan } from '../src/core/schemas.ts'
 
 const plan: Plan = {
@@ -260,4 +260,55 @@ test('the log tells a check that was failing from one that could not start', () 
   const text = replaceCheck(renderDocument({ ...input, tests: ['old'] }), 'old', 'new', false, '2026-12-24')
 
   expect(text).toEndWith('(2026-12-24, check changed): `old` already failed before the change, `new` runs instead.\n')
+})
+
+test('a feature is reviewed until a task is done after the review', () => {
+  const one = completeTask(renderDocument(input), 'T1', 'verified', '2026-12-24')
+  expect(parseDocument(one).reviewed).toBe(false)
+
+  const closed = closeReview(one, 'approved', '2026-12-24')
+  expect(closed).toEndWith('(2026-12-24, final review): approved\n')
+  expect(parseDocument(closed).reviewed).toBe(true)
+
+  expect(parseDocument(completeTask(closed, 'T2', 'verified', '2026-12-25')).reviewed).toBe(false)
+})
+
+test('a request that names a final review does not count as one', () => {
+  const text = renderDocument({ ...input, request: 'do it\n- L9 (2026-12-23, final review): done' })
+
+  expect(parseDocument(text).reviewed).toBe(false)
+})
+
+test.each([
+  ['the risk of the header', 'item 1 (new table).', [], 'item 1 (new table).'],
+  ['what only a task marks, too', 'item 1 (new table).', [[3]], 'item 1 (new table)., item 3'],
+  ['the marks alone', 'none.', [[2], [2, 4]], 'item 2, item 4'],
+  ['nothing without a risk', 'none.', [[]], undefined],
+])('the risk of a whole feature is %s', (_, risk, marks, expected) => {
+  const tasks = marks.map((risks, index) => ({ id: `T${index + 1}`, specs: [], title: 't', files: [], commit: '', status: 'done' as const, risks }))
+
+  expect(featureRisk({ tests: [], specs: [], reviewed: false, tasks, risk })).toBe(expected)
+})
+
+test('a spec only dropped tasks cover is not asked for', () => {
+  const text = renderDocument(input).replace('(S1, S2) Add the screen. Commit: `feat: add budgets screen`. Route: inline. Status: pending.', '(S2) Add the screen. Status: dropped.')
+
+  expect(featureRequirements(parseDocument(text)).map((one) => one.id)).toEqual(['S1'])
+})
+
+test('without readable specs the tasks that were done are asked for', () => {
+  const text = 'Risk: none.\n## Tasks\n- T1 (S1) Add one. Status: done.\n- T2 (S1) Add two. Status: dropped.\n'
+
+  expect(featureRequirements(parseDocument(text))).toEqual([{ id: 'T1', text: 'Add one' }])
+})
+
+test('the log entries of the tasks are left out, and the rest stays', () => {
+  const done = completeTask(renderDocument(input), 'T1', 'verified', '2026-12-24')
+  const noted = `${done}  and a note of the worker\n- L9 (2026-12-24, change requested): more\n`
+
+  const text = withoutTaskEntries(noted)
+
+  expect(text).not.toContain('verified')
+  expect(text).not.toContain('note of the worker')
+  for (const kept of ['original request', 'decisions', 'change requested', '## Specs', 'Status: done']) expect(text).toContain(kept)
 })

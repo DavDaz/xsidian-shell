@@ -55,7 +55,7 @@ function setup(triages: unknown[], answer: (question: Question) => string | unde
     onStep: (step) => steps.push(`${step.name} ${step.turns.join('+')}`),
     large: async (input) => {
       handed.push(input)
-      return { status: 'finished', tasks: [], skippedHooks: [], tokens: FAKE_TOKENS }
+      return { status: 'finished', tasks: [], unpassed: [], skippedHooks: [], tokens: FAKE_TOKENS }
     },
   }
 

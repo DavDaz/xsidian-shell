@@ -7,7 +7,7 @@ import { GitHistory } from './adapters/git-history.ts'
 import { GitProject } from './adapters/git-project.ts'
 import { GitWorkspace } from './adapters/git-workspace.ts'
 import { createMeter } from './adapters/pricing.ts'
-import { formatBaseline, formatCall, formatCommit, formatError, formatHeader, formatLarge, formatReport, formatStep, formatTask, formatTokens, visible } from './adapters/report.ts'
+import { formatBaseline, formatCall, formatCommit, formatError, formatFinal, formatHeader, formatLarge, formatReport, formatStep, formatTask, formatTokens, visible } from './adapters/report.ts'
 import { createStrandsRunner, logWarningsTo } from './adapters/strands/agent.ts'
 import { createShell } from './adapters/shell.ts'
 import { TaskDocuments } from './adapters/task-documents.ts'
@@ -41,8 +41,12 @@ A small change is made directly and committed only if you say so, on a new branc
 if you choose one. A large one is planned in
 odd/tasks/<feature>.md, which you approve, then done task by task with one commit
 each, on a new branch when you are on the default one. Commit hooks are not run.
+When the last task of a feature with a risk is done, a separate agent reviews all it
+changed against every requirement, and what it blocks gets one correction, if you
+agree, in a commit of its own.
 A change with a high risk is also checked by a separate agent that only reads. What
-it blocks gets one correction, if you agree, and is never committed by xsidian.
+it blocks gets one correction, if you agree; a change still blocked is never
+committed by xsidian.
 resume continues the feature of the current branch, and can take the changes a
 task left uncommitted. xsidian never pushes.
 What it explored is saved in .xsidian/.
@@ -116,6 +120,7 @@ async function openRun(flags: ModelFlags, { print, prompts, interactive }: Front
     onBaseline,
     onStep,
     onTask: (...done: Parameters<typeof formatTask>) => print(`\n${formatTask(...done)}\n`),
+    onFinal: (review: Parameters<typeof formatFinal>[0]) => print(`\n${formatFinal(review)}\n`),
   }
 
   return { project, config, interactive, workspace, shell, worker, runner, retry, newCommand, verifier, correct, meter, onStep, onBaseline, large }

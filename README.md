@@ -140,6 +140,7 @@ xsidian resume budgets    # odd/tasks/budgets.md
 - `resume` does not switch branches. It asks for approval again if the document is not committed as it is.
 - Task statuses are those of gentle-shell. `pending` and `in progress` (or `in_progress`) are done in order, and a `dropped` task never is. At a `blocked` one xsidian shows what it waits for and asks whether that is settled, so it is done now, whether to leave it and go on with the next one, or to stop. xsidian cannot tell which tasks depend on it, so that is yours to judge.
 - Only task lines like the ones xsidian writes are read (`- T1 (S1) … Status: pending.`). A document with its tasks in a table or a checklist is left alone, and `resume` says how many it could not read when it finds nothing to continue.
+- The report ends with the checks of the run that did not pass, if any.
 - **Commits and branches run no Git hooks**, because the worker can edit what they call. xsidian names the hooks it skipped. Put what they check in `verify`, or leave it to CI.
 - xsidian never pushes, deletes a branch or rewrites history.
 
@@ -154,6 +155,16 @@ After the checks, a new agent that can only read gets what was asked, the requir
 - **rejected:** a requirement is not met or a finding blocks. If you agree, a worker gets one correction, the checks run again and only what blocked is reviewed again. If it stands, nothing is committed and xsidian exits with code 1.
 
 A finding about a file that does not exist does not block. xsidian offers no way to override a rejection: if you disagree, commit the change yourself and mark the task done in the document.
+
+### The whole feature
+
+When no task is left, a feature with a risk, in its header or on a task, is reviewed once more: everything changed since the commit before its document, against every spec, up to 150,000 characters of diff. The reviewer gets the document without the log entries of the tasks. Specs that only `dropped` tasks cover are not asked for.
+
+- **approved:** the log gets a `final review` entry, committed as `docs(odd): review <feature>`.
+- **inconclusive:** xsidian asks whether to close the feature anyway.
+- **rejected:** if you agree, a worker gets one correction, the checks run and only what blocked is reviewed again. When it holds, it is committed with the log entry; one that was not verified is committed only if you say so. When it stands, the changes stay in the tree, the document is untouched and xsidian exits with code 1.
+
+It needs a clean tree. A review not made, because you stopped or it failed, is made by the next `resume`, on the branch the document names; `resume <feature>` also takes one by name.
 
 ## Configuration
 

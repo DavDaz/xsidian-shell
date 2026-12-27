@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { formatBaseline, formatCall, formatCommit, formatError, formatHeader, formatLarge, formatReport, formatSpent, formatStep, formatTask, formatTokens } from '../src/adapters/report.ts'
+import { formatBaseline, formatCall, formatCommit, formatError, formatFinal, formatHeader, formatLarge, formatReport, formatSpent, formatStep, formatTask, formatTokens } from '../src/adapters/report.ts'
 import { AgentError, XsidianError } from '../src/core/errors.ts'
 import type { FlowResult } from '../src/core/flow.ts'
 import { FAKE_TOKENS } from './fake-runner.ts'
@@ -53,6 +53,7 @@ function large(overrides: Partial<Large> = {}): string {
       { ...task, id: 'T1', title: 'Add the table', status: 'done' },
       { ...task, id: 'T2', title: 'Add the screen', status: 'pending' },
     ],
+    unpassed: [],
     skippedHooks: [],
     tokens: FAKE_TOKENS,
     ...overrides,
@@ -108,6 +109,7 @@ test('the flow report ends with the feature', () => {
         feature: 'budgets',
         path: 'odd/tasks/budgets.md',
         tasks: [],
+        unpassed: [],
         skippedHooks: [],
         tokens: FAKE_TOKENS,
       },
@@ -467,4 +469,37 @@ test('the screen says where it is and with which models', () => {
   )
   // Only the home folder is shortened, not one that starts with its name.
   expect(formatHeader('1.0.0', '/home/anabel/app', '/home/ana', ['a'])).toContain('· /home/anabel/app ·')
+})
+
+test('a feature says which checks did not pass, without their output', () => {
+  const report = large({
+    status: 'finished',
+    unpassed: [
+      { command: 'bun test', status: 'failed', output: 'BOOM', before: true },
+      { command: 'bun lint', status: 'declined' },
+    ],
+  })
+
+  expect(report).toContain('Checks that did not pass:\n- already failed before: bun test\n- declined: bun lint\n\n')
+  expect(report).not.toContain('BOOM')
+  expect(large()).not.toContain('did not pass')
+})
+
+const metS1 = { id: 'S1', text: 'It lists budgets', verdict: 'met' as const, reason: 'seen' }
+
+test('the final review shows its verdict', () => {
+  const report = formatFinal({ verdict: { status: 'approved', requirements: [metS1], findings: [] }, tokens: FAKE_TOKENS })
+
+  expect(report).toBe('Final review of the whole feature\n\nReview: approved\n- S1 met: It lists budgets (seen)')
+})
+
+test('a correction of the feature is shown before what the review says of it', () => {
+  const report = formatFinal({
+    verdict: { status: 'approved', requirements: [metS1], findings: [] },
+    correction: { status: 'verified', summary: 'Added the owner', checks: [], files: ['a.ts'], diff: '+owner' },
+    tokens: FAKE_TOKENS,
+  })
+
+  for (const part of ['One correction:', 'Added the owner', 'Verified', '+owner']) expect(report).toContain(part)
+  expect(report.indexOf('+owner')).toBeLessThan(report.indexOf('Review: approved'))
 })

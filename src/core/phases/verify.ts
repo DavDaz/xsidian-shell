@@ -38,6 +38,8 @@ export interface VerifyInput {
   /** Files the change touches, deleted ones included. */
   files: string[]
   diff: string
+  /** How much of the diff is sent, when a task's limit is too little. */
+  maxDiff?: number
 }
 
 export type CheckedRequirement = Requirement & Omit<Review['requirements'][number], 'id'>
@@ -61,11 +63,11 @@ export interface Verification {
   ms?: number
 }
 
-function brief({ context, asked, requirements, risks, checks, files, diff }: VerifyInput): string {
+function brief({ context, asked, requirements, risks, checks, files, diff, maxDiff = MAX_DIFF }: VerifyInput): string {
   const ran = checks
     .map(({ command, status, before }) => `${status}${before ? ' (already failed before the change)' : ''}: ${command}`)
     .join('\n')
-  const shown = diff.length > MAX_DIFF ? `${diff.slice(0, MAX_DIFF)}\n(cut: the rest of the diff is not shown)` : diff
+  const shown = diff.length > maxDiff ? `${diff.slice(0, maxDiff)}\n(cut: the rest of the diff is not shown)` : diff
 
   return [
     context,
@@ -80,7 +82,8 @@ function brief({ context, asked, requirements, risks, checks, files, diff }: Ver
     .join('\n\n')
 }
 
-const blocks = ({ severity, exists }: CheckedFinding) => severity === 'blocker' && exists
+/** Whether a finding stops the change. */
+export const blocks = ({ severity, exists }: CheckedFinding) => severity === 'blocker' && exists
 
 function decide(requirements: CheckedRequirement[], findings: CheckedFinding[], cut: boolean): Verdict['status'] {
   if (findings.some(blocks) || requirements.some((one) => one.verdict === 'unmet')) return 'rejected'
@@ -112,7 +115,7 @@ function located(project: Project, files: string[], findings: Review['findings']
 
 /** A failed verifier gives a verdict too: it never counts as an approval. */
 export async function verify(runner: AgentRunner, project: Project, input: VerifyInput, maxTurns: number): Promise<Verification> {
-  const cut = input.diff.length > MAX_DIFF
+  const cut = input.diff.length > (input.maxDiff ?? MAX_DIFF)
   const marked = cut ? { cut } : {}
 
   try {

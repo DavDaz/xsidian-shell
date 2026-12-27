@@ -165,3 +165,41 @@ test('never commits the whole index when no given file is known', async () => {
   await expect(new GitHistory(root).commit(['never.ts'], 'feat: x', '')).rejects.toThrow('nothing')
   expect(show(root, 'log', '--format=%s')).toBe('init')
 })
+
+const commitAll = (root: string, message: string) => {
+  git(root, 'add', '--all')
+  git(root, 'commit', '--quiet', '-m', message)
+}
+
+test('a feature starts at the commit before the one that added its document', async () => {
+  const root = repo()
+  const start = show(root, 'rev-parse', 'HEAD')
+  write(root, 'odd/tasks/x.md', 'plan\n')
+  commitAll(root, 'plan')
+  write(root, 'odd/tasks/x.md', 'plan, done\n')
+  write(root, 'a.ts', 'b\n')
+  commitAll(root, 'task')
+
+  expect(await new GitHistory(root).startOf('odd/tasks/x.md')).toBe(start)
+})
+
+test('a document added again starts at its last addition', async () => {
+  const root = repo()
+  write(root, 'odd/tasks/x.md', 'old\n')
+  commitAll(root, 'old plan')
+  rmSync(`${root}/odd/tasks/x.md`)
+  commitAll(root, 'remove')
+  const start = show(root, 'rev-parse', 'HEAD')
+  write(root, 'odd/tasks/x.md', 'new\n')
+  commitAll(root, 'new plan')
+
+  expect(await new GitHistory(root).startOf('odd/tasks/x.md')).toBe(start)
+})
+
+test('a document added by the first commit starts there, and one never committed nowhere', async () => {
+  const root = repo({ 'odd/tasks/x.md': 'plan\n' })
+  const history = new GitHistory(root)
+
+  expect(await history.startOf('odd/tasks/x.md')).toBe(show(root, 'rev-parse', 'HEAD'))
+  expect(await history.startOf('odd/tasks/y.md')).toBeUndefined()
+})

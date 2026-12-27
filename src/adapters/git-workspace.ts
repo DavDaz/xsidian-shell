@@ -46,9 +46,10 @@ export class GitWorkspace implements Workspace {
     this.written.add(name)
   }
 
-  async checkpoint(): Promise<void> {
-    this.start = undefined
-    this.written.clear()
+  async checkpoint(from?: string): Promise<void> {
+    this.start = from === undefined ? undefined : Promise.resolve(from)
+    // Looking further back, what was written still counts.
+    if (from === undefined) this.written.clear()
   }
 
   async changes(): Promise<string[]> {
@@ -59,8 +60,8 @@ export class GitWorkspace implements Workspace {
     return [...all].filter((path) => !path.startsWith(`${DATA_FOLDER}/`)).sort()
   }
 
-  async diff(): Promise<string> {
-    const names = await this.changes()
+  async diff(except: string[] = []): Promise<string> {
+    const names = (await this.changes()).filter((name) => !except.includes(name))
     if (names.length === 0) return ''
 
     const base = await this.base()

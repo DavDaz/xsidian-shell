@@ -59,7 +59,7 @@ These never justify complexity ahead of need: the over-engineering limit above d
 ### Flow
 
 - `core/flow.ts` loops: triage, then `route()` (`core/route.ts`, a pure function where the first rule that applies wins), then that step, until a route is final. Clarifying, exploring and asking happen at most once each, and triage runs again after each one.
-- `core/large.ts` plans, gets the document approved, then does one task and one commit at a time. `resume` enters here directly.
+- `core/large.ts` plans, gets the document approved, then does one task and one commit at a time. `resume` enters here directly. When no task is left, a feature with a risk is reviewed whole (`phases/final.ts`).
 - Both writing routes go through `work()` in `core/phases/work.ts`: worker → format → checks → up to 3 attempts → review of risky changes (`phases/verify.ts`) → at most one correction. A change there affects both routes.
 - Checks also run before the change (`phases/checks.ts`). One that already failed is marked `before`: it is not retried, and it keeps the change from being `verified`.
 

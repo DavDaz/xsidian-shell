@@ -155,3 +155,13 @@ test('a fix does not approve what the first check could not tell', async () => {
 
   expect(verdict.status).toBe('inconclusive')
 })
+
+test('the limit of the diff can be raised, and past it nothing is approved', async () => {
+  const fits = run({ requirements: all, findings: [] }, { diff: `${'x'.repeat(60_000)}END`, maxDiff: 100_000 })
+  expect((await fits.result).verdict.status).toBe('approved')
+  expect(fits.fake.requests[0]?.prompt).toContain('END')
+
+  const cut = run({ requirements: all, findings: [] }, { diff: `${'x'.repeat(100_000)}END`, maxDiff: 100_000 })
+  expect((await cut.result).verdict).toMatchObject({ status: 'inconclusive', cut: true })
+  expect(cut.fake.requests[0]?.prompt).not.toContain('END')
+})

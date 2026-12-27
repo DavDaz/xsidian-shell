@@ -520,21 +520,25 @@ Trial (2026-12-27, Ergo, copies of 7f680ba in `~/Work/xsidian-compare/risk-list-
 - The first run ended `Verified` and offered the commit, but by the code it left four tests of `api/test/auth.e2e-spec.ts` that would fail: the worker proposed only unit tests and nobody reviewed it. The e2e tests were not run.
 - Triage does not mark the same risks every time, so it was then run alone on the control, 5 times with each list, alternating (0.245 USD). Item 2 was marked in 5 of 5 with the new list and 4 of 5 with the list of `main` (the fifth marked item 6 only, and asked to explore). All ten marked some risk. No sign that the new text misses more; the text was not changed, and the first miss can happen again.
 
+### Final review of a feature (2026-12-27, branch `feat/final-review`)
+
+gentle-shell closes a feature with a verdict for every `S#` and a report of the checks that did not pass. xsidian said `finished` after the last task, and since the risk list (B) the API task of the note request, where the 500 with 280 characters outside the BMP was, is not reviewed.
+
+- `core/phases/final.ts` reviews what changed since the commit before the document (`History.startOf`), with `Workspace.checkpoint(from)`, so sensitive files stay hidden as in any diff. The document itself is left out, and its task log entries are not given: they are what the workers say of their own work.
+- Decided by David: only for a feature with a risk, as gentle-shell never verifies for size; what blocks gets one correction with its own commit.
+- The limit of the diff is 150,000 characters for this review only. Four of five real features passed 60,000 with their document (60,732 to 97,023), and 55,261 to 89,460 without it and the lock files, so almost none could have been approved. Turns and reading budget are unchanged, to be measured.
+- The state is still the document: it is reviewed when the last of its task and `final review` log entries is a review, so a task done later asks for another.
+- `resume` without a name picks a feature that only waits for its review when it names the current branch and no other has pending tasks.
+
+Limits: the verifier only reads (D); a merge of the default branch in the middle of the feature goes into the diff; a document added after its code, by another tool, leaves part of the feature out, and the log says from which commit it was reviewed; a feature of one risky task is reviewed twice; documents finished before this change are reviewed by the next `resume` on their branch.
+
+Not tried with a real model.
+
 ## Pending: gaps against gentle-shell
 
-Reviewed on 2026-12-26 and 2026-12-27 against gentle-shell 5.4.0, installed in `~/.local/lib/node_modules/gentle-pi/`. The aim is to follow its way of working; a difference needs a reason David agreed to. Done: which commands ask, test first, statuses (A) and the risk list (B). Left: C and D below, to do in this order.
+Reviewed on 2026-12-26 and 2026-12-27 against gentle-shell 5.4.0, installed in `~/.local/lib/node_modules/gentle-pi/`. The aim is to follow its way of working; a difference needs a reason David agreed to. Done: which commands ask, test first, statuses (A), the risk list (B) and the final review (C). Left: D below.
 
 **How to work each one:** one at a time, on its own branch, with a plan David approves first. Test first. `bun check` and `bun run build`. Update `README.md` and add a dated section here. Commit, merge and push only when asked. A trial with the real model spends tokens, so it needs David's approval (see "Trials" below).
-
-### C. No final verification of the whole feature
-
-- **gentle-shell** (`assets/agents/gentle-ai-verify.md`): at the end it returns a verdict for every `S#`; an unchecked one counts as unmet. The close reports every failed, skipped or pending check.
-- **xsidian:** `Run.task` in `core/large.ts` returns `finished` when no task is left. Only tasks with a risk are reviewed, each against its own specs, and `Work` does not say which specs a task covered.
-- **Proposal:** when the last task is committed, one verifier run over all the specs, with the diff of the whole feature and the checks, and its result in the log of the document and the report.
-- **To design:** `History` has no diff from where the feature started (the parent of the `docs(odd): plan` commit); the verifier cuts the diff at 60,000 characters, which a whole feature can pass, and a cut diff is never `approved`; what an unmet spec does (a correction with its own commit, or only a report); `resume` of a feature already finished.
-- **Decide:** whether it runs for every large change or only one with a risk; what an unmet spec does.
-- **Case to catch:** since the risk list of gentle-shell, the API task of the note request is not reviewed; the 500 with 280 characters outside the BMP, found in `checks-large`, should be found here.
-- **Verify:** `test/large.test.ts` with fake runners, then a real large change (the dearest trial).
 
 ### D. The verifier only reads
 
