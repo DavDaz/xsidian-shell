@@ -40,6 +40,17 @@ test('a clean agent reads only, and gets what was asked, the risks, the checks a
   expect(response.turns).toBe(3)
 })
 
+test('the reviewer is told that the risk list does not limit what it reports', async () => {
+  const { fake, result } = run({ requirements: all, findings: [] })
+
+  await result
+
+  const instructions = fake.requests[0]?.instructions
+  expect(instructions).toContain('optional field')
+  expect(instructions).toContain('it does not limit what you report')
+  expect(instructions).not.toContain('short look')
+})
+
 test.each([
   ['a blocker', { requirements: all, findings: [finding] }, 'rejected'],
   ['an unmet requirement without a finding', { requirements: [met('S1'), { ...met('S2'), verdict: 'unmet' }], findings: [] }, 'rejected'],

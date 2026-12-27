@@ -75,4 +75,6 @@ test('the planner is told the risks and asked to mark each task', async () => {
   expect(brief).toContain('item 2 (permissions)')
   expect(requests[0]?.instructions).toContain('risks')
   expect(requests[0]?.instructions).toContain('authentication')
+  expect(requests[0]?.instructions).toContain('optional field')
+  expect(requests[0]?.instructions).toContain('only when a short look cannot tell whether one of 1 to 5 applies')
 })

@@ -84,6 +84,20 @@ test('explains how to size a request and what is high risk', async () => {
   expect(instructions).toContain('6.')
 })
 
+test('says what is not a high risk, and when a doubtful case counts', async () => {
+  const { instructions } = await sent()
+
+  for (const part of [
+    'cannot be rebuilt',
+    'Not saving new records',
+    'Not adding a flag, command or optional field, nor a change that was requested',
+    'unrequested behavior also uses does count',
+    'only when a short look cannot tell whether one of 1 to 5 applies',
+  ]) {
+    expect(instructions).toContain(part)
+  }
+})
+
 test('tells the agent how many turns it can read', async () => {
   expect((await sent({ maxTurns: 4 })).instructions).toContain('2 turns')
 })

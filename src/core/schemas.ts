@@ -25,13 +25,16 @@ export function recommended({ options, recommended = 1 }: Question): string | un
   return options[recommended - 1] ?? options[0]
 }
 
-/** A change with one of these is checked by a separate agent. The numbers are used in documents. */
-export const HIGH_RISKS = `1. Data or irreversible effects: migrations, rewriting or deleting stored data, format changes.
-2. Security: authentication, permissions, credentials, secrets.
-3. Changing or removing a contract others use: public API, CLI flags, configuration formats, exports.
+/** A change with one of these is checked by a separate agent. The list is gentle-shell's. The numbers are used in documents. */
+export const HIGH_RISKS = `1. Data or irreversible effects that cannot be rebuilt: migrations, rewriting or deleting stored data, format changes, writing data without validation. Not saving new records, nor a development or test database that a seed or backup rebuilds.
+2. Security: authentication, permissions, credentials, secrets, guards, sandbox.
+3. Changing or removing a contract others already use: public API, CLI flags, configuration formats, exports, mirrored prompts. Not adding a flag, command or optional field, nor a change that was requested. Changing shared code that unrequested behavior also uses does count.
 4. Concurrency.
 5. Delivery or environment: installers, releases, CI, deployment, dependencies.
 6. No test would catch a regression in what changes.`
+
+/** For the agents that mark the risks. */
+export const DOUBTFUL_RISK = 'Count a doubtful case only when a short look cannot tell whether one of 1 to 5 applies.'
 
 const riskItem = z.number().int().min(1).max(6)
 

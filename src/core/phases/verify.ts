@@ -15,6 +15,7 @@ You can use the tools for ${toolTurns(maxTurns)} turns at most. The diff shows w
 
 The high-risk list:
 ${HIGH_RISKS}
+It says why this change is checked; it does not limit what you report.
 
 requirements: one verdict for each requirement, with its id. met only when the code shows it, unmet when it does not, not_checked when you cannot tell. When the change is one task of several, judge only the part of each requirement that this task is about.
 findings: real problems of this change, with the file, the line and a case that fails. Look for what was removed or weakened, such as a permission or a validation, even when no test notices. blocker: the change must not be accepted like this. advisory: everything else. Do not report style, or problems the change did not cause.

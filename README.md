@@ -127,7 +127,7 @@ xsidian resume budgets    # odd/tasks/budgets.md
 
 ## Review of risky changes
 
-A change has a high risk when a mistake would be hard to detect, hard to undo, or reaches beyond the change: data, security, a contract others use, concurrency, delivery, or code no test covers. Triage reports it. On a large change the planner marks each task (`Risk: item 2.` on its line); a risk of the header that no task marks applies to every task.
+A change has a high risk when a mistake would be hard to detect, hard to undo, or reaches beyond the change: data, security, a contract others use, concurrency, delivery, or code no test covers. The list is the one of gentle-shell, so these do not count: saving new records, a development or test database that a seed or backup rebuilds, adding a flag, command or optional field, and a change to a contract that you asked for. Triage reports it. On a large change the planner marks each task (`Risk: item 2.` on its line); a risk of the header that no task marks applies to every task.
 
 After the checks, a new agent that can only read gets what was asked, the requirements, the risks, the check results and the diff. It does not get what the worker said about its own work. It gives a verdict per requirement and lists findings; the code decides:
 

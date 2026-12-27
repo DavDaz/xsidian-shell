@@ -77,14 +77,16 @@ One exception: a change across two or more layers is large, since one worker can
 
 ### High risk
 
-A mistake would be hard to detect, hard to undo, or reaches beyond the change:
+A mistake would be hard to detect, hard to undo, or reaches beyond the change (the list of gentle-shell):
 
-1. Data or irreversible effects: migrations, rewriting or deleting stored data, format changes.
-2. Security: authentication, permissions, credentials, secrets.
-3. Changing or removing a contract others use: public API, CLI flags, configuration formats, exports.
+1. Data or irreversible effects that cannot be rebuilt: migrations, rewriting or deleting stored data, format changes, writing data without validation. Not saving new records, nor a development or test database that a seed or backup rebuilds.
+2. Security: authentication, permissions, credentials, secrets, guards, sandbox.
+3. Changing or removing a contract others already use: public API, CLI flags, configuration formats, exports, mirrored prompts. Not adding a flag, command or optional field, nor a change that was requested. Changing shared code that unrequested behavior also uses does count.
 4. Concurrency.
 5. Delivery or environment: installers, releases, CI, deployment, dependencies.
 6. No test would catch a regression in what changes.
+
+A doubtful case counts only when a short look cannot tell whether one of 1 to 5 applies.
 
 ## Routes that write
 
@@ -496,20 +498,33 @@ Trial with Ergo (2026-12-27, `~/Work/xsidian-compare/gentle-statuses`, a documen
 - Stopping is the default and spent nothing. Leaving T3 aside did T4 and ended `paused`; the next run offered no way to go on, since only T3 was left, and did it. The dropped task was untouched, the log kept what T3 waited for, and a last `resume` counted 43 documents it could not read.
 - Not from this change: the worker of T4 deleted the price formatter while editing, the tests caught it, and the second attempt put it back as `en-US` instead of `es-US` (same output for the amounts tried). The task was `Verified`, and the log says the formatter was "missing", as the new agent of a retry cannot tell it was the first one that removed it.
 
+### Risk list of gentle-shell (2026-12-27, branch `feat/risk-list`)
+
+xsidian had the six items of gentle-shell without what each one leaves out, so changes that only added something were reviewed. In the three large trials the optional field `note` marked the API tasks with item 3.
+
+- `HIGH_RISKS` is now the text of gentle-shell, with the same numbers, which documents use. Triage and the planner are also told when a doubtful case counts. The verifier gets the list, and is told that it does not limit what it reports.
+- Decided by David: all the exclusions.
+- What is lost: the one review of 11 that blocked (280 characters outside the BMP gave a 500) was of an API task marked for items 3 and 6. In the new plans below no API task carries a risk.
+
+Trial (2026-12-27, Ergo, copies of 7f680ba in `~/Work/xsidian-compare/risk-list-*`, about 0.89 USD in all):
+
+- The large request, planned twice and not approved (0.204 and 0.109 USD). Both marked the migration task with item 1 and none marked item 3. One marked nothing else; the other marked the frontend task with item 6. The header of the second said `Risk: none`, while the six earlier documents for this request had item 1 there.
+- Control, small route: "Block the login after 3 failed attempts per email instead of 5."
+
+| Run | Risk | Review | USD |
+|---|---|---|---|
+| New list, first | none | none | 0.068 |
+| New list, second | items 2 and 6 | blocked: the e2e tests still expected 5 attempts | 0.174 |
+| List of `main` | items 2 and 6 | none: a check could not run without PostgreSQL, and the retry was declined | 0.086 |
+
+- The first run ended `Verified` and offered the commit, but by the code it left four tests of `api/test/auth.e2e-spec.ts` that would fail: the worker proposed only unit tests and nobody reviewed it. The e2e tests were not run.
+- Triage does not mark the same risks every time, so it was then run alone on the control, 5 times with each list, alternating (0.245 USD). Item 2 was marked in 5 of 5 with the new list and 4 of 5 with the list of `main` (the fifth marked item 6 only, and asked to explore). All ten marked some risk. No sign that the new text misses more; the text was not changed, and the first miss can happen again.
+
 ## Pending: gaps against gentle-shell
 
-Reviewed on 2026-12-26 and 2026-12-27 against gentle-shell 5.4.0, installed in `~/.local/lib/node_modules/gentle-pi/`. The aim is to follow its way of working; a difference needs a reason David agreed to. Done: which commands ask, test first, and statuses (A). Left: B, C and D below, to do in this order.
+Reviewed on 2026-12-26 and 2026-12-27 against gentle-shell 5.4.0, installed in `~/.local/lib/node_modules/gentle-pi/`. The aim is to follow its way of working; a difference needs a reason David agreed to. Done: which commands ask, test first, statuses (A) and the risk list (B). Left: C and D below, to do in this order.
 
 **How to work each one:** one at a time, on its own branch, with a plan David approves first. Test first. `bun check` and `bun run build`. Update `README.md` and add a dated section here. Commit, merge and push only when asked. A trial with the real model spends tokens, so it needs David's approval (see "Trials" below).
-
-### B. Risk list
-
-- **gentle-shell** (`assets/orchestrator.md`, "High risk"), word for word: "(1) data or irreversible effects that cannot be rebuilt (migrations, rewriting or deleting stored data, format changes, writing data without validation; not saving new records, nor a dev or test database a seed or backup rebuilds); (2) security (auth, permissions, credentials, secrets, guards, sandbox); (3) changing or removing contracts others already consume (public API, CLI flags, config formats, exports, mirrored prompts; not adding a flag, command or optional field; requested changes are not; changing shared code that unrequested behavior also uses is); (4) concurrency; (5) delivery or environment (installers, release, CI, deploy, dependencies); (6) no test would catch a regression in what changes." An unclear case counts only when a short look cannot tell for 1 to 5.
-- **xsidian:** `HIGH_RISKS` in `core/schemas.ts` has the six items without the exclusions. Triage, the planner and the verifier share it. In the `checks-pg` trial, T2 and T3 were reviewed for item 3 for adding an optional field.
-- **Proposal:** take the text of gentle-shell, keeping the numbers, which documents use.
-- **Caveat:** a review in the `checks-large` trial found a real bug (280 characters outside the BMP gave a 500), so the wider list also catches things.
-- **Decide:** all the exclusions, or only some.
-- **Verify:** prompt text only, so tests show little; a plan-only run of the large request of the comparison shows which tasks get marked (spends tokens).
 
 ### C. No final verification of the whole feature
 
@@ -518,6 +533,7 @@ Reviewed on 2026-12-26 and 2026-12-27 against gentle-shell 5.4.0, installed in `
 - **Proposal:** when the last task is committed, one verifier run over all the specs, with the diff of the whole feature and the checks, and its result in the log of the document and the report.
 - **To design:** `History` has no diff from where the feature started (the parent of the `docs(odd): plan` commit); the verifier cuts the diff at 60,000 characters, which a whole feature can pass, and a cut diff is never `approved`; what an unmet spec does (a correction with its own commit, or only a report); `resume` of a feature already finished.
 - **Decide:** whether it runs for every large change or only one with a risk; what an unmet spec does.
+- **Case to catch:** since the risk list of gentle-shell, the API task of the note request is not reviewed; the 500 with 280 characters outside the BMP, found in `checks-large`, should be found here.
 - **Verify:** `test/large.test.ts` with fake runners, then a real large change (the dearest trial).
 
 ### D. The verifier only reads
