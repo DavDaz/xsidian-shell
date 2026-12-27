@@ -2,7 +2,8 @@
 import type { Shell } from '../project.ts'
 
 export type Check = { command: string } & (
-  | { status: 'passed' | 'declined'; output?: undefined; before?: undefined; unstartable?: undefined }
+  /** `reason`: set when the command is blocked, and not refused by the person. */
+  | { status: 'passed' | 'declined'; output?: undefined; before?: undefined; unstartable?: undefined; reason?: string }
   /** `before`: it already failed before the change. `unstartable`: it never ran, so it checked nothing. */
   | { status: 'failed'; output: string; before?: boolean; unstartable?: boolean }
 )
@@ -15,7 +16,7 @@ const NOT_STARTED = new Set([126, 127])
 
 async function run(shell: Shell, command: string): Promise<Check> {
   const result = await shell.run(command, { remember: command })
-  if (!result.approved) return { command, status: 'declined' }
+  if (!result.approved) return { command, status: 'declined', ...(result.blocked ? { reason: result.blocked } : {}) }
   if (result.exitCode === 0) return { command, status: 'passed' }
   return { command, status: 'failed', output: result.output, ...(NOT_STARTED.has(result.exitCode) ? { unstartable: true } : {}) }
 }
@@ -37,7 +38,11 @@ export async function settle(shell: Shell, check: Check, another: NewCommand): P
     const command = (await another(current))?.trim()
     if (!command) break
     const next = await run(shell, command)
-    if (next.status === 'declined') break
+    if (next.status === 'declined') {
+      if (!next.reason) break
+      current = { ...current, output: `\`${command}\` was blocked: ${next.reason}` }
+      continue
+    }
     current = next
   }
   return current

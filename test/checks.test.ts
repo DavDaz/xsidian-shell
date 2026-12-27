@@ -84,3 +84,22 @@ test('a replacement that is not approved leaves the check as it was', async () =
 
   expect(await settle({ run: async () => ({ approved: false }) }, failing, another)).toEqual(failing)
 })
+
+test('a blocked check is declined, with the reason', async () => {
+  const run: Shell = { run: async () => ({ approved: false, blocked: 'why' }) }
+
+  expect(await baseline(run, ['a'])).toEqual([{ command: 'a', status: 'declined', reason: 'why' }])
+})
+
+test('a new command that is blocked is told, and another is asked for', async () => {
+  const run: Shell = {
+    run: async (command) => (command === 'b' ? { approved: false, blocked: 'why' } : { approved: true, exitCode: 0, output: '' }),
+  }
+  const shown: string[] = []
+  const answers = ['b', 'c']
+
+  const check = await settle(run, { command: 'a', status: 'failed', output: 'BOOM' }, async ({ output }) => (shown.push(output), answers.shift()))
+
+  expect(shown).toEqual(['BOOM', '`b` was blocked: why'])
+  expect(check).toEqual({ command: 'c', status: 'passed' })
+})

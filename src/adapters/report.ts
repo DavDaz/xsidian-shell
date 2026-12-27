@@ -14,6 +14,11 @@ export function clean(text: string): string {
   return text.replace(/\s+/g, ' ').replace(/\p{Cc}/gu, '')
 }
 
+/** Every character of a command must be seen, so control and invisible ones are escaped, not removed. */
+export function visible(command: string): string {
+  return command.replace(/[^\P{C}\n\t]|[\p{Zl}\p{Zp}]/gu, (char) => `\\u{${char.codePointAt(0)!.toString(16)}}`)
+}
+
 /** Like `clean`, for text whose lines and indentation matter. */
 export function cleanLines(text: string): string {
   return text.replace(/\t/g, '  ').split(/\r?\n/).map((line) => line.replace(/\p{Cc}/gu, '')).join('\n')
@@ -53,7 +58,10 @@ function edited(edits: unknown): string {
 /** What a tool was asked for, without the text it writes. */
 export function formatCall({ name, input, refused }: ToolCall): string {
   const { path, directory, text, command, from, edits } = (input ?? {}) as Record<string, unknown>
-  const [what, where] = [text ?? command, path ?? directory].map((value) => (typeof value === 'string' ? clean(value) : ''))
+  // A command is shown in full, hidden characters included, as it may run without a question.
+  const what = typeof command === 'string' ? visible(command).replace(/\s+/g, ' ') : typeof text === 'string' ? clean(text) : ''
+  const value = path ?? directory
+  const where = typeof value === 'string' ? clean(value) : ''
   const line = typeof from === 'number' ? ` from ${from}` : ''
   const target = [what, where].filter(Boolean).join(' in ') || edited(edits)
   return `  · ${clean(name)}${target ? ` ${target}` : ''}${line}${refused ? ' (refused)' : ''}`
@@ -94,9 +102,10 @@ export function outputTail(output: string): string {
   return cleanLines(output.trimEnd().split('\n').slice(-OUTPUT_LINES).join('\n'))
 }
 
-function checked({ command, status, output, before, unstartable }: Check): string {
+function checked({ command, status, output, before, unstartable, ...rest }: Check): string {
   const tail = output && outputTail(output)
-  const did = before ? 'already failed before' : unstartable ? 'could not start' : status
+  const reason = 'reason' in rest ? rest.reason : undefined
+  const did = before ? 'already failed before' : unstartable ? 'could not start' : reason ? `blocked (${reason})` : status
   return `- ${did}: ${clean(command)}${tail ? `\n${tail}` : ''}`
 }
 
@@ -111,6 +120,7 @@ function verdict({ status, checks, error }: Outcome): string {
       return 'Verified: every check passed.'
     case 'unverified':
       if (checks.some((check) => check.before)) return 'Not verified: a check already failed before the change.'
+      if (checks.some((check) => check.status === 'declined' && check.reason)) return 'Not verified: a command was blocked.'
       return `Not verified: ${checks.length > 0 ? 'you refused a command.' : 'there is no command to check it.'}`
     case 'unchanged':
       return 'Nothing was changed.'

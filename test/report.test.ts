@@ -237,6 +237,8 @@ test('a verified change shows what was done, the checks, the diff and the risk',
 test.each([
   [{ status: 'unverified', checks: [] }, 'Not verified: there is no command'],
   [{ status: 'unverified', checks: [{ command: 'x', status: 'declined' }] }, 'Not verified: you refused'],
+  [{ status: 'unverified', checks: [{ command: 'x', status: 'declined', reason: 'why' }] }, 'Not verified: a command was blocked.'],
+  [{ status: 'unverified', checks: [{ command: 'x', status: 'declined', reason: 'why' }] }, '- blocked (why): x'],
   [{ status: 'unchanged', files: [], diff: '' }, 'Nothing was changed.'],
   [{ status: 'failed' }, 'FAILED: a check still fails.'],
   [{ status: 'incomplete', error: 'limitTurns' }, 'INCOMPLETE: the worker did not finish: limitTurns'],
@@ -282,6 +284,7 @@ test.each([
   [{ name: 'edit_files', input: { edits: [{ path: 'a.ts' }, { path: 'b\u001b.ts' }, { path: 'a.ts' }] } }, '  · edit_files a.ts, b.ts (3 edits)'],
   [{ name: 'edit_files', input: { edits: 'nonsense' } }, '  · edit_files'],
   [{ name: 'run_command', input: { command: 'ls' } }, '  · run_command ls'],
+  [{ name: 'run_command', input: { command: 'ls \u202e\u001b\n x' } }, '  · run_command ls \\u{202e}\\u{1b} x'],
   [{ name: 'list_files', input: {} }, '  · list_files'],
   [{ name: 'read_file', input: { path: 'a.ts' }, refused: true }, '  · read_file a.ts (refused)'],
 ])('shows a tool call on one line: %o', (call, line) => {

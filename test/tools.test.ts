@@ -87,7 +87,11 @@ function writer() {
     },
     shell: {
       run: async (command: string) =>
-        command === 'no' ? ({ approved: false } as const) : ({ approved: true, exitCode: 2, output: 'out' } as const),
+        command === 'no'
+          ? ({ approved: false } as const)
+          : command === 'never'
+            ? ({ approved: false, blocked: 'why' } as const)
+            : ({ approved: true, exitCode: 2, output: 'out' } as const),
     },
   }
 }
@@ -113,6 +117,7 @@ test('the writing tools call the workspace and the shell', async () => {
   expect(to.calls).toEqual(['create a b', 'edit a b>c'])
   expect(await use('run_command', { command: 'ls' })).toBe('Exit code 2\nout')
   expect(await use('run_command', { command: 'no' })).toContain('refused')
+  expect(await use('run_command', { command: 'never' })).toContain('Blocked, so it did not run: why')
 })
 
 test('search_code can look in one file', async () => {

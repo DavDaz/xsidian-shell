@@ -91,8 +91,8 @@ A mistake would be hard to detect, hard to undo, or reaches beyond the change:
 ### Small
 
 - It starts only on a clean Git tree, so the diff holds only what xsidian did.
-- It edits files without asking. **Every shell command asks for approval**, showing the full command.
-- The `verify` commands come from the repository, so they are shown and approved before they run. One that fails before the change can be given another command, for that run only. On failure the output goes back to the worker, 3 attempts at most, also when it did not finish: the failing check says what is left.
+- It edits files without asking. **Commands run without asking; a delicate one asks and a destructive one is blocked** (see “Which commands ask”).
+- The `verify` commands come from the repository and run like any other. One that fails before the change can be given another command, for that run only. On failure the output goes back to the worker, 3 attempts at most, also when it did not finish: the failing check says what is left.
 - It ends with the diff and a `Risk:` line. It commits only if the person says so (see “Finishing a small change”).
 
 ### Large
@@ -457,6 +457,20 @@ Known limits: without `verify` the checks come from the worker when it is done, 
 
 Tried with the built binary and Ergo (2026-12-26, a temporary repository whose `verify` command named a missing `.venv`): the command was replaced before the change, the change was verified and committed on a new branch, and `main` did not move. ~0.007 USD.
 
+### Which commands ask (2026-12-27, branch `feat/command-policy`)
+
+Every command asked for approval since the first draft of this plan, because Strands runs every tool when no approval is configured. It was never compared with gentle-shell, which in its normal mode runs ordinary commands, asks about delicate ones and blocks destructive ones. A real trial needed 47 approvals.
+
+- `adapters/command-policy.ts` judges the text of a command: run, ask or block. The model has no part in it. The table is in `README.md`.
+- Decided by David: follow gentle-shell; the checks and `format` run without asking; a command that names a path outside the project runs without asking too.
+- Stricter than gentle-shell: a Git command that changes the repository is blocked, where it asks about `push` and `rebase` and runs the rest. Only xsidian commits and branches.
+- Decided by David: commands may show and copy `.env.example`, `.env.sample` and `.env.template`. Copying one into an `.env` asks, as it can replace real values. Reading tools still treat them as sensitive.
+- It replaces “every shell command asks” of phase 5, and the approval of `Another command` for a check.
+
+Accepted risks: it is not a sandbox, so a script, a variable or an unknown tool gets past it; the `verify` and `format` commands of a repository run without being seen first; a command can read or change what is outside the project, or `.git/`.
+
+Tried with Ergo on the small change of the comparison: 7 of 7 requirements, no command approvals, about 0.057 USD (one run). No command asked or was blocked, so those two paths have only their tests.
+
 ## Resume a document in gentle-shell
 
 `gentle-shell` runs apart from Pi, in `~/.gentle-shell`, and uses the AWS credentials of the terminal.
@@ -506,7 +520,8 @@ src/
     git-workspace.ts  GitWorkspace class: the only module that edits files for the worker
     git-history.ts    GitHistory class: the only module that branches and commits
     task-documents.ts reads and writes odd/tasks/
-    shell.ts          the only module that runs commands, with approval
+    command-policy.ts which commands run, ask or are blocked
+    shell.ts          the only module that runs commands
     config.ts         reads and validates xsidian.config.json
     arguments.ts      reads the command line
     report.ts         formats the output
@@ -578,13 +593,13 @@ odd/tasks/<feature>.md       large work only, committed
 - Agents reach only project files that Git does not ignore. Files that may hold secrets are never listed, searched or read.
 - Writing (phase 5) refuses paths outside the project, inside `.git/`, sensitive files and links that lead out.
 - File contents can steer a model, so no permission depends on what a model says.
-- The question for a command that names a path outside the project says so. It is a warning: the approval is what stops it.
+- Only a command `command-policy.ts` finds delicate or destructive is stopped. It reads text, so it is not a sandbox. The question of a delicate command that names a path outside the project says so.
 - A commit would run the project's Git hooks, and the worker can edit files they call, so xsidian runs no hook.
 - Only `adapters/git-history.ts` creates branches and commits. The worker has no tool for it.
 
 ## Strands and Bun notes
 
-- **Without configured approvals, every tool runs.** xsidian does not use `HumanInTheLoop`: `adapters/shell.ts` is the only way to run a command. It asks first, unless that check or the `format` command was approved for the run. The question must show the full command, because an approved command can leave the project.
+- **Without configured approvals, every tool runs.** xsidian does not use `HumanInTheLoop`: `adapters/shell.ts` is the only way to run a command, and it judges each one first. A question must show the full command, because an approved command can leave the project.
 - Strands runs the tools of a turn in parallel by default. The worker runs them in sequence.
 - The whole conversation is sent again on each turn, so reading is bounded per agent, and the last 2 turns are kept for the answer.
 - Reaching a limit without an answer counts as a failure, and its tokens are still counted.

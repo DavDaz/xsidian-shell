@@ -46,7 +46,7 @@ test('a scripted worker writes a real file, an approved command checks it, and n
 
   expect(outcome).toMatchObject({ status: 'verified', files: ['b.ts'] })
   expect(outcome.diff).toContain('+fresh')
-  expect(asked).toEqual(['test -f b.ts'])
+  expect(asked).toEqual([])
   expect(head()).toBe(before)
 })
 

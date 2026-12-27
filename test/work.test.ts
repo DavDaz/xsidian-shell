@@ -149,6 +149,30 @@ test('a refused command leaves the change unverified, but the others still run',
   expect(requests).toHaveLength(1)
 })
 
+test('a blocked check leaves the change unverified, and says why', async () => {
+  const { run } = setup({ verify: ['one'], results: [{ approved: false, blocked: 'why' }] })
+
+  const outcome = await run()
+
+  expect(outcome.status).toBe('unverified')
+  expect(outcome.checks).toEqual([{ command: 'one', status: 'declined', reason: 'why' }])
+})
+
+test('a blocked format command is told with its reason', async () => {
+  const { run } = setup({ format: 'fmt', results: [{ approved: false, blocked: 'why' }, passed] })
+
+  expect((await run()).format).toEqual({ command: 'fmt', status: 'declined', reason: 'why' })
+})
+
+test('the worker is told which commands are asked about or blocked', async () => {
+  const { run, requests } = setup()
+
+  await run()
+
+  expect(requests[0]?.instructions).toContain('is blocked')
+  expect(requests[0]?.instructions).not.toContain('Every command you run is shown to the person')
+})
+
 test('without any command the change is unverified', async () => {
   const { run } = setup({ replies: [{ ...done, checks: [] }] })
 

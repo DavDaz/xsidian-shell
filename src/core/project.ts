@@ -74,9 +74,10 @@ export interface History {
   skippedHooks(): Promise<string[]>
 }
 
-export type CommandResult = { approved: false } | { approved: true; exitCode: number; output: string }
+/** `blocked`: why it is never run. Without it, a command that did not run was refused by the person. */
+export type CommandResult = { approved: false; blocked?: string } | { approved: true; exitCode: number; output: string }
 
-/** Runs shell commands in the project. Each one is shown to the person and needs their approval. */
+/** Runs shell commands in the project. A delicate one needs the person's approval, and a destructive one never runs. */
 export interface Shell {
   /** `remember`: the person may approve every later run given the same text, until the program ends. */
   run(command: string, options?: { remember?: string }): Promise<CommandResult>

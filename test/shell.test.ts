@@ -7,17 +7,43 @@ import { tempDirectory } from './temp-repo.ts'
 
 const yes = async () => 'once' as const
 
-test('asks with the whole command and runs nothing when refused', async () => {
+/** Asked about, and harmless in a temporary folder. */
+const DELICATE = 'rm -rf scratch'
+
+test('an ordinary command runs without asking', async () => {
+  const asked: string[] = []
+  const shell = createShell(tempDirectory(), async (command) => (asked.push(command), 'no'))
+
+  expect(await shell.run('echo hi')).toEqual({ approved: true, exitCode: 0, output: 'hi\n' })
+  expect(asked).toEqual([])
+})
+
+test('a delicate command is asked about with all of it, and runs nothing when refused', async () => {
   const root = tempDirectory()
   const asked: string[] = []
   const shell = createShell(root, async (command) => (asked.push(command), 'no'))
 
-  expect(await shell.run('touch a && touch b')).toEqual({ approved: false })
-  expect(asked).toEqual(['touch a && touch b'])
+  expect(await shell.run(`touch a && ${DELICATE}`)).toEqual({ approved: false })
+  expect(asked).toEqual([`touch a && ${DELICATE}`])
   expect(existsSync(join(root, 'a'))).toBe(false)
 })
 
-test('runs an approved command in the project and gives its exit code and output', async () => {
+test('a blocked command is not asked about and does not run', async () => {
+  const root = tempDirectory()
+  const asked: string[] = []
+  const blocked: [string, string][] = []
+  const shell = createShell(root, async (command) => (asked.push(command), 'run'), {
+    onBlocked: (command, reason) => blocked.push([command, reason]),
+  })
+
+  const result = await shell.run('touch a && git push', { remember: 'x' })
+
+  expect(result).toEqual({ approved: false, blocked: expect.stringContaining('Git') })
+  expect([asked, existsSync(join(root, 'a'))]).toEqual([[], false])
+  expect(blocked).toEqual([['touch a && git push', expect.stringContaining('Git')]])
+})
+
+test('runs a command in the project and gives its exit code and output', async () => {
   const root = tempDirectory()
 
   const result = await createShell(root, yes).run('pwd; echo oops >&2; exit 3')
@@ -29,8 +55,8 @@ test('asks again for every run', async () => {
   let asked = 0
   const shell = createShell(tempDirectory(), async () => (asked++, 'once'))
 
-  await shell.run('true')
-  await shell.run('true')
+  await shell.run(DELICATE)
+  await shell.run(DELICATE)
 
   expect(asked).toBe(2)
 })
@@ -57,49 +83,59 @@ test('kills the whole group when the time runs out, and says so', async () => {
   expect(existsSync(join(root, 'late'))).toBe(false)
 })
 
-test('a command approved for the run is not asked about again, and is said to run', async () => {
+test('a command of the program that runs without a question is told, one of the worker is not', async () => {
+  const said: string[] = []
+  const shell = createShell(tempDirectory(), yes, { onRun: (command) => said.push(command) })
+
+  await shell.run('echo a', { remember: 'echo a' })
+  await shell.run('echo b')
+
+  expect(said).toEqual(['echo a'])
+})
+
+test('a command approved for the run is not asked about again, and is told', async () => {
   const asked: [string, boolean][] = []
   const said: string[] = []
   const shell = createShell(tempDirectory(), async (command, remembered) => (asked.push([command, remembered]), 'run'), {
-    onRemembered: (command) => said.push(command),
+    onRun: (command) => said.push(command),
   })
 
-  await shell.run('true', { remember: 'true' })
+  await shell.run(DELICATE, { remember: DELICATE })
   expect(said).toEqual([])
-  expect(await shell.run('true', { remember: 'true' })).toMatchObject({ approved: true, exitCode: 0 })
+  expect(await shell.run(DELICATE, { remember: DELICATE })).toMatchObject({ approved: true, exitCode: 0 })
 
-  expect(asked).toEqual([['true', true]])
-  expect(said).toEqual(['true'])
+  expect(asked).toEqual([[DELICATE, true]])
+  expect(said).toEqual([DELICATE])
 })
 
 test('one approval covers the commands remembered under the same text, and no other', async () => {
   const asked: string[] = []
   const shell = createShell(tempDirectory(), async (command) => (asked.push(command), 'run'))
 
-  await shell.run('echo a', { remember: 'echo' })
-  await shell.run('echo b', { remember: 'echo' })
-  await shell.run('echo c', { remember: 'other' })
+  await shell.run('rm -rf a', { remember: 'rm' })
+  await shell.run('rm -rf b', { remember: 'rm' })
+  await shell.run('rm -rf c', { remember: 'other' })
 
-  expect(asked).toEqual(['echo a', 'echo c'])
+  expect(asked).toEqual(['rm -rf a', 'rm -rf c'])
 })
 
 test('a command with nothing to remember it by is asked about, whatever was approved', async () => {
   const asked: [string, boolean][] = []
   const shell = createShell(tempDirectory(), async (command, remembered) => (asked.push([command, remembered]), 'run'))
 
-  await shell.run('true', { remember: 'true' })
-  await shell.run('true')
-  await shell.run('true')
+  await shell.run(DELICATE, { remember: DELICATE })
+  await shell.run(DELICATE)
+  await shell.run(DELICATE)
 
-  expect(asked).toEqual([['true', true], ['true', false], ['true', false]])
+  expect(asked).toEqual([[DELICATE, true], [DELICATE, false], [DELICATE, false]])
 })
 
 test('an approval for once is not remembered', async () => {
   let asked = 0
   const shell = createShell(tempDirectory(), async () => (asked++, 'once'))
 
-  await shell.run('true', { remember: 'true' })
-  await shell.run('true', { remember: 'true' })
+  await shell.run(DELICATE, { remember: DELICATE })
+  await shell.run(DELICATE, { remember: DELICATE })
 
   expect(asked).toBe(2)
 })

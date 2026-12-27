@@ -73,16 +73,32 @@ To keep the cost down:
 A worker makes the change, then commands check it. It needs a terminal and a clean Git tree, so the diff at the end holds only what xsidian did. With uncommitted changes, a request for a change stops right after it is sized, before asking anything.
 
 - Each file the worker reads or edits is shown as it happens, so you can stop a run that is getting nowhere with Ctrl-C.
-- Files are edited without asking. **Every command asks for your approval**, showing it in full. The default answer is no.
-- A check or the `format` command can also be approved for the whole run. That exact check is then not asked about again until xsidian ends, and each time it runs you see a line with it. The approval of `format` covers it with any list of files. The commands the worker asks to run are always asked about, and so is one that names a path outside the project.
+- Files are edited without asking, and so are commands run, including the checks and `format`. Each one is shown as it runs. **A delicate command asks first, and a destructive one is blocked**: see [Commands](#commands). The default answer to a question is no.
+- A delicate check or `format` command can be approved for the whole run. That exact check is then not asked about again until xsidian ends. The approval of `format` covers it with any list of files. A command that names a path outside the project is asked about every time, and the question says so.
 - With `format` set, the files that changed are given to it before the checks, without calling the model. If it fails or you refuse it, the report says so and the change goes on. A file that was not formatted before is formatted whole, so the diff can be larger.
 - The checks are the `verify` commands of the configuration. Without them, the worker proposes up to 3. When one fails, xsidian shows the end of its output and asks before giving it to a new worker, 3 attempts in all. The new worker is given the files that output names, up to 5. A worker that did not finish gets the same offer when a check fails; if it is declined, or no check fails, the change ends as incomplete.
-- With `verify` set, its commands also run **before** the worker, so you approve each one once more unless you approved it for the run. For each one that fails, xsidian shows the output and asks for the command to run instead in this run, as in a large change. One that is kept and fails is not tried again and the worker is told not to chase it; the change then ends as not verified. If those commands leave files in the tree, xsidian stops before writing anything.
+- With `verify` set, its commands also run **before** the worker. For each one that fails, xsidian shows the output and asks for the command to run instead in this run, as in a large change. One that is kept and fails is not tried again and the worker is told not to chase it; the change then ends as not verified. If those commands leave files in the tree, xsidian stops before writing anything.
 - It ends with the diff and one of: verified, not verified, nothing changed, rejected, failed or incomplete. The last three exit with code 1, as does a change that could not start or a commit that failed.
 - When it ends as verified or not verified, xsidian offers to commit it, with a message the worker proposes and you can change. On your default branch you choose: a new branch named after the message, such as `fix/trial-copy`, or the branch you are on. The question starts on “No” when the change was not verified or its review was inconclusive. Files the checks created are asked about apart. **The commit runs no Git hooks**, and nothing is pushed.
 - Without a commit, or to drop a change, use Git (`git restore` and, for new files, `git clean`).
 
 The output of a failed check, up to its last 10,000 characters, is sent to Amazon Bedrock with the next attempt.
+
+## Commands
+
+The code decides, from the text of the whole line: what follows `&&`, `;` or `|`, what `$(...)`, `sh -c`, `eval` and `find -exec` run, and what comes after `env`, `sudo`, `timeout` or `xargs`. The strictest result wins. It follows the guards of gentle-shell.
+
+| Result | Commands |
+|---|---|
+| Blocked | A recursive delete of `/`, the home folder or what is in it, `.` or `..`; `chmod -R 777`; `chown -R`; a Git command that changes the repository (`add`, `commit`, `push`, `reset`, `checkout`, `stash`, `rebase`, creating or deleting a branch...); showing, copying, sending, writing or deleting a file that may hold secrets (`cat .env`, `curl -d @.env`) |
+| Asks | Any other recursive delete, `find -delete`; SQL that deletes data, given to `psql`, `mysql`, `mariadb` or `sqlite3`; `npm`, `pnpm`, `yarn` or `bun publish`; `git -c`, `fetch`, `config` and any Git command not known to only read |
+| Runs | Everything else, reading Git commands included |
+
+A file of secrets can be used without being shown: `docker compose --env-file .env up` and `. ./.env` run.
+
+`.env.example`, `.env.sample` and `.env.template` are templates, so commands may show and copy them. Copying one into `.env` or `.env.local` asks first, since it can replace real values; with `cp -n` it runs. The file tools of the agents still do not read them.
+
+**This is not a sandbox.** It reads the command as text, so a script, a variable or a tool it does not know (`dropdb`, `psql -f`) can delete, send or read without a question.
 
 ## Large changes
 
@@ -90,7 +106,7 @@ A large change touches two or more layers, such as a database and an API, or cou
 
 1. A planner reads a little and writes `odd/tasks/<feature>.md`: specs, tasks and a log, in the format of gentle-shell. Its header names the commands that check the change (`Tests:`): the `verify` commands, or else the ones the planner found in your project, end-to-end tests included. It is given the commands that your `README.md`, `AGENTS.md` and `CONTRIBUTING.md` files, of any folder, run a test file with. On your default branch, xsidian creates `feat/<feature>` first.
 2. You approve it, ask for a change, or leave it for later. You can edit the file before approving. Approving commits it.
-3. Before the first task the checks run on the untouched tree. For each one that fails, xsidian shows the output and asks for the command to run instead: give another one, give the same one again after fixing what it needs, or leave the answer empty to keep it. Another command needs your approval and is written in the header in a commit of its own; a command of `verify` is replaced for that run only, so fix it in the configuration. If a check still fails, xsidian asks whether to start anyway. Each task is done by a new worker, checked like a small change, and committed together with the updated document. Then xsidian asks whether to go on. The worker gets the files the task names with its first message, up to 60,000 characters in all, so it does not have to ask for them one by one. It is not handed them twice, and after 6 turns without trying to edit it can no longer read, except the files that did not fit, for 6 turns more.
+3. Before the first task the checks run on the untouched tree. For each one that fails, xsidian shows the output and asks for the command to run instead: give another one, give the same one again after fixing what it needs, or leave the answer empty to keep it. Another command is judged like any other and is written in the header in a commit of its own; a command of `verify` is replaced for that run only, so fix it in the configuration. If a check still fails, xsidian asks whether to start anyway. Each task is done by a new worker, checked like a small change, and committed together with the updated document. Then xsidian asks whether to go on. The worker gets the files the task names with its first message, up to 60,000 characters in all, so it does not have to ask for them one by one. It is not handed them twice, and after 6 turns without trying to edit it can no longer read, except the files that did not fit, for 6 turns more.
 
 ```bash
 xsidian resume            # the feature with pending tasks on this branch
@@ -143,7 +159,7 @@ A finding about a file that does not exist does not block. xsidian offers no way
 |---|---|---|
 | `aws` | Region and profile | Your AWS environment |
 | `models` | Bedrock model ID for each step | `global.amazon.ergo-1.0` |
-| `verify` | Commands that check a change. Each run asks for approval, unless approved for the run | None: the worker proposes them on a small change, the planner on a large one |
+| `verify` | Commands that check a change. They run without asking, unless one is delicate | None: the worker proposes them on a small change, the planner on a large one |
 | `format` | A command that takes file names, run on the changed files before the checks | None: nothing is formatted |
 | `exclude` | Folders or files xsidian never reads. A name matches at any depth; a value with `/` is a path from the root. It replaces the default list | `.agents`, `.claude`, `.engram`, `.codegraph` |
 | `limits` | Maximum model turns per agent | `triageTurns` 4, `exploreTurns` 15, `planTurns` 8, `workTurns` 40, `verifyTurns` 12 |
@@ -156,7 +172,8 @@ A terminal option wins over this file, which wins over the default. Never put cr
 - Files that may hold secrets (`.env*`, private keys, `.npmrc`, credential files) are never listed, searched or read, even when tracked. The rule goes by file name: it does not detect a secret written inside a source file.
 - **The code the agents read is sent to Amazon Bedrock.** Do not use xsidian on repositories where that is not allowed.
 - A change edits files without asking, only on a clean Git tree. It cannot write outside the project, through links, in `.git/`, or in files that are sensitive, excluded, ignored by Git or `xsidian.config.json`.
-- Every command asks for your approval, once or, for a check and `format`, for the whole run. **The worker can edit the scripts and tests an approved command runs**, so approving it for the run means you do not see it again before it runs what was edited. An approved command runs with your permissions and can do anything you can, including reading your credentials. When a command names a path outside the project, the question says so. It is a warning, not a barrier: a command can build a path in ways it does not see.
+- **Most commands run without asking**, with your permissions, and can do anything you can, including reading your credentials or writing outside the project. Only what is listed in [Commands](#commands) asks or is blocked. The worker can edit the scripts and tests a check runs, and they run what was edited.
+- **The `verify` and `format` commands of a project run as soon as you ask for a change.** Do not use xsidian on a repository you do not trust.
 - A large change commits on a branch other than the default one, without running Git hooks. xsidian never pushes.
 
 ## Roadmap

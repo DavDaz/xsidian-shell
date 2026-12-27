@@ -3,18 +3,13 @@ import * as clack from '@clack/prompts'
 import type { Choice, CommitDependencies } from '../core/commit.ts'
 import type { Decision, LargeDependencies } from '../core/large.ts'
 import type { Question } from '../core/schemas.ts'
-import { blockers, clean, cleanLines, outputTail } from './report.ts'
+import { blockers, clean, cleanLines, outputTail, visible } from './report.ts'
 import { outsidePaths, type Approval } from './shell.ts'
 
 export type Prompts = Pick<typeof clack, 'select' | 'text' | 'isCancel'>
 export type ApprovePrompts = Pick<typeof clack, 'confirm' | 'isCancel'>
 export type CommandPrompts = Pick<typeof clack, 'confirm' | 'select' | 'isCancel'>
 export type ReviewPrompts = Pick<typeof clack, 'select' | 'text' | 'isCancel'>
-
-/** Every character of a command must be seen, so control and invisible ones are escaped, not removed. */
-export function visible(command: string): string {
-  return command.replace(/[^\P{C}\n\t]|[\p{Zl}\p{Zp}]/gu, (char) => `\\u{${char.codePointAt(0)!.toString(16)}}`)
-}
 
 /** Gives no answer, instead of waiting forever, when nobody can be asked. */
 export function createAsk(

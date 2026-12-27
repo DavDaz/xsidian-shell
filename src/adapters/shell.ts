@@ -1,9 +1,10 @@
-// The only module that runs commands, and it never does without an approval, given for it or for the run.
+// The only module that runs commands. What `command-policy.ts` finds delicate needs an approval, for it or for the run.
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { resolve, sep } from 'node:path'
 import type { CommandResult, Shell } from '../core/project.ts'
+import { judgeCommand } from './command-policy.ts'
 
 const TIMEOUT_MS = 5 * 60 * 1000
 const MAX_OUTPUT = 10_000
@@ -52,15 +53,29 @@ export function outsidePaths(root: string, command: string): string[] {
 export function createShell(
   root: string,
   approve: Approve,
-  { timeoutMs = TIMEOUT_MS, maxOutput = MAX_OUTPUT, onRemembered = (_command: string) => {} } = {},
+  {
+    timeoutMs = TIMEOUT_MS,
+    maxOutput = MAX_OUTPUT,
+    /** A command of the program, such as a check, that runs without a question. */
+    onRun = (_command: string) => {},
+    onBlocked = (_command: string, _reason: string) => {},
+  } = {},
 ): Shell {
   /** What was approved for the whole run. It is kept in memory only. */
   const approved = new Set<string>()
 
   return {
     async run(command, { remember } = {}) {
-      if (remember !== undefined && approved.has(remember)) onRemembered(command)
-      else {
+      const { action, reason } = judgeCommand(command)
+      if (action === 'block') {
+        onBlocked(command, reason!)
+        return { approved: false, blocked: reason! }
+      }
+
+      // Only the program gives `remember`: what the worker runs is already shown as its tool call.
+      if (action === 'run' || (remember !== undefined && approved.has(remember))) {
+        if (remember !== undefined) onRun(command)
+      } else {
         const answer = await approve(command, remember !== undefined)
         if (answer === 'no') return { approved: false }
         if (answer === 'run' && remember !== undefined) approved.add(remember)

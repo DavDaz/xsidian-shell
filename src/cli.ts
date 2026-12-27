@@ -6,12 +6,12 @@ import { GitHistory } from './adapters/git-history.ts'
 import { GitProject } from './adapters/git-project.ts'
 import { GitWorkspace } from './adapters/git-workspace.ts'
 import { createMeter } from './adapters/pricing.ts'
-import { formatBaseline, formatCall, formatCommit, formatLarge, formatReport, formatSpent, formatStep, formatTask, formatTokens } from './adapters/report.ts'
+import { formatBaseline, formatCall, formatCommit, formatLarge, formatReport, formatSpent, formatStep, formatTask, formatTokens, visible } from './adapters/report.ts'
 import { createStrandsRunner } from './adapters/strands/agent.ts'
 import { createShell } from './adapters/shell.ts'
 import { TaskDocuments } from './adapters/task-documents.ts'
 import { saveFindings } from './adapters/task-store.ts'
-import { createApprove, createAsk, createConfirm, createCorrect, createLeftovers, createNewCommand, createOffer, createRetry, createReview, visible } from './adapters/terminal.ts'
+import { createApprove, createAsk, createConfirm, createCorrect, createLeftovers, createNewCommand, createOffer, createRetry, createReview } from './adapters/terminal.ts'
 import { commitSmall } from './core/commit.ts'
 import { runDoctor } from './core/doctor.ts'
 import { AgentError, XsidianError } from './core/errors.ts'
@@ -30,7 +30,9 @@ Usage:
 doctor checks Git, the configuration and the visible files. It does not call a model.
 A request calls Bedrock: xsidian sizes it, asks what only you can decide, explores
 the code when needed and answers questions. Changes need a clean Git tree: files
-are edited without asking and every command asks for your approval.
+are edited without asking. Commands run without asking too, but one that deletes a
+folder or data, or publishes, asks first, and a destructive one, a Git command that
+changes the repository or one that shows a file of secrets is blocked.
 A small change is made directly and committed only if you say so, on a new branch
 if you choose one. A large one is planned in
 odd/tasks/<feature>.md, which you approve, then done task by task with one commit
@@ -67,7 +69,8 @@ async function openRun(flags: ModelFlags) {
   const interactive = isInteractive()
   const workspace = new GitWorkspace(project.root, loadExclusions)
   const shell = createShell(project.root, createApprove(project.root, interactive), {
-    onRemembered: (command) => console.log(`\nRunning, approved for this run: ${visible(command)}`),
+    onRun: (command) => console.log(`\nRunning: ${visible(command)}`),
+    onBlocked: (command, reason) => console.log(`\nBlocked, not run (${reason}): ${visible(command)}`),
   })
   const runner = (phase: keyof Config['models']) => createStrandsRunner(resolveModel(config, flags, phase), project)
   const worker = createStrandsRunner(resolveModel(config, flags, 'work'), project, undefined, { workspace, shell }, (call) =>

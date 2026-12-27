@@ -72,11 +72,14 @@ function writingTools({ workspace, shell }: Writer, edited: (path?: string) => v
 
   const runCommand = tool({
     name: 'run_command',
-    description: 'Runs a shell command in the project root, without input. The person must approve it first.',
+    description: 'Runs a shell command in the project root, without input. A delicate one waits for the person, and a destructive one is blocked.',
     inputSchema: z.object({ command: z.string().min(1) }),
     callback: async ({ command }) => {
       const result = await shell.run(command)
-      if (!result.approved) return 'The person refused to run it. Do not ask for it again.'
+      if (!result.approved) {
+        if (result.blocked) return `Blocked, so it did not run: ${result.blocked}. Do not try it another way.`
+        return 'The person refused to run it. Do not ask for it again.'
+      }
       edited()
       return `Exit code ${result.exitCode}\n${result.output}`
     },
