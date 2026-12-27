@@ -532,7 +532,17 @@ gentle-shell closes a feature with a verdict for every `S#` and a report of the 
 
 Limits: the verifier only reads (D); a merge of the default branch in the middle of the feature goes into the diff; a document added after its code, by another tool, leaves part of the feature out, and the log says from which commit it was reviewed; a feature of one risky task is reviewed twice; documents finished before this change are reviewed by the next `resume` on their branch.
 
-Not tried with a real model.
+Trial (2026-12-27, Ergo, `resume` on two copies of the finished `checks-large`, `~/Work/xsidian-compare/final-review-*`, logs in `xsidian-compare-eval/logs/`, about 0.49 USD). Both lost the L3 log entry and the two 280-emoji tests, and got `note: null` in the stale e2e expectations so the six checks passed. Only one got the fault back, code points counted as `note.length` in both repositories. Diffs of about 80,000 characters, so the old limit would have approved neither.
+
+| Copy | Result | USD |
+|---|---|---|
+| With the fault | rejected, both places and the 500; one correction, test seen to fail, committed; approved | 0.226 |
+| Without it (control) | approved at the first review | 0.266 |
+
+- The review took 4 and 5 of its 12 turns.
+- The first run of the control failed at once with `ModelError: Bedrock is unable to process your request`, at no cost. It showed as inconclusive with “No” as the default; it is not retried.
+- After a correction, the requirements that were already met keep the reason of the first review, which still speaks of the fault.
+- Not tried with a real model: reaching the review at the end of the tasks, without `resume`.
 
 ## Pending: gaps against gentle-shell
 
