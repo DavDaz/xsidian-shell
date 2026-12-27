@@ -75,6 +75,7 @@ test('one run does the first task, resume does the rest: a commit each, nothing 
       confirm: async () => goOn,
       retry: async () => true,
       leftovers: async () => 'stop',
+      blocked: async () => 'stop',
       newCommand: async () => 'test -f a.ts',
       verifier: { runner: createStrandsRunner({ model: 'unused' }, project, verifier), maxTurns: 6 },
       correct: async () => false,
@@ -157,6 +158,7 @@ test('resume reviews what was left in a risky task, and commits only what is app
       retry: async () => false,
       correct: async () => false,
       leftovers: async () => 'check',
+      blocked: async () => 'stop',
       newCommand: async () => undefined,
       onStep: () => {},
       onTask: () => {},
@@ -173,4 +175,85 @@ test('resume reviews what was left in a risky task, and commits only what is app
   const accepted = await run('advisory')
   expect(accepted.result.status).toBe('finished')
   expect(show(root, 'log', '-1', '--format=%s')).toBe('refactor: rename')
+})
+
+test('resume finishes a document marked by gentle-shell, leaving alone what is dropped or blocked', async () => {
+  const document = `# Notes
+Objective: Add notes.
+Branch \`feat/notes\`. Delivery: one commit per task, never pushed. Tests: \`test -f a.ts\`.
+Risk: none.
+
+## Specs
+- S1. The files exist
+
+## Tasks
+- T1 (S1) Add one. Commit: \`feat: add one\`. Route: inline. Status: done.
+- T2 (S1) Add two. Commit: \`feat: add two\`. Route: inline. Status: dropped (L2).
+- T3 (S1) Add three. Files: \`three.ts\`. Commit: \`feat: add three\`. Route: inline. Status: blocked: waits for the key.
+- T4 (S1) Add four. Files: \`four.ts\`. Commit: \`feat: add four\`. Route: inline. Status: in_progress.
+
+## Log
+- L1 (2026-12-23, original request): "add notes"
+- L2 (2026-12-23, change): "drop two"
+`
+  const root = tempRepo({ 'a.ts': 'a\n', 'odd/tasks/notes.md': document })
+  git(root, 'symbolic-ref', 'HEAD', 'refs/heads/feat/notes')
+  git(root, 'config', 'user.name', 't')
+  git(root, 'config', 'user.email', 't@t')
+  git(root, 'commit', '--quiet', '-m', 'init')
+
+  const unused = new ScriptedModel(() => {
+    throw new Error('Neither a plan nor a review is needed')
+  })
+  // Each task takes two turns: the worker creates its file, then reports.
+  const worker = new ScriptedModel((self) => {
+    const name = self.turns <= 2 ? 'four' : 'three'
+    return self.turns % 2 === 1
+      ? { name: 'create_file', input: { path: `${name}.ts`, content: `${name}\n` } }
+      : { name: 'strands_structured_output', input: { done: true, summary: `Added ${name}`, checks: [] } }
+  })
+
+  async function run(choice: 'start' | 'skip') {
+    const load = async () => []
+    const project = await GitProject.open(root, load)
+    const workspace = new GitWorkspace(project.root, load)
+    const shell = createShell(project.root, async () => 'once')
+    return resumeLarge({
+      project,
+      planner: createStrandsRunner({ model: 'unused' }, project, unused),
+      worker: createStrandsRunner({ model: 'unused' }, project, worker, { workspace, shell }),
+      verifier: { runner: createStrandsRunner({ model: 'unused' }, project, unused), maxTurns: 6 },
+      workspace,
+      shell,
+      history: new GitHistory(project.root),
+      documents: new TaskDocuments(project.root),
+      verify: [],
+      limits: { planTurns: 4, workTurns: 6 },
+      interactive: true,
+      today: '2026-12-24',
+      review: async () => ({ kind: 'approve' }),
+      confirm: async () => true,
+      retry: async () => false,
+      correct: async () => false,
+      leftovers: async () => 'stop',
+      blocked: async () => choice,
+      newCommand: async () => undefined,
+      onStep: () => {},
+      onTask: () => {},
+      onBaseline: () => {},
+    })
+  }
+
+  const first = await run('skip')
+  expect([first.status, first.reason]).toEqual(['paused', 'Still blocked: T3 (waits for the key).'])
+
+  expect((await run('start')).status).toBe('finished')
+
+  expect(show(root, 'log', '--reverse', '--format=%s').split('\n')).toEqual(['init', 'feat: add four', 'feat: add three'])
+  expect(existsSync(`${root}/two.ts`)).toBe(false)
+  const left = show(root, 'show', 'HEAD:odd/tasks/notes.md')
+  expect(left).toContain('Status: dropped (L2).')
+  expect(left).toContain('Commit: `feat: add three`. Route: inline. Status: done.')
+  expect(left).toContain('It was blocked: waits for the key.')
+  expect(show(root, 'status', '--porcelain')).toBe('')
 })

@@ -3,7 +3,8 @@
 import { XsidianError } from './errors.ts'
 import type { Plan, Triage } from './schemas.ts'
 
-export type TaskStatus = 'pending' | 'in progress' | 'done'
+/** The statuses of gentle-shell. `blocked` waits on something outside the list, `dropped` will not be done. */
+export type TaskStatus = 'pending' | 'in progress' | 'blocked' | 'done' | 'dropped'
 
 export interface Task {
   id: string
@@ -12,6 +13,8 @@ export interface Task {
   files: string[]
   commit: string
   status: TaskStatus
+  /** What a blocked or dropped task says after its status. */
+  note?: string
   /** Numbers in the high-risk list. Absent when the task marks none. */
   risks?: number[]
 }
@@ -136,10 +139,31 @@ function section(lines: string[], name: string): { start: number; end: number } 
   return { start, end: next === -1 ? lines.length : next }
 }
 
+const STATUS = /Status: (pending|in progress|in_progress|blocked|done|dropped)\b/g
+/** What follows a status, up to the next field of the line. */
+const TAIL = /^.*?(?= (?:Files|Commit|Risk|Route|Status): |\r?$)/
+
+/** The status of a task line: the last one, so a title that names one does not count. */
+function statusOf(text: string) {
+  const found = [...text.matchAll(STATUS)].at(-1)
+  if (!found) return undefined
+
+  const status = found[1]!.replace('_', ' ') as TaskStatus
+  const end = found.index + found[0].length
+  const tail = status === 'blocked' || status === 'dropped' ? TAIL.exec(text.slice(end))![0] : ''
+  const note = tail
+    .trim()
+    .replace(/\.$/, '')
+    .replace(/^:\s*/, '')
+    .replace(/^\((.*)\)$/, '$1')
+    .replace(/\.$/, '')
+  return { status, note, tail, start: found.index, end }
+}
+
 function parseTask(text: string): Task {
   const [, id, specs, rest] = /^- (T\d+) \(([^)]*)\) (.*)$/.exec(text) ?? []
-  const status = [...(rest ?? '').matchAll(/Status: (pending|in progress|done)\b/g)].at(-1)?.[1]
-  if (!id || rest === undefined || !status) throw new XsidianError(`Cannot read this task line of the document:\n${text}`)
+  const found = statusOf(rest ?? '')
+  if (!id || rest === undefined || !found) throw new XsidianError(`Cannot read this task line of the document:\n${text}`)
 
   const files = /Files: ((?:`[^`]*`(?:, )?)+)/.exec(rest)?.[1] ?? ''
   const marks = [...rest.matchAll(/ Risk: ((?:item [1-6](?:, )?)+)\./g)].flatMap((match) => itemsIn(match[1]!))
@@ -150,7 +174,8 @@ function parseTask(text: string): Task {
     title: rest.split(/ (?:Files|Commit|Risk|Route|Status): /)[0]!.replace(/\.$/, ''),
     files: [...files.matchAll(/`([^`]*)`/g)].map((match) => match[1]!),
     commit: /Commit: `([^`]+)`/.exec(rest)?.[1] ?? '',
-    status: status as TaskStatus,
+    status: found.status,
+    ...(found.note ? { note: found.note } : {}),
   }
 }
 
@@ -184,8 +209,9 @@ export function parseDocument(text: string): TaskDocument {
   }
 }
 
-export function nextTask({ tasks }: TaskDocument): Task | undefined {
-  return tasks.find((task) => task.status !== 'done')
+/** The first task still open. `aside` names those left for another run. */
+export function nextTask({ tasks }: TaskDocument, aside?: ReadonlySet<string>): Task | undefined {
+  return tasks.find((task) => task.status !== 'done' && task.status !== 'dropped' && !aside?.has(task.id))
 }
 
 /**
@@ -216,11 +242,20 @@ function appendLog(text: string, label: string, entry: string, date: string): st
 
 /** Marks the task done and says why in the log. Everything else stays as it was. */
 export function completeTask(text: string, id: string, entry: string, date: string): string {
+  let waited = ''
   const marked = text
     .split('\n')
-    .map((one) => (one.startsWith(`- ${id} `) ? one.replace(/Status: (pending|in progress)\b/, 'Status: done') : one))
+    .map((one) => {
+      const found = one.startsWith(`- ${id} `) ? statusOf(one) : undefined
+      if (!found || found.status === 'done' || found.status === 'dropped') return one
+
+      // What a blocked task waited for belongs to the log once it is done.
+      if (found.note) waited = ` It was blocked: ${found.note}.`
+      const after = one.slice(found.end + found.tail.length)
+      return `${one.slice(0, found.start)}Status: done${found.tail.endsWith('.') ? '.' : ''}${after}`
+    })
     .join('\n')
-  return appendLog(marked, id, entry, date)
+  return appendLog(marked, id, `${entry}${waited}`, date)
 }
 
 /** Puts a new plan in place of the specs, tasks and checks, and records what asked for it. */

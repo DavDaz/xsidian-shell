@@ -11,7 +11,7 @@ import { createStrandsRunner } from './adapters/strands/agent.ts'
 import { createShell } from './adapters/shell.ts'
 import { TaskDocuments } from './adapters/task-documents.ts'
 import { saveFindings } from './adapters/task-store.ts'
-import { createApprove, createAsk, createConfirm, createCorrect, createLeftovers, createNewCommand, createOffer, createRetry, createReview } from './adapters/terminal.ts'
+import { createApprove, createAsk, createBlocked, createConfirm, createCorrect, createLeftovers, createNewCommand, createOffer, createRetry, createReview } from './adapters/terminal.ts'
 import { commitSmall } from './core/commit.ts'
 import { runDoctor } from './core/doctor.ts'
 import { AgentError, XsidianError } from './core/errors.ts'
@@ -108,6 +108,7 @@ async function openRun(flags: ModelFlags) {
     confirm: createConfirm(interactive),
     retry,
     leftovers: createLeftovers(interactive),
+    blocked: createBlocked(interactive),
     newCommand,
     onBaseline,
     onStep,

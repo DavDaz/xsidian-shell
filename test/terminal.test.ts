@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { createApprove, createAsk, createConfirm, createCorrect, createLeftovers, createNewCommand, createOffer, createRetry, createReview, type ApprovePrompts, type Prompts, type ReviewPrompts } from '../src/adapters/terminal.ts'
+import { createApprove, createAsk, createBlocked, createConfirm, createCorrect, createLeftovers, createNewCommand, createOffer, createRetry, createReview, type ApprovePrompts, type Prompts, type ReviewPrompts } from '../src/adapters/terminal.ts'
 
 const cancelled = Symbol('cancelled')
 
@@ -188,6 +188,35 @@ test.each([
   const prompts = { select: async () => reply, isCancel: (value: unknown) => value === cancelled } as unknown as ReviewPrompts
 
   expect(await createLeftovers(interactive, prompts)(task, ['a.sql'], false, true)).toBe('stop')
+})
+
+test('asks what to do with a blocked task, offering to go on only when there is another', async () => {
+  const shown: any[] = []
+  const prompts = {
+    select: async (options: object) => (shown.push(options), 'skip'),
+    isCancel: (value: unknown) => value === cancelled,
+  } as unknown as ReviewPrompts
+  const blocked = { ...task, status: 'blocked' as const, note: 'no \u001b[2Jkey' }
+
+  expect(await createBlocked(true, prompts)(blocked, { ...task, id: 'T2' })).toBe('skip')
+  await createBlocked(true, prompts)(blocked)
+
+  expect(shown[0].message).toContain('T1: Add [2Jtable')
+  expect(shown[0].message).toContain('no [2Jkey')
+  expect(shown[0].initialValue).toBe('stop')
+  expect(shown.map((one) => one.options.map((option: { value: string }) => option.value))).toEqual([
+    ['start', 'skip', 'stop'],
+    ['start', 'stop'],
+  ])
+})
+
+test.each([
+  ['cancelled', true, cancelled],
+  ['there is no terminal', false, 'start'],
+])('does not start a blocked task when %s', async (_, interactive, reply) => {
+  const prompts = { select: async () => reply, isCancel: (value: unknown) => value === cancelled } as unknown as ReviewPrompts
+
+  expect(await createBlocked(interactive, prompts)(task)).toBe('stop')
 })
 
 test('shows the end of a failed check before asking for another attempt', async () => {

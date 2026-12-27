@@ -77,6 +77,14 @@ test('a finished one says so, with the skipped hooks', () => {
   expect(report).not.toContain('resume')
 })
 
+test('says what a task waits for, and does not call a dropped one done', () => {
+  const dropped = { ...task, id: 'T1', title: 'Old', status: 'dropped' as const, note: 'L3' }
+  const blocked = { ...task, id: 'T2', title: 'Pay', status: 'blocked' as const, note: 'no \u001b[2Jkey' }
+
+  expect(large({ tasks: [dropped, blocked] })).toContain('- T1 dropped (L3): Old\n- T2 blocked (no [2Jkey): Pay')
+  expect(large({ status: 'finished', tasks: [dropped] })).toContain('All tasks are done or dropped. Nothing was pushed.')
+})
+
 test('one that could not start says only why', () => {
   const report = large({ status: 'blocked', reason: 'There is nothing to resume.', feature: undefined, path: undefined, tasks: [], risk: undefined })
 

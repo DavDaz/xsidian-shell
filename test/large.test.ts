@@ -37,6 +37,8 @@ function setup({
   documents = {} as Record<string, string>,
   worker = undefined as AgentRunner | undefined,
   leftovers = 'stop' as 'check' | 'continue' | 'stop',
+  /** What the person answers, in order, about blocked tasks. */
+  choices = [] as ('start' | 'skip' | 'stop')[],
   reviews = [approval] as unknown[],
   corrects = true,
   risks = [] as LargeInput['triage']['risks'],
@@ -68,6 +70,7 @@ function setup({
     steps: [] as string[],
     checkpoints: 0,
     found: [] as { task: string; files: string[]; reviewed: boolean; checked: boolean }[],
+    blocked: [] as { task: string; next?: string }[],
     commands: [] as string[],
     baselines: [] as string[][],
     /** The commands another one was asked for. */
@@ -149,6 +152,10 @@ function setup({
     leftovers: async (task, files, reviewed, checked) => {
       state.found.push({ task: task.id, files, reviewed, checked })
       return leftovers
+    },
+    blocked: async (task, next) => {
+      state.blocked.push({ task: task.id, next: next?.id })
+      return choices[state.blocked.length - 1] ?? 'stop'
     },
     onStep: (step) => state.steps.push(step.name),
     onTask: (task, outcome) => state.tasks.push(`${task.id} ${outcome.status}`),
@@ -801,4 +808,90 @@ test('a configured command that fails before the change is replaced for the run 
 
   expect(state.commands).toEqual(['a', 'b', 'b', 'b'])
   expect(state.documents.get('budgets')).not.toContain('runs instead')
+})
+
+/** A committed-looking document of another tool, with one task per status. */
+function marked(...statuses: string[]): string {
+  const tasks = statuses.map((_, index) => ({ title: `Task ${index + 1}`, specs: [1], files: [], commit: `feat: task ${index + 1}` }))
+  const text = renderDocument({ plan: { ...plan, tasks }, branch: 'feat/x', request: 'r', tests: [], risks: [], decisions: [], date: '2026-12-23' })
+  let at = 0
+  return text.replace(/Status: pending\./g, () => `Status: ${statuses[at++]}.`)
+}
+
+const resumed = (statuses: string[], options: Parameters<typeof setup>[0] = {}) =>
+  setup({ branch: 'feat/x', documents: { budgets: marked(...statuses) }, ...options })
+
+test('a dropped task is never done', async () => {
+  const { resume, worker, statuses } = resumed(['dropped (L3)', 'pending'])
+
+  expect((await resume()).status).toBe('finished')
+  expect(worker.requests).toHaveLength(1)
+  expect(worker.requests[0]?.prompt).toContain('Your task: T2')
+  expect(statuses()).toEqual(['dropped', 'done'])
+})
+
+test('a blocked task the person says is settled is done, and the worker is told', async () => {
+  const { resume, worker, state, statuses } = resumed(['blocked: waits for the admin'], { choices: ['start'] })
+
+  expect((await resume()).status).toBe('finished')
+  expect(state.blocked).toEqual([{ task: 'T1', next: undefined }])
+  expect(worker.requests[0]?.prompt).toContain('was blocked (waits for the admin)')
+  expect(statuses()).toEqual(['done'])
+  expect(state.documents.get('budgets')).toContain('It was blocked: waits for the admin.')
+})
+
+test('a blocked task left aside is asked about once, and the run goes on without another question', async () => {
+  const { resume, worker, state, statuses } = resumed(['blocked: waits for the admin', 'pending', 'pending'], { choices: ['skip'] })
+
+  const result = await resume()
+
+  expect(result.status).toBe('paused')
+  expect(result.reason).toContain('T1 (waits for the admin)')
+  expect(state.blocked).toEqual([{ task: 'T1', next: 'T2' }])
+  expect(worker.requests.map((request) => /Your task: (T\d)/.exec(request.prompt)?.[1])).toEqual(['T2', 'T3'])
+  expect(statuses()).toEqual(['blocked', 'done', 'done'])
+  expect(state.asked.map((asked) => asked.question)).toEqual(['Continue with T3: Task 3?'])
+})
+
+test('stopping at a blocked task touches nothing', async () => {
+  const { resume, worker, state, statuses } = resumed(['blocked', 'pending'], { choices: ['stop'] })
+
+  const result = await resume()
+
+  expect([result.status, result.reason]).toEqual(['paused', 'T1 is blocked.'])
+  expect(worker.requests).toHaveLength(0)
+  expect(statuses()).toEqual(['blocked', 'pending'])
+})
+
+test('a blocked task found after another is asked about instead of the usual question', async () => {
+  const { resume, state } = resumed(['pending', 'blocked: no key'], { choices: ['stop'] })
+
+  const result = await resume()
+
+  expect([result.status, result.reason]).toEqual(['paused', 'T2 is blocked: no key.'])
+  expect(state.asked).toEqual([])
+})
+
+test('changes left in the tree are asked about for the task that will be done', async () => {
+  const { resume, state, statuses } = resumed(['blocked', 'pending'], { choices: ['skip'], leftovers: 'check' })
+  state.dirty = [PATH, 'src/a.ts']
+
+  await resume()
+
+  expect(state.found.map((found) => found.task)).toEqual(['T2'])
+  expect(state.blocked).toHaveLength(1)
+  expect(statuses()).toEqual(['blocked', 'done'])
+})
+
+test.each([
+  [1, '1 document in odd/tasks could not be read'],
+  [2, '2 documents in odd/tasks could not be read'],
+])('with nothing to resume it says how many documents it cannot read: %p', async (count, message) => {
+  const documents = Object.fromEntries(Array.from({ length: count }, (_, index) => [`old-${index}`, '# Old\n## Tasks\n- [x] done\n']))
+  const { resume } = setup({ branch: 'feat/x', documents })
+
+  const result = await resume()
+
+  expect(result.reason).toContain('There is nothing to resume.')
+  expect(result.reason).toContain(message)
 })

@@ -208,8 +208,9 @@ export function formatTask(task: Task, work: Outcome): string {
 export function formatLarge({ status, reason, feature, path, tasks, skippedHooks }: LargeResult): string {
   if (!feature) return clean(reason ?? '')
 
-  const list = tasks.map((task) => `- ${task.id} ${task.status}: ${clean(task.title)}`)
-  const next = status === 'finished' ? 'All tasks are done.' : `Run \`xsidian resume ${clean(feature)}\` to continue.`
+  const list = tasks.map((task) => `- ${task.id} ${task.status}${task.note ? ` (${clean(task.note)})` : ''}: ${clean(task.title)}`)
+  const all = tasks.some((task) => task.status === 'dropped') ? 'All tasks are done or dropped.' : 'All tasks are done.'
+  const next = status === 'finished' ? all : `Run \`xsidian resume ${clean(feature)}\` to continue.`
 
   return [
     [`Feature: ${clean(path ?? feature)}`, ...list].join('\n'),

@@ -482,6 +482,59 @@ gentle-shell asks its writer to see a test fail before implementing, when the ch
 
 Limits: the code cannot tell why the command failed, so a syntax error or a service that is down count too (the check then fails again); a worker that runs out of turns leaves no evidence; files its test run leaves are part of the diff. Not done from gentle-shell: triangulation and refactor steps.
 
+### Statuses of gentle-shell (2026-12-27, branch `feat/gentle-statuses`)
+
+gentle-shell marks a task `pending`, `in_progress`, `blocked`, `done` or `dropped`, and xsidian threw on the last two and on `in_progress`: `resume` skipped such a document and said there was nothing to resume. All five are read now.
+
+- `dropped` counts as closed. At a `blocked` task David chose to ask with three ways out (it is settled, leave it and go on, stop), as gentle-shell goes on with independent work and xsidian cannot tell which task depends on which. The one asked about once is not asked about again in the same run, and stopping is the default.
+- The reason (`blocked: …` or `blocked (…)`) is shown, given to the worker, and moved to the log once the task is done.
+- Other task forms are not read, by decision of David: of 44 real documents xsidian read none, and their tables, `T1 | S1 | …` lines and checkboxes have no single shape, so guessing could redo a finished task. `resume` now says how many documents it could not read.
+- `parseTask` took the last `Status:` of a line and `completeTask` changed the first one. One function finds it for both.
+
+No trial with the real model: nothing a model reads changed, except the line that tells the worker a task was blocked.
+
+## Pending: gaps against gentle-shell
+
+Reviewed on 2026-12-26 and 2026-12-27 against gentle-shell 5.4.0, installed in `~/.local/lib/node_modules/gentle-pi/`. The aim is to follow its way of working; a difference needs a reason David agreed to. Done: which commands ask, test first, and statuses (A). Left: B, C and D below, to do in this order.
+
+**How to work each one:** one at a time, on its own branch, with a plan David approves first. Test first. `bun check` and `bun run build`. Update `README.md` and add a dated section here. Commit, merge and push only when asked. A trial with the real model spends tokens, so it needs David's approval (see "Trials" below).
+
+### B. Risk list
+
+- **gentle-shell** (`assets/orchestrator.md`, "High risk"), word for word: "(1) data or irreversible effects that cannot be rebuilt (migrations, rewriting or deleting stored data, format changes, writing data without validation; not saving new records, nor a dev or test database a seed or backup rebuilds); (2) security (auth, permissions, credentials, secrets, guards, sandbox); (3) changing or removing contracts others already consume (public API, CLI flags, config formats, exports, mirrored prompts; not adding a flag, command or optional field; requested changes are not; changing shared code that unrequested behavior also uses is); (4) concurrency; (5) delivery or environment (installers, release, CI, deploy, dependencies); (6) no test would catch a regression in what changes." An unclear case counts only when a short look cannot tell for 1 to 5.
+- **xsidian:** `HIGH_RISKS` in `core/schemas.ts` has the six items without the exclusions. Triage, the planner and the verifier share it. In the `checks-pg` trial, T2 and T3 were reviewed for item 3 for adding an optional field.
+- **Proposal:** take the text of gentle-shell, keeping the numbers, which documents use.
+- **Caveat:** a review in the `checks-large` trial found a real bug (280 characters outside the BMP gave a 500), so the wider list also catches things.
+- **Decide:** all the exclusions, or only some.
+- **Verify:** prompt text only, so tests show little; a plan-only run of the large request of the comparison shows which tasks get marked (spends tokens).
+
+### C. No final verification of the whole feature
+
+- **gentle-shell** (`assets/agents/gentle-ai-verify.md`): at the end it returns a verdict for every `S#`; an unchecked one counts as unmet. The close reports every failed, skipped or pending check.
+- **xsidian:** `Run.task` in `core/large.ts` returns `finished` when no task is left. Only tasks with a risk are reviewed, each against its own specs, and `Work` does not say which specs a task covered.
+- **Proposal:** when the last task is committed, one verifier run over all the specs, with the diff of the whole feature and the checks, and its result in the log of the document and the report.
+- **To design:** `History` has no diff from where the feature started (the parent of the `docs(odd): plan` commit); the verifier cuts the diff at 60,000 characters, which a whole feature can pass, and a cut diff is never `approved`; what an unmet spec does (a correction with its own commit, or only a report); `resume` of a feature already finished.
+- **Decide:** whether it runs for every large change or only one with a risk; what an unmet spec does.
+- **Verify:** `test/large.test.ts` with fake runners, then a real large change (the dearest trial).
+
+### D. The verifier only reads
+
+- **gentle-shell** (same file): it runs the examples of the specs and its own probes (boundaries, errors, stored data unchanged after a rejected command, output as before), only in a scratch copy, compares with the baseline commit, and gives the probes back as regression tests for the writer.
+- **xsidian:** `core/phases/verify.ts` runs with `access: 'read'`.
+- **To design:** the program, not the agent, makes the scratch copy (`git worktree` and a changing Git command are blocked to agents) and links dependencies; a `Shell` rooted there; a new access level with `run_command` and no editing; a command can still reach the real tree by an absolute path, as `command-policy.ts` is not a sandbox; turns and cost of the verifier.
+- **Decide:** whether the probes become tests of the project, and who adds them.
+- **Verify:** plant a fault that tests miss, as in phase 7, and see the probe catch it.
+
+### Smaller differences, not scheduled
+
+- A change of requirements after the first task: gentle-shell logs it word for word, rewrites the specs it touches and reopens only its task. xsidian allows changes only while every task is pending (`canChange`); afterwards the file is edited by hand.
+- A second correction: gentle-shell allows it when the same blocker is still there. xsidian allows exactly one.
+- Test first: gentle-shell also asks for other cases and a refactor step.
+
+### Trials
+
+The trial project is a finance manager; copies live in `~/Work/xsidian-compare/`, hidden tests and scoring in `~/Work/xsidian-compare-eval/`. For a new run: `git clone question-xsidian <name>` there (base commit 7f680ba), remove its remote, and copy `api/node_modules` and `frontend/node_modules` from `small-xsidian`. Run `dist/xsidian` from the copy in a new herdr tab, with `env -u AWS_BEARER_TOKEN_BEDROCK AWS_PROFILE=default AWS_REGION=us-east-2`. If the AWS session expired, David runs `aws login --remote`. The small request and its requirements are in "Comparison"; on 2026-12-27 it cost about 0.03 to 0.06 USD.
+
 ## Resume a document in gentle-shell
 
 `gentle-shell` runs apart from Pi, in `~/.gentle-shell`, and uses the AWS credentials of the terminal.

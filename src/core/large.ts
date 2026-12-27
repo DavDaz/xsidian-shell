@@ -14,6 +14,9 @@ import { code, completeTask, nextTask, parseDocument, renderDocument, replaceChe
 
 export type Decision = { kind: 'approve' } | { kind: 'change'; comment: string } | { kind: 'stop' }
 
+/** `start`: what the task waited for is settled. `skip`: leave it blocked and go on. */
+export type BlockedChoice = 'start' | 'skip' | 'stop'
+
 export interface LargeDependencies extends Pick<WorkDependencies, 'worker' | 'workspace' | 'shell' | 'verify' | 'format' | 'retry' | 'verifier' | 'correct'> {
   project: Project
   planner: AgentRunner
@@ -33,6 +36,8 @@ export interface LargeDependencies extends Pick<WorkDependencies, 'worker' | 'wo
    * `reviewed`: checking them reviews them. `checked`: there are commands to check them with.
    */
   leftovers(task: Task, files: string[], reviewed: boolean, checked: boolean): Promise<Leftovers | 'stop'>
+  /** What to do with a task marked blocked. `next` is the one that would be done instead. */
+  blocked(task: Task, next?: Task): Promise<BlockedChoice>
   /** Asked for each check that fails before anything is changed. */
   newCommand: NewCommand
   /** Shows what the commands did before anything was changed. */
@@ -69,6 +74,10 @@ type End = Pick<LargeResult, 'status' | 'reason'>
 /** A command put in place of another. `unstartable`: the first one never ran. */
 type Replacement = { from: string; to: string; unstartable: boolean }
 
+const waits = ({ note }: Task) => (note ? ` (${note})` : '')
+
+type Chosen = { task: Task; end?: undefined } | { task?: undefined; end: End }
+
 /** One run over a large change: what it spent and how it ends. */
 class Run {
   private readonly spent: Tokens[] = []
@@ -78,6 +87,9 @@ class Run {
   private readonly checked = new Map<string, Check>()
   /** Configured commands replaced before the change, and what runs in their place until the program ends. */
   private readonly replaced = new Map<string, string>()
+  /** Blocked tasks the person said to start, and those left for another run. */
+  private readonly unblocked = new Set<string>()
+  private readonly aside = new Set<string>()
 
   constructor(private readonly dependencies: LargeDependencies) {}
 
@@ -108,6 +120,24 @@ class Run {
     for (let number = 1; ; number++) {
       const name = number === 1 ? wanted : `${wanted}-${number}`
       if (!(await documents.exists(name)) && !(await history.hasBranch(`feat/${name}`))) return name
+    }
+  }
+
+  /** The task to do now, or how the run ends. A blocked one is asked about once. */
+  private async choose(document: TaskDocument): Promise<Chosen> {
+    for (;;) {
+      const task = nextTask(document, this.aside)
+      if (!task) {
+        const left = document.tasks.filter(({ id }) => this.aside.has(id)).map((one) => `${one.id}${waits(one)}`)
+        return { end: left.length > 0 ? { status: 'paused', reason: `Still blocked: ${left.join(', ')}.` } : { status: 'finished' } }
+      }
+      if (task.status !== 'blocked' || this.unblocked.has(task.id)) return { task }
+
+      const other = nextTask(document, new Set([...this.aside, task.id]))
+      const choice = await this.dependencies.blocked(task, other)
+      if (choice === 'stop') return { end: { status: 'paused', reason: `${task.id} is blocked${task.note ? `: ${task.note}` : ''}.` } }
+      const chosen = choice === 'start' ? this.unblocked : this.aside
+      chosen.add(task.id)
     }
   }
 
@@ -154,8 +184,7 @@ class Run {
     const document = parseDocument(await documents.read(name))
     this.feature = name
     this.document = document
-    const next = nextTask(document)
-    if (!next) return this.end({ status: 'finished' })
+    if (!nextTask(document)) return this.end({ status: 'finished' })
     if (document.branch && document.branch !== current) return blocked(`Run \`git switch ${document.branch}\` first.`)
     if (!document.branch && (await history.isDefault(current))) {
       return blocked('The document names no branch. Switch to the branch of the feature and run xsidian again.')
@@ -163,8 +192,12 @@ class Run {
 
     await workspace.checkpoint()
     const others = (await workspace.changes()).filter((file) => file !== documents.path(name))
+    if (others.length === 0) return this.run(name, await projectContext(project))
+
+    const { task, end } = await this.choose(document)
+    if (end) return this.end(end)
     const checks = this.commands(document).length > 0
-    const found = others.length > 0 ? await leftovers(next, others, risksOf(document, next) !== undefined, checks) : undefined
+    const found = await leftovers(task, others, risksOf(document, task) !== undefined, checks)
     if (found === 'stop') return blocked(`There are uncommitted changes: ${others.join(', ')}. Commit or discard them first.`)
 
     return this.run(name, await projectContext(project), found)
@@ -175,6 +208,7 @@ class Run {
     const { documents, history } = this.dependencies
     const onDefault = await history.isDefault(current)
     const pending: { name: string; branch?: string }[] = []
+    let unreadable = 0
 
     for (const name of names) {
       try {
@@ -182,6 +216,7 @@ class Run {
         if (nextTask(document)) pending.push({ name, branch: document.branch })
       } catch (error) {
         if (!(error instanceof XsidianError)) throw error
+        unreadable++
       }
     }
 
@@ -191,9 +226,10 @@ class Run {
       return { reason: `More than one feature has pending tasks here: ${here.map(({ name }) => name).join(', ')}. Name one: xsidian resume <feature>` }
     }
     const elsewhere = pending.flatMap(({ name, branch }) => (branch ? [`${name} (git switch ${branch})`] : []))
-    return {
-      reason: elsewhere.length > 0 ? `No pending feature belongs to this branch. Elsewhere: ${elsewhere.join(', ')}` : 'There is nothing to resume.',
-    }
+    const reason = elsewhere.length > 0 ? `No pending feature belongs to this branch. Elsewhere: ${elsewhere.join(', ')}` : 'There is nothing to resume.'
+    if (unreadable === 0) return { reason }
+    const count = unreadable === 1 ? '1 document' : `${unreadable} documents`
+    return { reason: `${reason}\n${count} in odd/tasks could not be read: \`xsidian resume <feature>\` shows the line it does not understand.` }
   }
 
   /** The configured commands, or else the ones approved with the document. */
@@ -317,8 +353,8 @@ class Run {
     const path = documents.path(name)
     let text = await documents.read(name)
     this.document = parseDocument(text)
-    const task = nextTask(this.document)
-    if (!task) return { status: 'finished' }
+    const { task, end } = await this.choose(this.document)
+    if (end) return end
     const risks = risksOf(this.document, task)
     let commands = this.commands(this.document)
 
@@ -414,8 +450,9 @@ class Run {
     }
 
     this.document = parseDocument(done)
-    const next = nextTask(this.document)
-    if (!next) return { status: 'finished' }
+    const next = nextTask(this.document, this.aside)
+    // With nothing left, or a blocked task ahead, choosing the next one says so or asks.
+    if (!next || next.status === 'blocked') return
     if (!(await confirm(`Continue with ${next.id}: ${next.title}?`, true))) return { status: 'paused' }
   }
 }

@@ -1,7 +1,7 @@
 // Questions to the person at the terminal.
 import * as clack from '@clack/prompts'
 import type { Choice, CommitDependencies } from '../core/commit.ts'
-import type { Decision, LargeDependencies } from '../core/large.ts'
+import type { BlockedChoice, Decision, LargeDependencies } from '../core/large.ts'
 import type { Question } from '../core/schemas.ts'
 import { blockers, clean, cleanLines, outputTail, visible } from './report.ts'
 import { outsidePaths, type Approval } from './shell.ts'
@@ -124,6 +124,28 @@ export function createLeftovers(
         { value: 'check', label: checks ? 'Yes, check and commit them' : 'Yes, commit them unchecked', hint: reviewed ? 'then a review, which spends tokens' : 'no model' },
         { value: 'continue', label: 'Yes, let the worker finish', hint: 'spends tokens' },
         { value: 'stop', label: 'No, stop here', hint: 'touches nothing' },
+      ],
+      initialValue: 'stop',
+    })
+    return prompts.isCancel(choice) ? 'stop' : choice
+  }
+}
+
+/** Asks what to do with a task the document marks blocked. Stops when nobody can be asked. */
+export function createBlocked(
+  interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY),
+  prompts: Pick<ReviewPrompts, 'select' | 'isCancel'> = clack,
+): LargeDependencies['blocked'] {
+  return async (task, next) => {
+    if (!interactive) return 'stop'
+
+    const note = task.note ? `: ${clean(task.note)}` : '.'
+    const choice = await prompts.select<BlockedChoice>({
+      message: `${task.id}: ${clean(task.title)}\nIt is blocked${note}\nWhat now?`,
+      options: [
+        { value: 'start', label: 'That is settled, do it' },
+        ...(next ? [{ value: 'skip' as const, label: `Leave it blocked, go on with ${next.id}`, hint: clean(next.title) }] : []),
+        { value: 'stop', label: 'Stop here', hint: 'touches nothing' },
       ],
       initialValue: 'stop',
     })

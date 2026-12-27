@@ -120,6 +120,8 @@ xsidian resume budgets    # odd/tasks/budgets.md
 - A task that was not verified, or changed nothing, is recorded only if you say so.
 - Files that appear while the checks run, such as coverage reports, are committed only if you say so.
 - `resume` does not switch branches. It asks for approval again if the document is not committed as it is.
+- Task statuses are those of gentle-shell. `pending` and `in progress` (or `in_progress`) are done in order, and a `dropped` task never is. At a `blocked` one xsidian shows what it waits for and asks whether that is settled, so it is done now, whether to leave it and go on with the next one, or to stop. xsidian cannot tell which tasks depend on it, so that is yours to judge.
+- Only task lines like the ones xsidian writes are read (`- T1 (S1) … Status: pending.`). A document with its tasks in a table or a checklist is left alone, and `resume` says how many it could not read when it finds nothing to continue.
 - **Commits and branches run no Git hooks**, because the worker can edit what they call. xsidian names the hooks it skipped. Put what they check in `verify`, or leave it to CI.
 - xsidian never pushes, deletes a branch or rewrites history.
 

@@ -89,12 +89,56 @@ test('accepts what another tool adds to a task', () => {
 })
 
 test.each([
-  ['an unknown status', '## Tasks\n- T1 (S1) Do it. Status: blocked.\n', 'blocked'],
+  ['an unknown status', '## Tasks\n- T1 (S1) Do it. Status: paused.\n', 'paused'],
   ['a line that is not a task', '## Tasks\nT1 | S1 | done\n', 'T1 | S1 | done'],
   ['no tasks', '## Specs\n- S1. x\n', 'Tasks'],
   ['a repeated id', '## Tasks\n- T1 (S1) a. Status: done.\n- T1 (S1) b. Status: pending.\n', 'T1'],
 ])('refuses %s', (_, text, shown) => {
   expect(() => parseDocument(text)).toThrow(shown)
+})
+
+const marked = (status: string) => `## Tasks\n- T1 (S1) Do it. Status: ${status}\n`
+
+test.each([
+  ['pending.', 'pending', undefined],
+  ['in progress.', 'in progress', undefined],
+  ['in_progress.', 'in progress', undefined],
+  ['done.', 'done', undefined],
+  ['blocked.', 'blocked', undefined],
+  ['blocked: waits for an admin.', 'blocked', 'waits for an admin'],
+  ['blocked (the choice is put off: "later").', 'blocked', 'the choice is put off: "later"'],
+  ['blocked: waits. Route: inline. Commit: abc.', 'blocked', 'waits'],
+  ['dropped (L73).', 'dropped', 'L73'],
+])('reads the status written as %p', (written, status, note) => {
+  const [task] = parseDocument(marked(written)).tasks
+
+  expect([task?.status, task?.note]).toEqual([status, note])
+})
+
+test('the next task is the first open one that is not set aside', () => {
+  const document = parseDocument(
+    '## Tasks\n- T1 (S1) a. Status: done.\n- T2 (S1) b. Status: dropped.\n- T3 (S1) c. Status: blocked.\n- T4 (S1) d. Status: pending.\n',
+  )
+
+  expect(nextTask(document)?.id).toBe('T3')
+  expect(nextTask(document, new Set(['T3']))?.id).toBe('T4')
+  expect(nextTask(document, new Set(['T3', 'T4']))).toBeUndefined()
+})
+
+test.each([
+  ['in_progress. Route: inline.', 'done. Route: inline.', 'ok'],
+  ['blocked: waits for an admin. Route: inline.', 'done. Route: inline.', 'ok It was blocked: waits for an admin.'],
+  ['blocked.', 'done.', 'ok'],
+])('closes a task written as %p', (before, after, logged) => {
+  const text = completeTask(marked(before), 'T1', 'ok', '2026-12-24')
+
+  expect(text).toBe(`## Tasks\n- T1 (S1) Do it. Status: ${after}\n\n## Log\n- L1 (2026-12-24, T1): ${logged}\n`)
+})
+
+test('a title that names a status does not hide the real one', () => {
+  const text = completeTask('## Tasks\n- T1 (S1) Show Status: pending. Status: in progress.\n', 'T1', 'ok', '2026-12-24')
+
+  expect(parseDocument(text).tasks[0]?.status).toBe('done')
 })
 
 test('a new plan replaces specs and tasks, keeps header and log, and records why', () => {
