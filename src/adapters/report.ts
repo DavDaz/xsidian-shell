@@ -168,13 +168,29 @@ export function blockers({ requirements, findings }: Verdict): string[] {
   ]
 }
 
-function reviewed({ status, requirements, findings, cut, error }: Verdict): string {
+/** The tests of the reviewer, by their path: their content is in the project or was not kept. */
+function probes({ tests = [], added = [], testsLeft = [] }: Verdict): string[] {
+  const proposed = tests.filter((test) => !added.includes(test.path))
+  return [
+    ...(added.length > 0 ? [`Tests added by the review: ${added.map(clean).join(', ')}`] : []),
+    ...(proposed.length > 0
+      ? ['Tests proposed, not added:', ...proposed.map(({ path, passed, command }) => `- ${clean(path)} (${passed ? 'passed' : 'failed'}): ${visible(command).replace(/\s+/g, ' ')}`)]
+      : []),
+    ...(testsLeft.length > 0 ? [`Tests proposed that cannot be used: ${testsLeft.map(clean).join(', ')}`] : []),
+  ]
+}
+
+function reviewed(verdict: Verdict): string {
+  const { status, requirements, findings, cut, error, unprobed, moved = [] } = verdict
   return [
     `Review: ${status}`,
     ...requirements.map(requirementLine),
     ...findings.map(findingLine),
     ...(error ? [`The reviewer failed: ${clean(error)}`] : []),
     ...(cut ? ['The diff was too large to review whole.'] : []),
+    ...probes(verdict),
+    ...(unprobed ? [`Nothing was run, the change was only read: ${clean(unprobed)}`] : []),
+    ...(moved.length > 0 ? [`Changed while it was reviewed, so it is not approved: ${moved.map(clean).join(', ')}`] : []),
   ].join('\n')
 }
 

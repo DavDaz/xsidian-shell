@@ -464,39 +464,47 @@ class Run {
       except: [path],
       checks,
     })
-    const { verdict, correction } = result
+    const { verdict, correction, tests } = result
+    // Tests are added after a correction, on the same tree, so what they leave covers it.
+    const made = tests ?? correction
+    const unverified = [correction, tests].some((one) => one?.status === 'unverified')
+    const what = correction ? 'The correction' : 'What was added'
     this.spent.push(result.tokens)
-    for (const check of correction?.checks ?? []) this.checked.set(check.command, check)
+    for (const check of made?.checks ?? []) this.checked.set(check.command, check)
     onFinal(result)
 
-    const corrected = correction?.files ?? []
+    const changed = made?.files ?? []
+    const kept = changed.length > 0 ? ` ${what} is left in the tree` : ''
     if (verdict.status === 'rejected') {
-      const left = corrected.length > 0 ? ' The correction is left in the tree and the document is untouched.' : ''
-      return { status: 'failed', reason: `The final review blocks the feature.${left}` }
+      return { status: 'failed', reason: `The final review blocks the feature.${kept && `${kept} and the document is untouched.`}` }
+    }
+    if (tests && (tests.status === 'failed' || tests.status === 'incomplete')) {
+      return { status: 'failed', reason: `The tests of the final review could not be added or do not pass.${kept && `${kept} and the document is untouched.`}` }
     }
 
     if (verdict.status === 'inconclusive' && !(await confirm('The final review was inconclusive. Close the feature anyway?', false))) {
-      const left = corrected.length > 0 ? ' The correction is left in the tree.' : ''
-      return { status: 'paused', reason: `The feature is not closed.${left}` }
+      return { status: 'paused', reason: `The feature is not closed.${kept && `${kept}.`}` }
     }
-    if (correction) {
-      const missing = correction.status === 'unverified' ? ['verified'] : []
-      const held = await this.held('The correction', missing, corrected, correction.checkFiles)
+    if (made) {
+      const checkFiles = [...new Set([...(correction?.checkFiles ?? []), ...(tests?.checkFiles ?? [])])]
+      const held = await this.held(what, unverified ? ['verified'] : [], changed, checkFiles)
       if (held) return held
     }
 
-    const ran = correction?.checks.map((check) => `\`${check.command}\``).join(', ')
-    const how = correction?.status === 'verified' ? `verified with ${ran}` : 'committed without verification'
+    const ran = made?.checks.map((check) => `\`${check.command}\``).join(', ')
+    const how = correction && !unverified ? `verified with ${ran}` : 'committed without verification'
     const entry = [
       `${verdict.status === 'approved' ? 'approved' : 'inconclusive, closed anyway'}, of the changes since ${from.slice(0, 7)}`,
-      correction ? `, after one correction, ${how}. ${correction.summary}` : '.',
+      correction ? `, after one correction, ${how}. ${correction.summary}` : tests ? `, with tests added: ${verdict.added?.join(', ')}.` : '.',
     ].join('')
     const done = closeReview(text, entry, today)
     await documents.write(name, done)
 
-    const proposed = correction?.commit && CONVENTIONAL.test(correction.commit) ? correction.commit : undefined
+    const message = (correction ?? tests)?.commit
+    const proposed = message && CONVENTIONAL.test(message) ? message : undefined
+    const usual = correction ? `fix: correct ${name} after its review` : `test: cover ${name}`
     try {
-      if (correction) await history.commit([...new Set([...corrected, path])], proposed ?? `fix: correct ${name} after its review`, `Final review of ${path}`)
+      if (made) await history.commit([...new Set([...changed, path])], proposed ?? usual, `Final review of ${path}`)
       else await history.commit([path], `docs(odd): review ${name}`, '')
     } catch (error) {
       if (!(error instanceof XsidianError)) throw error

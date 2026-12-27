@@ -60,12 +60,13 @@ These never justify complexity ahead of need: the over-engineering limit above d
 
 - `core/flow.ts` loops: triage, then `route()` (`core/route.ts`, a pure function where the first rule that applies wins), then that step, until a route is final. Clarifying, exploring and asking happen at most once each, and triage runs again after each one.
 - `core/large.ts` plans, gets the document approved, then does one task and one commit at a time. `resume` enters here directly. When no task is left, a feature with a risk is reviewed whole (`phases/final.ts`).
-- Both writing routes go through `work()` in `core/phases/work.ts`: worker → format → checks → up to 3 attempts → review of risky changes (`phases/verify.ts`) → at most one correction. A change there affects both routes.
+- Both writing routes go through `work()` in `core/phases/work.ts`: worker → format → checks → up to 3 attempts → review of risky changes (`phases/verify.ts`) → at most one correction, or after an approval the reviewer's tests added. A change there affects both routes.
+- A reviewer works in a temporary copy (`adapters/scratch.ts`), so nothing it runs or writes is in the project.
 - Checks also run before the change (`phases/checks.ts`). One that already failed is marked `before`: it is not retried, and it keeps the change from being `verified`.
 
 ### Agents
 
-Each step calls `AgentRunner.run()` (`core/agent-runner.ts`) with a fresh agent, an access level (`none`, `read`, `write`), a turn limit and a reading budget. `adapters/strands/agent.ts` is the only implementation outside the tests. It enforces what asking the model did not achieve: the last 2 turns are reserved for the answer, and a worker that has not tried to edit after `writeBy` turns loses its reading tools.
+Each step calls `AgentRunner.run()` (`core/agent-runner.ts`) with a fresh agent, an access level (`none`, `read`, `probe`, `write`), a turn limit and a reading budget. `adapters/strands/agent.ts` is the only implementation outside the tests. It enforces what asking the model did not achieve: the last 2 turns are reserved for the answer, and a worker that has not tried to edit after `writeBy` turns loses its reading tools.
 
 A failed run throws `AgentError`, which carries the tokens spent: catch it where the flow can go on, and still count them. `XsidianError` is for messages meant for the person.
 

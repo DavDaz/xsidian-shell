@@ -503,3 +503,21 @@ test('a correction of the feature is shown before what the review says of it', (
   for (const part of ['One correction:', 'Added the owner', 'Verified', '+owner']) expect(report).toContain(part)
   expect(report.indexOf('+owner')).toBeLessThan(report.indexOf('Review: approved'))
 })
+
+const proposed = (path: string, passed: boolean) => ({ path, command: `bun test ${path}`, requirements: [], content: 'SECRET CONTENT', passed })
+const reviewedWith = (review: object) =>
+  formatTask(reviewedTask, { ...outcome, status: 'verified', review: { status: 'approved', requirements: [], findings: [], ...review } })
+
+test('says which tests of the review were added and which were only proposed, without their content', () => {
+  const report = reviewedWith({ tests: [proposed('a.test.ts', true), proposed('b.test.ts', false), proposed('c.test.ts', true)], added: ['a.test.ts'], testsLeft: ['d.test.ts'] })
+
+  expect(report).toContain('Tests added by the review: a.test.ts')
+  expect(report).toContain('Tests proposed, not added:\n- b.test.ts (failed): bun test b.test.ts\n- c.test.ts (passed): bun test c.test.ts')
+  expect(report).toContain('Tests proposed that cannot be used: d.test.ts')
+  expect(report).not.toContain('SECRET CONTENT')
+})
+
+test('says when the review could run nothing, and what changed outside it', () => {
+  expect(reviewedWith({ unprobed: 'no space' })).toContain('Nothing was run, the change was only read: no space')
+  expect(reviewedWith({ status: 'inconclusive', moved: ['a.ts', 'b.ts'] })).toContain('Changed while it was reviewed, so it is not approved: a.ts, b.ts')
+})

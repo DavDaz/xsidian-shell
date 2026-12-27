@@ -26,7 +26,12 @@ const DEVICES = new Set(['/dev/null', '/dev/stdin', '/dev/stdout', '/dev/stderr'
  * person: a command can build a path in ways this does not see.
  */
 export function outsidePaths(root: string, command: string): string[] {
-  const found = new Set<string>()
+  return [...namedOutside(root, command).keys()]
+}
+
+/** The same, with where each one leads. */
+function namedOutside(root: string, command: string): Map<string, string> {
+  const found = new Map<string, string>()
   const outside = (path: string) => path !== root && !path.startsWith(`${root}${sep}`)
   const words = command.split(SEPARATORS).filter(Boolean)
   /** Where a relative path starts from, after a `cd`. */
@@ -39,15 +44,20 @@ export function outsidePaths(root: string, command: string): string[] {
     const path = resolve(folder, expanded)
     if (words[index - 1] === 'cd' && !expanded.includes('$')) folder = path
 
-    if (OTHER_HOME.test(word)) found.add(word)
+    if (OTHER_HOME.test(word)) found.set(word, path)
     else if (expanded.startsWith('/')) {
       // A `sed` or `awk` pattern starts like a path, so its first folder has to exist. `//` is a comment.
       const first = `/${expanded.split('/')[1]}`
-      if (!/^\/{2,}$/.test(expanded) && existsSync(first) && !DEVICES.has(path) && outside(path)) found.add(word)
-    } else if (expanded.split('/').includes('..') && outside(path)) found.add(word)
+      if (!/^\/{2,}$/.test(expanded) && existsSync(first) && !DEVICES.has(path) && outside(path)) found.set(word, path)
+    } else if (expanded.split('/').includes('..') && outside(path)) found.set(word, path)
   }
 
-  return [...found]
+  return found
+}
+
+/** Whether the command names a path of this folder, seen from `root`. */
+function names(root: string, command: string, folder: string): boolean {
+  return [...namedOutside(root, command).values()].some((path) => path === folder || path.startsWith(`${folder}${sep}`))
 }
 
 export function createShell(
@@ -59,6 +69,12 @@ export function createShell(
     /** A command of the program, such as a check, that runs without a question. */
     onRun = (_command: string) => {},
     onBlocked = (_command: string, _reason: string) => {},
+    /** The whole environment of a command. Unset: the one of xsidian. */
+    env = undefined as NodeJS.ProcessEnv | undefined,
+    /** A folder no command may name: the real project, when this shell runs in a copy of it. */
+    forbidden = undefined as string | undefined,
+    /** Kills what a command leaves running, such as a server, when it ends. */
+    stopLeftovers = false,
   } = {},
 ): Shell {
   /** What was approved for the whole run. It is kept in memory only. */
@@ -66,7 +82,9 @@ export function createShell(
 
   return {
     async run(command, { remember } = {}) {
-      const { action, reason } = judgeCommand(command)
+      const judged = judgeCommand(command)
+      const real = forbidden !== undefined && names(root, command, forbidden)
+      const { action, reason } = real ? { action: 'block', reason: 'it names the real project: work only in this copy' } : judged
       if (action === 'block') {
         onBlocked(command, reason!)
         return { approved: false, blocked: reason! }
@@ -80,7 +98,7 @@ export function createShell(
         if (answer === 'no') return { approved: false }
         if (answer === 'run' && remember !== undefined) approved.add(remember)
       }
-      return { approved: true, ...(await execute(root, command, timeoutMs, maxOutput)) }
+      return { approved: true, ...(await execute(root, command, { timeoutMs, maxOutput, env, stopLeftovers })) }
     },
   }
 }
@@ -88,13 +106,13 @@ export function createShell(
 function execute(
   cwd: string,
   command: string,
-  timeoutMs: number,
-  maxOutput: number,
+  { timeoutMs, maxOutput, env, stopLeftovers }: { timeoutMs: number; maxOutput: number; env?: NodeJS.ProcessEnv; stopLeftovers: boolean },
 ): Promise<Omit<Extract<CommandResult, { approved: true }>, 'approved'>> {
   return new Promise((resolve) => {
     // The script sends errors to the same pipe, so both keep their order. Its own group can be killed whole.
     const child = spawn('/bin/sh', ['-c', 'exec 2>&1; eval "$1"', 'sh', command], {
       cwd,
+      env,
       detached: true,
       stdio: ['ignore', 'pipe', 'ignore'],
     })
@@ -135,6 +153,8 @@ function execute(
       resolve({ exitCode, output: `${cut ? CUT : ''}${output}${note}` })
     }
 
+    // What it left in the background holds the output open.
+    if (stopLeftovers) child.on('exit', kill)
     child.on('error', (error) => done(127, error.message))
     child.on('close', (code) => {
       if (timedOut) done(124, `\n(timed out after ${timeoutMs / 1000}s)`)

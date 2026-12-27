@@ -174,3 +174,37 @@ test.each([
 test('a path under the home folder is fine when the project holds it', () => {
   expect(outsidePaths(join(homedir(), 'work'), 'cat ~/work/a $HOME/work/b')).toEqual([])
 })
+
+test('a given environment is all the command sees', async () => {
+  process.env.XSIDIAN_SECRET = 'leak'
+  const shell = createShell(tempDirectory(), yes, { env: { PATH: process.env.PATH, ONLY: 'this' } })
+
+  expect(await shell.run('echo "[$XSIDIAN_SECRET] $ONLY"')).toMatchObject({ output: '[] this\n' })
+  delete process.env.XSIDIAN_SECRET
+})
+
+test('a command that names the forbidden folder is blocked', async () => {
+  const project = tempDirectory()
+  const copy = tempDirectory()
+  const blocked: string[] = []
+  const shell = createShell(copy, yes, { forbidden: project, onBlocked: (command) => blocked.push(command) })
+
+  for (const command of [`cat ${project}/a`, `cd ${project} && touch a`, 'ls ../' + project.split('/').pop()]) {
+    expect(await shell.run(command)).toEqual({ approved: false, blocked: expect.stringContaining('project') })
+  }
+  expect(await shell.run('echo hi')).toMatchObject({ exitCode: 0 })
+  expect(blocked).toHaveLength(3)
+})
+
+test('what a command leaves running is stopped when asked for', async () => {
+  const root = tempDirectory()
+  const shell = createShell(root, yes, { stopLeftovers: true, timeoutMs: 5_000 })
+
+  const started = performance.now()
+  const result = await shell.run('(sleep 1; touch late) & echo done')
+
+  expect(result).toMatchObject({ exitCode: 0, output: 'done\n' })
+  await Bun.sleep(1_500)
+  expect(existsSync(join(root, 'late'))).toBe(false)
+  expect(performance.now() - started).toBeLessThan(4_000)
+})

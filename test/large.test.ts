@@ -27,12 +27,16 @@ const refusal = { ...approval, findings: [blocker] }
 const unsure = { requirements: [{ id: 'S1', verdict: 'not_checked', reason: 'cannot tell' }], findings: [] }
 const risky = [{ item: 2, reason: 'permissions' }]
 
+const PROBE = { path: 'test/owner.test.ts', command: 'bun test test/owner.test.ts', requirements: ['S1'] }
+
 function setup({
   decisions = [{ kind: 'approve' }] as Decision[],
   confirms = [true] as boolean[],
   replies = [done] as unknown[],
   result = { approved: true, exitCode: 0, output: '' } as CommandResult,
   files = ['a.sql'],
+  /** The files changed after that many runs of the worker, when they differ from one run to the next. */
+  changing = undefined as ((runs: number) => string[]) | undefined,
   branch = 'main' as string | null,
   documents = {} as Record<string, string>,
   worker = undefined as AgentRunner | undefined,
@@ -52,6 +56,8 @@ function setup({
   instead = [] as string[],
   /** What the whole feature changed, as seen from where it started. */
   feature = ['a.sql', 'b.ts', PATH],
+  /** Set when the reviewer works in a copy, where this is how its test ended. */
+  probed = undefined as number | undefined,
 } = {}) {
   const verifier = fakeRunner(...reviews)
   const planner = fakeRunner({ ...plan, checks: planned }, { ...plan, tasks: [plan.tasks[0]] })
@@ -90,7 +96,11 @@ function setup({
     planner: planner.runner,
     worker: worker ?? fake.runner,
     workspace: {
-      changes: async () => (state.from ? feature : fake.requests.length > before ? files : state.dirty),
+      changes: async () => {
+        if (state.from) return feature
+        if (changing) return changing(fake.requests.length)
+        return fake.requests.length > before ? files : state.dirty
+      },
       create: async () => {},
       edit: async () => {},
       diff: async () => (state.from ? 'THE WHOLE DIFF' : 'THE DIFF'),
@@ -154,7 +164,24 @@ function setup({
       state.replacing.push(command)
       return instead[state.replacing.length - 1]
     },
-    verifier: { runner: verifier.runner, maxTurns: 12 },
+    verifier: {
+      runner: verifier.runner,
+      maxTurns: 12,
+      probeTurns: 20,
+      ...(probed === undefined
+        ? {}
+        : {
+            probing: async () => ({
+              runner: verifier.runner,
+              folder: '/tmp/p',
+              work: '/tmp/p/work',
+              baseline: '/tmp/p/baseline',
+              read: async () => 'TEST',
+              run: async () => probed,
+              close: async () => {},
+            }),
+          }),
+    },
     correct: async () => corrects,
     leftovers: async (task, files, reviewed, checked) => {
       state.found.push({ task: task.id, files, reviewed, checked })
@@ -1072,4 +1099,59 @@ test('pending tasks come before a feature that only waits for its review', async
 
   expect(result.feature).toBe('other')
   expect(worker.requests.length).toBeGreaterThan(0)
+})
+
+const proposing = { ...approval, tests: [PROBE] }
+
+test('the tests of the final review are committed with the log entry that closes the feature', async () => {
+  const { resume, state, worker } = closed(['done'], { reviews: [proposing], probed: 0, files: [PROBE.path] })
+
+  const result = await resume()
+
+  expect(result.status).toBe('finished')
+  expect(worker.requests[0]?.prompt).toContain('TEST')
+  expect(state.commits).toEqual([{ paths: [PROBE.path, PATH], message: 'test: cover budgets', body: `Final review of ${PATH}` }])
+  expect(log(state)).toContain(`approved, of the changes since abc1234, with tests added: ${PROBE.path}.`)
+})
+
+test('tests of the final review that fail leave the feature open', async () => {
+  const { resume, state } = closed(['done'], { reviews: [proposing], probed: 0, files: [PROBE.path], broken: [PROBE.command] })
+
+  const result = await resume()
+
+  expect(result.status).toBe('failed')
+  expect(result.reason).toContain('tests')
+  expect(state.commits).toHaveLength(0)
+  expect(log(state)).not.toContain('final review')
+})
+
+/** The check of the correction approves and proposes a test, which another worker then adds. */
+const correctedThenTested = (options: Parameters<typeof setup>[0] = {}) =>
+  closed(['done'], {
+    reviews: [refusal, { ...fixed, tests: [PROBE] }],
+    replies: [fix, done],
+    probed: 0,
+    changing: (runs) => [[], ['a.sql'], ['a.sql', PROBE.path]][Math.min(runs, 2)]!,
+    ...options,
+  })
+
+test('the tests added after a correction are committed with it', async () => {
+  const { resume, state, worker } = correctedThenTested()
+
+  const result = await resume()
+
+  expect(result.status).toBe('finished')
+  expect(worker.requests).toHaveLength(2)
+  expect(state.commits).toEqual([{ paths: ['a.sql', PROBE.path, PATH], message: 'fix: keep the owner', body: `Final review of ${PATH}` }])
+  expect(log(state)).toContain(`after one correction, verified with \`bun test\`, \`${PROBE.command}\`. Added the owner`)
+})
+
+test('the tests added after a correction that fail leave the feature open', async () => {
+  const { resume, state } = correctedThenTested({ broken: [PROBE.command] })
+
+  const result = await resume()
+
+  expect(result.status).toBe('failed')
+  expect(result.reason).toContain('The correction is left in the tree')
+  expect(state.commits).toHaveLength(0)
 })

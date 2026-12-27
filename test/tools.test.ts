@@ -209,3 +209,18 @@ test('read_file says when the rest of a file cannot be read', async () => {
   expect(await read.invoke({ path: 'big.ts' } as never)).toContain('too large to read')
   expect(await read.invoke({ path: 'big.ts', from: 50 } as never)).toContain('search_code')
 })
+
+test('probe access reads and runs commands, and cannot edit', async () => {
+  const project = await GitProject.open(tempRepo(files))
+  const names = (tools: { name: string }[]) => tools.map((tool) => tool.name)
+  const read = ['list_files', 'search_code', 'read_file']
+  const { shell, workspace } = writer()
+
+  expect(names(createTools('probe', project))).toEqual(read)
+  expect(names(createTools('probe', project, 100, { shell }))).toEqual([...read, 'run_command'])
+  expect(names(createTools('probe', project, 100, { shell, workspace }))).toEqual([...read, 'run_command'])
+  expect(names(createTools('write', project, 100, { shell }))).toEqual(read)
+
+  const tool = createTools('probe', project, 100, { shell }).find((one) => one.name === 'run_command')!
+  expect(tool.description).toContain('copy')
+})

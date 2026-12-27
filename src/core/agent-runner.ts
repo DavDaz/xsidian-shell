@@ -1,7 +1,7 @@
 import type { z } from 'zod'
 
-/** What the agent may do in the project. */
-export type Access = 'none' | 'read' | 'write'
+/** What the agent may do in the project. `probe` reads and runs commands, for a copy of it. */
+export type Access = 'none' | 'read' | 'probe' | 'write'
 
 export interface AgentRequest<T extends z.ZodType> {
   /** Defaults to none: the agent gets no tools. */

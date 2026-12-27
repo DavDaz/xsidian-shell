@@ -12,7 +12,7 @@ import {
   type Model,
 } from '@strands-agents/sdk'
 import type { z } from 'zod'
-import { toolTurns, type Actions, type AgentRequest, type AgentResponse, type AgentRunner, type Tokens, type ToolCall } from '../../core/agent-runner.ts'
+import { toolTurns, type Access, type Actions, type AgentRequest, type AgentResponse, type AgentRunner, type Tokens, type ToolCall } from '../../core/agent-runner.ts'
 import { AgentError } from '../../core/errors.ts'
 import type { Project } from '../../core/project.ts'
 import { clean } from '../report.ts'
@@ -26,6 +26,9 @@ export interface ModelOptions {
 
 type StrandsRequest<T extends z.ZodType> = AgentRequest<T> &
   ModelOptions & { tools?: InvokableTool<never, unknown>[]; onToolCall?: (call: ToolCall) => void }
+
+/** Whether it changes something, so its calls go one at a time. */
+const acts = (access: Access | undefined) => access === 'write' || access === 'probe'
 
 /** The AgentRunner that phases use, bound to one Bedrock model. */
 export function createStrandsRunner(
@@ -177,7 +180,7 @@ export async function runAgent<T extends z.ZodType>(
     tools,
     printer: false,
     // Edits and approvals must not overlap.
-    ...(request.access === 'write' ? { toolExecutor: 'sequential' as const } : {}),
+    ...(acts(request.access) ? { toolExecutor: 'sequential' as const } : {}),
   })
   // Before the last turns, whose refusal says more.
   if (request.writeBy !== undefined) requireWriting(agent, tools, request.writeBy, request.unread)

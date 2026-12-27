@@ -25,14 +25,36 @@ function fit(lines: string[], room: number): { text: string; count: number } {
   return { text: lines.slice(0, count).join('\n'), count }
 }
 
-/** What only the worker is given. */
+/** What only an agent that acts is given. Without a workspace it cannot edit. */
 export interface Writer {
-  workspace: Workspace
   shell: Shell
+  workspace?: Workspace
 }
 
-/** `edited` hears of each file written, and of commands, which may write any. `ran`, of each command that ran. */
-function writingTools({ workspace, shell }: Writer, edited: (path?: string) => void, ran: (command: string, exitCode: number) => void) {
+const RUN = 'Runs a shell command in the project root, without input.'
+const RUN_IN_COPY = 'Runs a shell command at the root of a temporary copy of the project, without input. The copy has none of your credentials.'
+
+/** `ran` hears of each command that ran. */
+function commandTool(shell: Shell, description: string, edited: () => void, ran: (command: string, exitCode: number) => void) {
+  return tool({
+    name: 'run_command',
+    description: `${description} A delicate one waits for the person, and a destructive one is blocked.`,
+    inputSchema: z.object({ command: z.string().min(1) }),
+    callback: async ({ command }) => {
+      const result = await shell.run(command)
+      if (!result.approved) {
+        if (result.blocked) return `Blocked, so it did not run: ${result.blocked}. Do not try it another way.`
+        return 'The person refused to run it. Do not ask for it again.'
+      }
+      edited()
+      ran(command, result.exitCode)
+      return `Exit code ${result.exitCode}\n${result.output}`
+    },
+  })
+}
+
+/** `edited` hears of each file written, and of commands, which may write any. */
+function editingTools(workspace: Workspace, edited: (path?: string) => void) {
   const path = z.string().describe('Path from the project root')
 
   const createFile = tool({
@@ -70,23 +92,7 @@ function writingTools({ workspace, shell }: Writer, edited: (path?: string) => v
     },
   })
 
-  const runCommand = tool({
-    name: 'run_command',
-    description: 'Runs a shell command in the project root, without input. A delicate one waits for the person, and a destructive one is blocked.',
-    inputSchema: z.object({ command: z.string().min(1) }),
-    callback: async ({ command }) => {
-      const result = await shell.run(command)
-      if (!result.approved) {
-        if (result.blocked) return `Blocked, so it did not run: ${result.blocked}. Do not try it another way.`
-        return 'The person refused to run it. Do not ask for it again.'
-      }
-      edited()
-      ran(command, result.exitCode)
-      return `Exit code ${result.exitCode}\n${result.output}`
-    },
-  })
-
-  return [createFile, editFiles, runCommand]
+  return [createFile, editFiles]
 }
 
 export function createTools(
@@ -170,6 +176,10 @@ export function createTools(
     },
   })
 
-  const writing = access === 'write' && writer ? writingTools(writer, edited, ran) : []
-  return [listFiles, searchCode, readFile, ...writing] as InvokableTool<never, string>[]
+  const acting = []
+  if (access === 'write' && writer?.workspace) {
+    acting.push(...editingTools(writer.workspace, edited), commandTool(writer.shell, RUN, edited, ran))
+  }
+  if (access === 'probe' && writer) acting.push(commandTool(writer.shell, RUN_IN_COPY, edited, ran))
+  return [listFiles, searchCode, readFile, ...acting] as InvokableTool<never, string>[]
 }

@@ -117,6 +117,16 @@ export const Review = z.object({
       severity: z.enum(['blocker', 'advisory']).describe('blocker: the change must not be accepted like this'),
     }),
   ),
+  tests: z
+    .array(
+      z.object({
+        path: z.string().min(1).describe('The test file you wrote, from the project root'),
+        command: z.string().min(1).describe('The command that runs only that file, from the project root'),
+        requirements: z.array(z.string()).describe('The ids of the requirements it covers'),
+      }),
+    )
+    .optional()
+    .describe('Only when you ran commands in a copy: your probes worth keeping as tests of the project'),
 })
 
 export type Review = z.infer<typeof Review>

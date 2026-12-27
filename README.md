@@ -148,13 +148,30 @@ xsidian resume budgets    # odd/tasks/budgets.md
 
 A change has a high risk when a mistake would be hard to detect, hard to undo, or reaches beyond the change: data, security, a contract others use, concurrency, delivery, or code no test covers. The list is the one of gentle-shell, so these do not count: saving new records, a development or test database that a seed or backup rebuilds, adding a flag, command or optional field, and a change to a contract that you asked for. Triage reports it. On a large change the planner marks each task (`Risk: item 2.` on its line); a risk of the header that no task marks applies to every task.
 
-After the checks, a new agent that can only read gets what was asked, the requirements, the risks, the check results and the diff. It does not get what the worker said about its own work. It gives a verdict per requirement and lists findings; the code decides:
+After the checks, a new agent gets what was asked, the requirements, the risks, the check results and the diff. It does not get what the worker said about its own work. It reads and runs commands in a [temporary copy](#the-copy-where-a-review-runs-things) of the project, where it tries the change with cases of its own and compares a failure with the project as it was before. It gives a verdict per requirement and lists findings; the code decides:
 
 - **approved:** every requirement met and nothing blocks.
 - **inconclusive:** something could not be checked, the diff was over 60,000 characters, or the reviewer failed. It never counts as approval: a large task is committed only if you say so. A small change shows it and exits as usual.
 - **rejected:** a requirement is not met or a finding blocks. If you agree, a worker gets one correction, the checks run again and only what blocked is reviewed again. If it stands, nothing is committed and xsidian exits with code 1.
 
 A finding about a file that does not exist does not block. xsidian offers no way to override a rejection: if you disagree, commit the change yourself and mark the task done in the document.
+
+### Its tests
+
+The reviewer proposes up to 5 test files, 20,000 characters in all. The program reads each file from the copy, not from the answer, and runs its command there; one that cannot run, or whose command sets a variable (it could choose which database the test empties), is left out.
+
+- **approved:** another worker adds the ones that passed, as new files, and the checks and those tests run again. Anything else changed meanwhile makes the review inconclusive. A test that fails in your project fails the change.
+- **rejected**, and you agree to the correction: the worker that corrects gets them all, and the ones it adds are run with the checks. If the check of the correction approves, the new ones it proposes and that passed are added as after an approval.
+- Otherwise they are only listed, as the change may be dropped.
+
+### The copy where a review runs things
+
+The program makes it, in a temporary folder, and removes it afterwards: `work` holds the change and `baseline` the commit before it. Files that may hold secrets are in neither. Installed dependencies (`node_modules`, `.venv`, `venv`, `vendor`) are linked, not copied. Its commands get a new `HOME` and temporary folder and none of your environment variables, so no AWS or database credentials; one that names your project is blocked, and what a command leaves running is stopped. The table in [Commands](#commands) applies: a delicate one asks you.
+
+- **The copy is not a sandbox.** A script can leave it, and a write through a link to a dependency reaches the installed one.
+- Without your `.env` files, what needs them does not start. An editable Python install still points to your project. Submodules are empty.
+- If your project changes during the review (an edit of yours counts), the change is not approved.
+- When the copy cannot be made, the reviewer only reads, and the report says why.
 
 ### The whole feature
 
@@ -183,7 +200,7 @@ It needs a clean tree. A review not made, because you stopped or it failed, is m
   "verify": ["npm test"],
   "format": "npx prettier --write --ignore-unknown",
   "exclude": [".agents", ".claude", ".engram", ".codegraph"],
-  "limits": { "triageTurns": 4, "exploreTurns": 15, "planTurns": 8, "workTurns": 40, "verifyTurns": 12 }
+  "limits": { "triageTurns": 4, "exploreTurns": 15, "planTurns": 8, "workTurns": 40, "verifyTurns": 12, "probeTurns": 20 }
 }
 ```
 
@@ -194,7 +211,7 @@ It needs a clean tree. A review not made, because you stopped or it failed, is m
 | `verify` | Commands that check a change. They run without asking, unless one is delicate | None: the worker proposes them on a small change, the planner on a large one |
 | `format` | A command that takes file names, run on the changed files before the checks | None: nothing is formatted |
 | `exclude` | Folders or files xsidian never reads. A name matches at any depth; a value with `/` is a path from the root. It replaces the default list | `.agents`, `.claude`, `.engram`, `.codegraph` |
-| `limits` | Maximum model turns per agent | `triageTurns` 4, `exploreTurns` 15, `planTurns` 8, `workTurns` 40, `verifyTurns` 12 |
+| `limits` | Maximum model turns per agent | `triageTurns` 4, `exploreTurns` 15, `planTurns` 8, `workTurns` 40, `verifyTurns` 12 (a review that only reads), `probeTurns` 20 (a review that runs things in its copy) |
 
 A terminal option wins over this file, which wins over the default. Never put credentials here.
 
@@ -206,6 +223,7 @@ A terminal option wins over this file, which wins over the default. Never put cr
 - A change edits files without asking, only on a clean Git tree. It cannot write outside the project, through links, in `.git/`, or in files that are sensitive, excluded, ignored by Git or `xsidian.config.json`.
 - **Most commands run without asking**, with your permissions, and can do anything you can, including reading your credentials or writing outside the project. Only what is listed in [Commands](#commands) asks or is blocked. The worker can edit the scripts and tests a check runs, and they run what was edited.
 - **The `verify` and `format` commands of a project run as soon as you ask for a change.** Do not use xsidian on a repository you do not trust.
+- A review of a risky change runs the project's code and commands the model writes, in a copy that is [not a sandbox](#the-copy-where-a-review-runs-things).
 - A large change commits on a branch other than the default one, without running Git hooks. xsidian never pushes.
 
 ## Roadmap
@@ -218,6 +236,7 @@ A terminal option wins over this file, which wins over the default. Never put cr
 - [x] **Phase 5:** small changes, the first useful version.
 - [x] **Phase 6:** large work: task document, commits and `resume`. Tried on a real project; gentle-shell can resume the document too.
 - [x] **Phase 7:** a separate verifier for high-risk changes. It caught a permission check removed on purpose, with the tests passing.
+- [x] **Probes:** the verifier runs its own cases in a temporary copy, and the project keeps its tests. In its trial, a review of a large feature used 19 of its 20 turns.
 
 Details in [PLAN-CLI.md](PLAN-CLI.md).
 

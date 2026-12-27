@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { AgentError } from '../src/core/errors.ts'
-import { recheck, verify, type VerifyInput } from '../src/core/phases/verify.ts'
+import { recheck, reviewChange, verify, type ProbeCopy, type Verifier, type VerifyInput } from '../src/core/phases/verify.ts'
 import { fakeProject } from './fake-project.ts'
 import { FAKE_TOKENS, fakeRunner } from './fake-runner.ts'
 
@@ -164,4 +164,163 @@ test('the limit of the diff can be raised, and past it nothing is approved', asy
   const cut = run({ requirements: all, findings: [] }, { diff: `${'x'.repeat(100_000)}END`, maxDiff: 100_000 })
   expect((await cut.result).verdict).toMatchObject({ status: 'inconclusive', cut: true })
   expect(cut.fake.requests[0]?.prompt).not.toContain('END')
+})
+
+const probe = { path: 'test/owner.test.ts', command: 'bun test test/owner.test.ts', requirements: ['S2'] }
+const reply = { requirements: all, findings: [], tests: [probe] }
+
+/** A copy where each command ends as `exits` says, and the others are refused. `files` are the ones found in it. */
+function copying({
+  answer = reply as unknown,
+  exits = { [probe.command]: 1 } as Record<string, number>,
+  files = { [probe.path]: 'TEST' } as Record<string, string>,
+} = {}) {
+  const inCopy = fakeRunner(answer)
+  const closed: number[] = []
+  const froms: (string | undefined)[] = []
+  const ran: string[] = []
+  const copy: ProbeCopy = {
+    runner: inCopy.runner,
+    folder: '/tmp/probe',
+    work: '/tmp/probe/work',
+    baseline: '/tmp/probe/baseline',
+    read: async (path) => files[path],
+    run: async (command) => (ran.push(command), exits[command]),
+    close: async () => void closed.push(1),
+  }
+  const reading = fakeRunner(answer)
+  const verifier: Verifier = { runner: reading.runner, maxTurns: 12, probeTurns: 20, probing: async (from) => (froms.push(from), copy) }
+  return { verifier, inCopy, reading, closed, froms, ran }
+}
+
+/** A tree whose changes go through the given states, one each time it is looked at. */
+function tree(...states: Record<string, string>[]) {
+  let looked = 0
+  let current = states[0] ?? {}
+  return {
+    changes: async () => {
+      current = states[Math.min(looked++, states.length - 1)] ?? {}
+      return Object.keys(current)
+    },
+    diff: async (except: string[] = []) =>
+      Object.entries(current)
+        .filter(([file]) => !except.includes(file))
+        .map(([file, content]) => `${file}:${content};`)
+        .join(''),
+  }
+}
+
+const review = (fake: ReturnType<typeof copying>, workspace = tree({ 'src/a.ts': 'x' }), from?: string) =>
+  reviewChange(fake.verifier, fakeProject(['src/a.ts']), workspace, input, { from })
+
+test('in a copy the reviewer may run commands, and is told where the project was before', async () => {
+  const fake = copying()
+
+  const { verdict } = await review(fake, undefined, 'abc123')
+
+  const [request] = fake.inCopy.requests
+  expect(request).toMatchObject({ access: 'probe', maxTurns: 20 })
+  expect(request?.instructions).toContain('18 turns')
+  expect(request?.instructions).toContain('straight into a test file')
+  expect(request?.instructions).toContain('nothing outside this folder')
+  expect(request?.instructions).toContain('sets no variables')
+  expect(request?.prompt).toContain('/tmp/probe/baseline')
+  expect(request?.instructions).toContain('temporary copy')
+  expect(request?.instructions).not.toContain('You change nothing')
+  expect([fake.froms, fake.closed, fake.reading.requests.length]).toEqual([['abc123'], [1], 0])
+  expect(verdict.unprobed).toBeUndefined()
+})
+
+test('the program runs each test it proposes in the copy, and reads it from there', async () => {
+  const fake = copying()
+
+  const { verdict } = await review(fake)
+
+  expect(fake.ran).toEqual([probe.command])
+  expect(verdict.tests).toEqual([{ ...probe, content: 'TEST', passed: false }])
+  expect(verdict.testsLeft).toBeUndefined()
+})
+
+/** A proposed command that would run, so only the program can refuse it. */
+const commanded = (command: string) => ({ answer: { ...reply, tests: [{ ...probe, command }] }, exits: { [command]: 0 } })
+
+test.each([
+  ['its command does not run', { exits: {} }],
+  ['its command cannot start', { exits: { [probe.command]: 127 } }],
+  ['its file is not in the copy', { files: {} }],
+  ['its command only works in the copy', { answer: { ...reply, tests: [{ ...probe, command: 'cd /tmp/probe/work && bun test x' }] } }],
+  ['its command sets a variable', commanded('DATABASE_URL=postgres://u:p@localhost/db_test bun test x')],
+  ['its command sets a variable further on', commanded('cd api && env PORT=1 bun test x')],
+])('a test is left out when %s', async (_, options) => {
+  const { verdict } = await review(copying(options))
+
+  expect(verdict.tests).toBeUndefined()
+  expect(verdict.testsLeft).toEqual(['test/owner.test.ts'])
+})
+
+test('only 5 tests of 20,000 characters in all are run and kept', async () => {
+  const many = Array.from({ length: 7 }, (_, index) => ({ path: `t${index}.ts`, command: `run ${index}`, requirements: [] }))
+  const fake = copying({
+    answer: { ...reply, tests: many },
+    exits: Object.fromEntries(many.map(({ command }, index) => [command, index === 0 ? 0 : 1])),
+    files: Object.fromEntries(many.map(({ path }, index) => [path, index === 1 ? 'x'.repeat(20_000) : 'x'])),
+  })
+
+  const { verdict } = await review(fake)
+
+  expect(verdict.tests?.map((one) => one.path)).toEqual(['t0.ts', 't2.ts', 't3.ts', 't4.ts', 't5.ts'])
+  expect(verdict.tests?.map((one) => one.passed)).toEqual([true, false, false, false, false])
+  expect(verdict.testsLeft).toEqual(['t1.ts', 't6.ts'])
+  expect(fake.ran).toHaveLength(5)
+})
+
+test('without a copy the review only reads, and says why', async () => {
+  const fake = copying()
+  fake.verifier.probing = async () => {
+    throw new Error('no space')
+  }
+
+  const { verdict } = await review(fake)
+
+  expect(fake.reading.requests[0]).toMatchObject({ access: 'read', maxTurns: 12 })
+  expect(verdict).toMatchObject({ status: 'approved', unprobed: 'no space' })
+  expect(verdict.tests).toBeUndefined()
+})
+
+test('a change to the real project during the review makes it inconclusive and names the files', async () => {
+  const fake = copying()
+
+  const { verdict } = await review(fake, tree({ 'src/a.ts': 'x' }, { 'src/a.ts': 'y', 'leak.txt': 'z' }))
+
+  expect(verdict.status).toBe('inconclusive')
+  expect(verdict.moved).toEqual(['leak.txt', 'src/a.ts'])
+})
+
+test('the copy is closed when the reviewer fails', async () => {
+  const fake = copying()
+  fake.verifier.probing = async () => ({
+    runner: {
+      run: async () => {
+        throw new Error('boom')
+      },
+    },
+    folder: '/tmp/probe',
+    work: '/tmp/probe/work',
+    baseline: '/tmp/probe/baseline',
+    read: async () => undefined,
+    run: async () => undefined,
+    close: async () => void fake.closed.push(1),
+  })
+
+  await expect(review(fake)).rejects.toThrow('boom')
+  expect(fake.closed).toEqual([1])
+})
+
+test('after a correction the tests of the first review are still known', async () => {
+  const first = (await review(copying({ answer: { ...reply, requirements: [met('S1'), { ...met('S2'), verdict: 'unmet' }] } }))).verdict
+
+  const { verdict } = await recheck(fakeRunner({ requirements: [met('S2')], findings: [] }).runner, fakeProject(['src/a.ts']), input, first, 12)
+
+  expect(verdict.status).toBe('approved')
+  expect(verdict.tests).toEqual(first.tests)
 })

@@ -1,16 +1,28 @@
-// A separate agent with a clean context checks a risky change. It only reads; the code decides what its report means.
+// A separate agent with a clean context checks a risky change: in a temporary copy, where it may run commands, or
+// else only reading. The code decides what its report means.
 import { addTokens, toolTurns, type AgentRunner, type Tokens } from '../agent-runner.ts'
 import { AgentError } from '../errors.ts'
-import type { Project } from '../project.ts'
+import type { Project, Workspace } from '../project.ts'
 import { HIGH_RISKS, Review } from '../schemas.ts'
-import type { Check } from './checks.ts'
+import { NOT_STARTED, type Check } from './checks.ts'
 
 /** The part of the diff sent in the first message. With more, the verifier cannot see what was removed past it. */
 const MAX_DIFF = 60_000
 const READ_BUDGET = 60_000
+const MAX_TESTS = 5
+/** Of all the tests together: they are sent to the worker that adds them. */
+const MAX_TEST_TEXT = 20_000
 
-function instructions(maxTurns: number): string {
-  return `You check a change that another agent made to a project. A mistake in it would be hard to detect, hard to undo, or reaches beyond the change. You change nothing.
+const CANNOT_RUN = 'You change nothing.'
+const PROBING = `You work in a temporary copy of the project, where you may run commands. Nothing there reaches the project. You report, you do not fix: leave the files of the change as they are.
+Probe the change with cases of your own, taken from what was asked and not from the code or its tests, which can lock a bug in: the examples given, the boundaries (empty, zero, duplicate, malformed, out of range), the exact error messages, and stored data left as it was after a rejected operation. Run them with the tools of the project. Do not run its checks again: their results are given.
+Before you call a failure a blocker, run the same case on the project as it was before the change, in the folder given. What already failed there, and was not asked to change, is advisory.
+Do not install anything or use the network. What cannot run here, judge by reading. In each reason, say whether you ran it or only read the code.
+Write each probe straight into a test file of the project, new and in the style of its tests, with a command such as a heredoc: not a throwaway script, and nothing outside this folder. Keep the file after running it.
+tests: your probes worth keeping as tests of the project, at most ${MAX_TESTS}. Give the path of each and the command that runs only that file from the project root. It sets no variables: the program runs it here and in the project, each with its own.`
+
+function instructions(maxTurns: number, probing: boolean): string {
+  return `You check a change that another agent made to a project. A mistake in it would be hard to detect, hard to undo, or reaches beyond the change. ${probing ? PROBING : CANNOT_RUN}
 You can use the tools for ${toolTurns(maxTurns)} turns at most. The diff shows what changed; the files show it as it is now. Read what you need to judge it, and ask for several files or searches in the same turn.
 
 The high-risk list:
@@ -42,6 +54,42 @@ export interface VerifyInput {
   maxDiff?: number
 }
 
+/** A temporary copy of the project, where a reviewer may run commands. */
+export interface ProbeCopy {
+  runner: AgentRunner
+  /** The temporary folder that holds it all. */
+  folder: string
+  /** Where the change is. */
+  work: string
+  /** Where the project as it was before the change is. */
+  baseline: string
+  /** A text file of `work`, or undefined when there is none. */
+  read(path: string): Promise<string | undefined>
+  /** Runs a command in `work`. The exit code, or undefined when it did not run. */
+  run(command: string): Promise<number | undefined>
+  close(): Promise<void>
+}
+
+export interface Verifier {
+  /** Reads only, for when there is no copy. */
+  runner: AgentRunner
+  maxTurns: number
+  /** The limit in a copy, where running things takes turns too. `maxTurns` when not given. */
+  probeTurns?: number
+  /** `from`: the commit the change is compared with, when it is not the current one. */
+  probing?(from?: string): Promise<ProbeCopy>
+}
+
+/** A test the reviewer wrote in the copy, which the program ran there. */
+export interface ProbeTest {
+  path: string
+  command: string
+  requirements: string[]
+  content: string
+  /** Whether it passed on the change. */
+  passed: boolean
+}
+
 export type CheckedRequirement = Requirement & Omit<Review['requirements'][number], 'id'>
 export type CheckedFinding = Review['findings'][number] & { exists: boolean }
 
@@ -53,6 +101,15 @@ export interface Verdict {
   cut?: boolean
   /** Why the verifier itself failed. */
   error?: string
+  tests?: ProbeTest[]
+  /** Tests it proposed that cannot be used. */
+  testsLeft?: string[]
+  /** The test files written to the project. */
+  added?: string[]
+  /** Why nothing could be run, so the change was only read. */
+  unprobed?: string
+  /** Files of the project that changed while it was reviewed. */
+  moved?: string[]
 }
 
 export interface Verification {
@@ -113,24 +170,64 @@ function located(project: Project, files: string[], findings: Review['findings']
   )
 }
 
+/**
+ * The tests proposed that can be run in the project. The program runs each one in the copy: a model writes and
+ * runs a file in one command, so what it says it ran cannot be checked. A command that sets a variable is left
+ * out: it would choose, say, which database the test empties.
+ */
+async function probed(copy: ProbeCopy, reported: Review['tests']): Promise<Pick<Verdict, 'tests' | 'testsLeft'>> {
+  const tests: ProbeTest[] = []
+  const left: string[] = []
+  let length = 0
+
+  for (const one of reported ?? []) {
+    const path = one.path.replace(/^(\.\/)+/, '')
+    const command = one.command.trim()
+    const content = await copy.read(path)
+    const onlyHere = command.includes(copy.folder) || command.includes('../baseline')
+    const sets = command.split(/[\s;&|()]+/).some((word) => /^[A-Za-z_]\w*=/.test(word))
+    const fits = tests.length < MAX_TESTS && length + (content?.length ?? 0) <= MAX_TEST_TEXT
+
+    const exitCode =
+      content === undefined || onlyHere || sets || !fits || tests.some((test) => test.path === path) ? undefined : await copy.run(command)
+    if (content === undefined || exitCode === undefined || NOT_STARTED.has(exitCode)) {
+      left.push(path)
+      continue
+    }
+    length += content.length
+    tests.push({ path, command, requirements: one.requirements, content, passed: exitCode === 0 })
+  }
+
+  return { ...(tests.length > 0 ? { tests } : {}), ...(left.length > 0 ? { testsLeft: left } : {}) }
+}
+
 /** A failed verifier gives a verdict too: it never counts as an approval. */
-export async function verify(runner: AgentRunner, project: Project, input: VerifyInput, maxTurns: number): Promise<Verification> {
+export async function verify(
+  runner: AgentRunner,
+  project: Project,
+  input: VerifyInput,
+  maxTurns: number,
+  copy?: ProbeCopy,
+): Promise<Verification> {
   const cut = input.diff.length > (input.maxDiff ?? MAX_DIFF)
   const marked = cut ? { cut } : {}
 
   try {
+    const where = copy && `The folder you are in, ${copy.work}, has the change. The project as it was before it is in ${copy.baseline}.`
     const { data, tokens, turns, tools, ms } = await runner.run({
-      instructions: instructions(maxTurns),
-      prompt: brief(input),
+      instructions: instructions(maxTurns, Boolean(copy)),
+      prompt: [brief(input), where].filter(Boolean).join('\n\n'),
       schema: Review,
-      access: 'read',
+      access: copy ? 'probe' : 'read',
       maxTurns,
       readBudget: READ_BUDGET,
     })
     const requirements = judged(input.requirements, data.requirements)
     const findings = await located(project, input.files, data.findings)
 
-    return { verdict: { status: decide(requirements, findings, cut), requirements, findings, ...marked }, tokens, turns, tools, ms }
+    const tests = copy ? await probed(copy, data.tests) : {}
+
+    return { verdict: { status: decide(requirements, findings, cut), requirements, findings, ...marked, ...tests }, tokens, turns, tools, ms }
   } catch (error) {
     if (!(error instanceof AgentError)) throw error
     const requirements = judged(input.requirements, [])
@@ -147,6 +244,7 @@ export async function recheck(
   input: VerifyInput,
   first: Verdict,
   maxTurns: number,
+  copy?: ProbeCopy,
 ): Promise<Verification> {
   const unmet = first.requirements.filter((one) => one.verdict === 'unmet')
   const problems = first.findings.filter(blocks).map((finding, index) => ({
@@ -160,6 +258,7 @@ export async function recheck(
     project,
     { ...input, requirements: [...unmet, ...problems].map(({ id, text }) => ({ id, text })) },
     maxTurns,
+    copy,
   )
   const second = again.verdict
   const verdictOf = (id: string) => second.requirements.find((one) => one.id === id)!
@@ -171,5 +270,60 @@ export async function recheck(
   const confirmed = requirements.every((one) => !unmet.some(({ id }) => id === one.id) || one.verdict === 'met')
   const status = standing.length === 0 && confirmed ? decide(requirements, findings, Boolean(second.cut)) : 'rejected'
 
-  return { ...again, verdict: { ...second, status, requirements, findings } }
+  // The correction was given the first tests, so they stay listed whatever this check proposes.
+  const earlier = first.tests ?? []
+  const tests = [...earlier, ...(second.tests ?? []).filter((one) => !earlier.some(({ path }) => path === one.path))]
+
+  return { ...again, verdict: { ...second, status, requirements, findings, ...(tests.length > 0 ? { tests } : {}) } }
+}
+
+type Tree = Pick<Workspace, 'changes' | 'diff'>
+
+/** What each changed file holds, as seen in its own part of the diff. */
+export async function snapshot(workspace: Tree): Promise<Map<string, string>> {
+  const files = await workspace.changes()
+  const parts = await Promise.all(files.map((file) => workspace.diff(files.filter((other) => other !== file))))
+  return new Map(files.map((file, index) => [file, parts[index]!]))
+}
+
+export const differences = (before: Map<string, string>, after: Map<string, string>) =>
+  [...new Set([...before.keys(), ...after.keys()])].filter((file) => before.get(file) !== after.get(file)).sort()
+
+/**
+ * Reviews a change, or the correction of what blocked it, in a copy of the project when one can be made. The copy
+ * is not a sandbox, so what changed in the project meanwhile keeps the change from being approved.
+ */
+export async function reviewChange(
+  verifier: Verifier,
+  project: Project,
+  workspace: Tree,
+  input: VerifyInput,
+  { from, first }: { from?: string; first?: Verdict } = {},
+): Promise<Verification> {
+  let copy: ProbeCopy | undefined
+  let unprobed: string | undefined
+  try {
+    copy = await verifier.probing?.(from)
+  } catch (error) {
+    unprobed = error instanceof Error ? error.message : String(error)
+  }
+
+  try {
+    const before = copy && (await snapshot(workspace))
+    const runner = copy?.runner ?? verifier.runner
+    const maxTurns = (copy && verifier.probeTurns) || verifier.maxTurns
+    const result = first
+      ? await recheck(runner, project, input, first, maxTurns, copy)
+      : await verify(runner, project, input, maxTurns, copy)
+
+    const moved = before ? differences(before, await snapshot(workspace)) : []
+    const verdict: Verdict = {
+      ...result.verdict,
+      ...(unprobed ? { unprobed } : {}),
+      ...(moved.length > 0 ? { moved, ...(result.verdict.status === 'approved' ? { status: 'inconclusive' } : {}) } : {}),
+    }
+    return { ...result, verdict }
+  } finally {
+    await copy?.close()
+  }
 }

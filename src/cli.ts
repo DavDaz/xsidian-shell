@@ -8,6 +8,7 @@ import { GitProject } from './adapters/git-project.ts'
 import { GitWorkspace } from './adapters/git-workspace.ts'
 import { createMeter } from './adapters/pricing.ts'
 import { formatBaseline, formatCall, formatCommit, formatError, formatFinal, formatHeader, formatLarge, formatReport, formatStep, formatTask, formatTokens, visible } from './adapters/report.ts'
+import { openProbe } from './adapters/probe.ts'
 import { createStrandsRunner, logWarningsTo } from './adapters/strands/agent.ts'
 import { createShell } from './adapters/shell.ts'
 import { TaskDocuments } from './adapters/task-documents.ts'
@@ -18,6 +19,7 @@ import { runSession } from './adapters/tui/session.ts'
 import { commitSmall } from './core/commit.ts'
 import { runDoctor } from './core/doctor.ts'
 import { runFlow } from './core/flow.ts'
+import type { Project, Shell } from './core/project.ts'
 import { resumeLarge, startLarge, type LargeResult } from './core/large.ts'
 import pkg from '../package.json'
 
@@ -44,9 +46,10 @@ each, on a new branch when you are on the default one. Commit hooks are not run.
 When the last task of a feature with a risk is done, a separate agent reviews all it
 changed against every requirement, and what it blocks gets one correction, if you
 agree, in a commit of its own.
-A change with a high risk is also checked by a separate agent that only reads. What
-it blocks gets one correction, if you agree; a change still blocked is never
-committed by xsidian.
+A change with a high risk is also checked by a separate agent, which runs its own
+probes in a temporary copy of the project. What it blocks gets one correction, if
+you agree; a change still blocked is never committed by xsidian. The tests it wrote
+are added to the project by the worker.
 resume continues the feature of the current branch, and can take the changes a
 task left uncommitted. xsidian never pushes.
 What it explored is saved in .xsidian/.
@@ -83,10 +86,23 @@ async function openRun(flags: ModelFlags, { print, prompts, interactive }: Front
   const worker = createStrandsRunner(resolveModel(config, flags, 'work'), project, undefined, { workspace, shell }, (call) =>
     print(formatCall(call)),
   )
-  const reviewer = createStrandsRunner(resolveModel(config, flags, 'verify'), project, undefined, undefined, (call) =>
-    print(formatCall(call)),
-  )
-  const verifier = { runner: reviewer, maxTurns: config.limits.verifyTurns }
+  const reviewer = (read: Project, shell?: Shell) =>
+    createStrandsRunner(resolveModel(config, flags, 'verify'), read, undefined, shell && { shell }, (call) => print(formatCall(call)))
+  const onBlocked = (command: string, reason: string) => print(`\nBlocked, not run (${reason}): ${visible(command)}`)
+  const verifier = {
+    runner: reviewer(project),
+    maxTurns: config.limits.verifyTurns,
+    probeTurns: config.limits.probeTurns,
+    probing: (from?: string) =>
+      openProbe(project.root, {
+        from,
+        loadExclusions,
+        approve: (root) => createApprove(root, interactive, prompts),
+        onBlocked,
+        onRun: (command) => print(`\nRunning in the copy: ${visible(command)}`),
+        runner: reviewer,
+      }),
+  }
   const correct = createCorrect(interactive, prompts, print)
   const meter = createMeter((phase) => resolveModel(config, flags, phase).model)
   const onStep = (step: Parameters<typeof formatStep>[0]) => print(formatStep(step, meter.add(step.name, step.tokens)))

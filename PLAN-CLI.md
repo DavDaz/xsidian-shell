@@ -530,7 +530,7 @@ gentle-shell closes a feature with a verdict for every `S#` and a report of the 
 - The state is still the document: it is reviewed when the last of its task and `final review` log entries is a review, so a task done later asks for another.
 - `resume` without a name picks a feature that only waits for its review when it names the current branch and no other has pending tasks.
 
-Limits: the verifier only reads (D); a merge of the default branch in the middle of the feature goes into the diff; a document added after its code, by another tool, leaves part of the feature out, and the log says from which commit it was reviewed; a feature of one risky task is reviewed twice; documents finished before this change are reviewed by the next `resume` on their branch.
+Limits: the verifier only reads (D, closed below); a merge of the default branch in the middle of the feature goes into the diff; a document added after its code, by another tool, leaves part of the feature out, and the log says from which commit it was reviewed; a feature of one risky task is reviewed twice; documents finished before this change are reviewed by the next `resume` on their branch.
 
 Trial (2026-12-27, Ergo, `resume` on two copies of the finished `checks-large`, `~/Work/xsidian-compare/final-review-*`, logs in `xsidian-compare-eval/logs/`, about 0.49 USD). Both lost the L3 log entry and the two 280-emoji tests, and got `note: null` in the stale e2e expectations so the six checks passed. Only one got the fault back, code points counted as `note.length` in both repositories. Diffs of about 80,000 characters, so the old limit would have approved neither.
 
@@ -544,19 +544,59 @@ Trial (2026-12-27, Ergo, `resume` on two copies of the finished `checks-large`, 
 - After a correction, the requirements that were already met keep the reason of the first review, which still speaks of the fault.
 - Not tried with a real model: reaching the review at the end of the tasks, without `resume`.
 
+### A verifier that runs probes (2026-12-27, branch `feat/verifier-probes`)
+
+Gap D. The verifier of gentle-shell runs the examples of the specs and probes of its own in a scratch copy, compares with the baseline commit and gives the probes back as tests. xsidian only read.
+
+- The program makes the copy (`adapters/scratch.ts`, `adapters/probe.ts`): two shared clones with no remote, `work` with what is not committed and `baseline` at the commit compared with. Sensitive files are removed and hidden from its status, dependency folders linked. Agents still cannot run `git worktree` or a changing Git command.
+- A new access, `probe`: the reading tools and `run_command`, no editing tools. Its shell has a clean environment, blocks a command that names the real project and kills what a command leaves running.
+- The code reads each test from the copy, and the program runs its command there. `Review.tests` has no content.
+- Decided by David: every probe worth keeping becomes a test of the project, the passing ones too, added by the worker, as in gentle-shell. After an approval that is one more worker, and only new files; after a rejection the correction gets them.
+- It comes after the review, so the code compares each changed file before and after: anything else written takes the approval away. The same is done for the review itself.
+- Different from gentle-shell, approved by David with the plan: without a copy the change is reviewed by reading, not left unverified; a requirement that could not be run can count as met by reading, and its reason says so; nothing is added on an inconclusive review.
+
+Limits: the copy is not a sandbox, and a write through a dependency link reaches the installed one; `baseline` uses the dependencies installed for the change; no `.env`, submodules empty, editable Python installs point to the real project; a sensitive file that is not a secret, such as an `.npmrc` with settings, is missing from the copy; the turn limit is measured in the trial below.
+
+Without a model, on a copy of `final-review-fault` (2026-12-27): the copy took 134 ms and 22 MB, the 641 API tests and `svelte-check` passed in it, and the project was unchanged. Trial (2026-12-27, Ergo, about 0.87 USD in all; `~/Work/xsidian-compare/probes-*`, script `xsidian-compare-eval/run-probes.sh`, logs in `xsidian-compare-eval/logs/`).
+
+| Case | Result | Turns of 12 | USD | Tests added |
+|---|---|---|---|---|
+| Small, fault, first build | approved twice, missed | 3, 5 | 0.041 | none: both proposed, both lost |
+| Small, fault | approved twice, missed | 3, 3 | 0.048 | 1 |
+| Small, without fault | approved twice | 6, 4 | 0.080 | 2 |
+| Final review, fault | rejected, one correction, approved | 11, 6 | 0.456 | none proposed |
+| Final review, without fault | **inconclusive: no verdict at all** | 12 | 0.244 | none |
+
+- A test was taken only if its command had run exactly as reported. The model writes and runs a file in one command, so every test was lost. The program now runs each one itself.
+- The fault of the final review is the code points one of C. It was found and reproduced by running it. Reading only, the same case cost 0.226 USD and 4 turns, and its control was approved (0.266 USD, 5 turns).
+- **12 turns are not enough for a feature when the reviewer runs things**: it took 11 and all 12, on throwaway scripts, and proposed no test. David raised it to 20 for a review with a copy (`probeTurns`); see the second round.
+- The small fault (`note.length` where the spec says 280 characters) was a bad trial: nothing else in that repository counts code points, so it can be defended. One of 6 reviews tried an emoji.
+- It wrote a script to `/tmp`, outside the copy, and left it there.
+- A feature of one task is reviewed twice, and each review may add its own test file.
+
+Second round (2026-12-27, about 0.84 USD), with `probeTurns` 20 and the reviewer told to write each probe straight into a test file of the copy:
+
+| Case | Result | Turns of 20 | USD | Tests |
+|---|---|---|---|---|
+| Final review, fault | rejected, corrected, **blocked by an added test** | 19 | 0.513 | 2 proposed, both added |
+| Final review, without fault | approved | 19 | 0.331 | 1 proposed, never written |
+
+- It found the planted fault and a second real one: `MaxLength` of class-validator does not count variation selectors, so 400 code points pass the API and fail the database. The control has it too: its review rated it advisory, so it was not a case without fault.
+- One command of a test was `DATABASE_URL=postgresql://... pnpm test:e2e`, with the credentials the project documents. The program ran it in the copy and in the project, without asking. Nothing listened there; that harness drops the schema of the database it is given. **A command that sets a variable is now left out.**
+- The correction was right and both added tests passed by hand with the project's database (4 and 2). Only that command failed. Not run again with the fix.
+- 20 turns are still tight: the control spent its 18 tool turns reading and then proposed a test it had not written. The limit was left at 20.
+
+The fault case once more with the last fix (2026-12-27, 0.603 USD): rejected (19 turns), corrected, the reviewer's test added and seen failing first, approved (13 turns) and committed. Every check passed.
+
+- No command of this run set a variable, so the new rule was not exercised: only its tests cover it.
+- The variation selector fault was not found this time, so the feature was committed with it. One run in three blocked it.
+- A test of the second review was listed and not added: after a correction there was no other worker, as the plan said. David asked for them too: when the check of a correction approves, another worker adds its new tests that passed, and in a final review they are committed with the correction. Not tried with a real model.
+
 ## Pending: gaps against gentle-shell
 
-Reviewed on 2026-12-26 and 2026-12-27 against gentle-shell 5.4.0, installed in `~/.local/lib/node_modules/gentle-pi/`. The aim is to follow its way of working; a difference needs a reason David agreed to. Done: which commands ask, test first, statuses (A), the risk list (B) and the final review (C). Left: D below.
+Reviewed on 2026-12-26 and 2026-12-27 against gentle-shell 5.4.0, installed in `~/.local/lib/node_modules/gentle-pi/`. The aim is to follow its way of working; a difference needs a reason David agreed to. Done: which commands ask, test first, statuses (A), the risk list (B), the final review (C) and the probes (D).
 
-**How to work each one:** one at a time, on its own branch, with a plan David approves first. Test first. `bun check` and `bun run build`. Update `README.md` and add a dated section here. Commit, merge and push only when asked. A trial with the real model spends tokens, so it needs David's approval (see "Trials" below).
-
-### D. The verifier only reads
-
-- **gentle-shell** (same file): it runs the examples of the specs and its own probes (boundaries, errors, stored data unchanged after a rejected command, output as before), only in a scratch copy, compares with the baseline commit, and gives the probes back as regression tests for the writer.
-- **xsidian:** `core/phases/verify.ts` runs with `access: 'read'`.
-- **To design:** the program, not the agent, makes the scratch copy (`git worktree` and a changing Git command are blocked to agents) and links dependencies; a `Shell` rooted there; a new access level with `run_command` and no editing; a command can still reach the real tree by an absolute path, as `command-policy.ts` is not a sandbox; turns and cost of the verifier.
-- **Decide:** whether the probes become tests of the project, and who adds them.
-- **Verify:** plant a fault that tests miss, as in phase 7, and see the probe catch it.
+**How to work a new one:** on its own branch, with a plan David approves first. Test first. `bun check` and `bun run build`. Update `README.md` and add a dated section here. Commit, merge and push only when asked. A trial with the real model spends tokens, so it needs David's approval (see "Trials" below).
 
 ### Smaller differences, not scheduled
 
@@ -627,7 +667,7 @@ src/
     task-document.ts  writes and reads odd/tasks/<feature>.md
     route.ts          triage data to route
     context.ts        project notes and file outline for the prompts
-    phases/           one function per step: triage, explore, plan, work, verify
+    phases/           one function per step: triage, explore, plan, work, verify, final
   adapters/           everything that touches the outside world
     strands/          agent.ts, tools.ts
     git-project.ts    GitProject class: Git, disk and safety
@@ -636,6 +676,8 @@ src/
     task-documents.ts reads and writes odd/tasks/
     command-policy.ts which commands run, ask or are blocked
     shell.ts          the only module that runs commands
+    scratch.ts        the temporary copy where a review runs things
+    probe.ts          what a reviewer is given to work on that copy
     config.ts         reads and validates xsidian.config.json
     arguments.ts      reads the command line
     report.ts         formats the output
@@ -685,7 +727,7 @@ Not used for now: Abstract Factory, Builder, Prototype and Singleton.
   "verify": ["npm test"],
   "format": "npx prettier --write --ignore-unknown",
   "exclude": [".agents", ".claude", ".engram", ".codegraph"],
-  "limits": { "triageTurns": 4, "exploreTurns": 15, "planTurns": 8, "workTurns": 40, "verifyTurns": 12 }
+  "limits": { "triageTurns": 4, "exploreTurns": 15, "planTurns": 8, "workTurns": 40, "verifyTurns": 12, "probeTurns": 20 }
 }
 ```
 
