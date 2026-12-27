@@ -1,5 +1,6 @@
 import type { Tokens, ToolCall } from '../core/agent-runner.ts'
 import type { Committed } from '../core/commit.ts'
+import { AgentError, XsidianError } from '../core/errors.ts'
 import type { FlowResult, Step } from '../core/flow.ts'
 import type { LargeResult } from '../core/large.ts'
 import type { Exploration } from '../core/phases/explore.ts'
@@ -45,6 +46,21 @@ export function formatStep({ name, tokens, turns, tools, ms }: Step, cost?: numb
 export function formatSpent({ tokens, turns, tools, ms }: { tokens: Tokens; turns: number; tools?: Record<string, number>; ms?: number }): string {
   const taken = turns > 0 ? `, turns: ${turns}` : ''
   return `Spent by the failed step: ${formatTokens(tokens)}${taken}${usedTools(tools)}${took(ms)}`
+}
+
+/** An error as the person reads it: its message, and what a failed model run had spent. */
+export function formatError(error: unknown): string {
+  if (error instanceof AgentError) return `${error.message}\n${formatSpent(error)}`
+  if (error instanceof XsidianError) return error.message
+  const { name, message } = error instanceof Error ? error : new Error(String(error))
+  return `Error (${name}): ${message}`
+}
+
+/** The first lines of the screen. */
+export function formatHeader(version: string, root: string, home: string, models: string[]): string {
+  const where = root === home || root.startsWith(`${home}/`) ? `~${root.slice(home.length)}` : root
+  const used = [...new Set(models)].map(clean).join(', ')
+  return `xsidian ${version} · ${clean(where)} · ${used}\nEach message is a separate request. /help shows the commands.`
 }
 
 /** The files of a call that edits several places. */

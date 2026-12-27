@@ -1,0 +1,57 @@
+// The questions of a run, asked on the screen. They take and give what clack's do, so `terminal.ts` works with either.
+import { CANCEL_SYMBOL, isCancel, type confirm, type select, type text } from '@clack/prompts'
+import { Editor, Text, type Component, type EditorTheme, type TUI } from '@earendil-works/pi-tui'
+import { cleanLines } from '../report.ts'
+import type { Front } from '../terminal.ts'
+import { createChoice } from './choice.ts'
+
+/** What a question puts under its message, and which part takes the keys. */
+export interface Open {
+  parts: Component[]
+  focus: Component
+}
+
+/**
+ * Shows a question until it is answered. `shown` is the answer as it stays in the history.
+ * Gives the cancel symbol when the person cancels.
+ */
+export type Hold = <T>(message: string, open: (answer: (value: T, shown: string) => void) => Open) => Promise<T | typeof CANCEL_SYMBOL>
+
+export function createPrompts(tui: TUI, theme: EditorTheme, hold: Hold): Front['prompts'] {
+  const selectOne = <Value>({ message, options, initialValue }: Parameters<typeof select<Value>>[0]) => {
+    const items = options.map(({ value, label, hint }) => ({ label: label ?? String(value), hint }))
+    const initial = Math.max(0, options.findIndex((option) => option.value === initialValue))
+
+    return hold<Value>(message, (answer) => {
+      const choice = createChoice(items, initial, (index) => answer(options[index]!.value, items[index]!.label))
+      return { parts: [choice], focus: choice }
+    })
+  }
+
+  const yesOrNo = ({ message, initialValue = true }: Parameters<typeof confirm>[0]) =>
+    selectOne<boolean>({
+      message,
+      options: [
+        { value: true, label: 'Yes' },
+        { value: false, label: 'No' },
+      ],
+      initialValue,
+    })
+
+  const write = ({ message, initialValue = '', validate }: Parameters<typeof text>[0]) =>
+    hold<string>(message, (answer) => {
+      const editor = new Editor(tui, theme)
+      const problem = new Text('', 0, 0)
+      editor.setText(cleanLines(initialValue))
+      editor.onSubmit = (value) => {
+        const wrong = typeof validate === 'function' ? validate(value) : undefined
+        if (!wrong) return answer(value, value)
+        // Submitting empties the editor, and what was typed should not be lost.
+        editor.setText(value)
+        problem.setText(cleanLines(String(wrong instanceof Error ? wrong.message : wrong)))
+      }
+      return { parts: [editor, problem], focus: editor }
+    })
+
+  return { select: selectOne, confirm: yesOrNo, text: write, isCancel } as Front['prompts']
+}

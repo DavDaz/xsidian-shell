@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
-import { formatBaseline, formatCall, formatCommit, formatLarge, formatReport, formatSpent, formatStep, formatTask, formatTokens } from '../src/adapters/report.ts'
+import { formatBaseline, formatCall, formatCommit, formatError, formatHeader, formatLarge, formatReport, formatSpent, formatStep, formatTask, formatTokens } from '../src/adapters/report.ts'
+import { AgentError, XsidianError } from '../src/core/errors.ts'
 import type { FlowResult } from '../src/core/flow.ts'
 import { FAKE_TOKENS } from './fake-runner.ts'
 import { triageData } from './triage-data.ts'
@@ -443,4 +444,27 @@ test.each([
 
 test('says nothing about the test when nothing changed', () => {
   expect(done({ status: 'unchanged', files: [], diff: '', testFirst: { missing: 'x' } })).not.toContain('Test first')
+})
+
+test('an error meant for the person is only its message', () => {
+  expect(formatError(new XsidianError('No Git repository.'))).toBe('No Git repository.')
+})
+
+test('a failed model run also says what it spent', () => {
+  const error = new AgentError('No answer.', FAKE_TOKENS, 3)
+
+  expect(formatError(error)).toBe(`No answer.\n${formatSpent(error)}`)
+})
+
+test('any other error names itself', () => {
+  expect(formatError(new TypeError('boom'))).toBe('Error (TypeError): boom')
+  expect(formatError('text')).toBe('Error (Error): text')
+})
+
+test('the screen says where it is and with which models', () => {
+  expect(formatHeader('1.0.0', '/home/ana/work/app', '/home/ana', ['a', 'a', 'b'])).toBe(
+    'xsidian 1.0.0 · ~/work/app · a, b\nEach message is a separate request. /help shows the commands.',
+  )
+  // Only the home folder is shortened, not one that starts with its name.
+  expect(formatHeader('1.0.0', '/home/anabel/app', '/home/ana', ['a'])).toContain('· /home/anabel/app ·')
 })

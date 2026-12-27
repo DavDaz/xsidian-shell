@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { homedir } from 'node:os'
 import { parseArgs } from 'node:util'
 import { parseCommand } from './adapters/arguments.ts'
 import { loadConfig, resolveModel, type Config, type ModelFlags } from './adapters/config.ts'
@@ -6,15 +7,16 @@ import { GitHistory } from './adapters/git-history.ts'
 import { GitProject } from './adapters/git-project.ts'
 import { GitWorkspace } from './adapters/git-workspace.ts'
 import { createMeter } from './adapters/pricing.ts'
-import { formatBaseline, formatCall, formatCommit, formatLarge, formatReport, formatSpent, formatStep, formatTask, formatTokens, visible } from './adapters/report.ts'
-import { createStrandsRunner } from './adapters/strands/agent.ts'
+import { formatBaseline, formatCall, formatCommit, formatError, formatHeader, formatLarge, formatReport, formatStep, formatTask, formatTokens, visible } from './adapters/report.ts'
+import { createStrandsRunner, logWarningsTo } from './adapters/strands/agent.ts'
 import { createShell } from './adapters/shell.ts'
 import { TaskDocuments } from './adapters/task-documents.ts'
 import { saveFindings } from './adapters/task-store.ts'
-import { createApprove, createAsk, createBlocked, createConfirm, createCorrect, createLeftovers, createNewCommand, createOffer, createRetry, createReview } from './adapters/terminal.ts'
+import { consoleFront, createApprove, createAsk, createBlocked, createConfirm, createCorrect, createLeftovers, createNewCommand, createOffer, createRetry, createReview, type Front } from './adapters/terminal.ts'
+import { createScreen } from './adapters/tui/screen.ts'
+import { runSession } from './adapters/tui/session.ts'
 import { commitSmall } from './core/commit.ts'
 import { runDoctor } from './core/doctor.ts'
-import { AgentError, XsidianError } from './core/errors.ts'
 import { runFlow } from './core/flow.ts'
 import { resumeLarge, startLarge, type LargeResult } from './core/large.ts'
 import pkg from '../package.json'
@@ -22,11 +24,13 @@ import pkg from '../package.json'
 const HELP = `xsidian ${pkg.version}
 
 Usage:
+  xsidian [--model <id>] [--region <region>] [--profile <profile>]
   xsidian "<request>" [--model <id>] [--region <region>] [--profile <profile>]
   xsidian resume [feature] [--model <id>] [--region <region>] [--profile <profile>]
   xsidian doctor
   xsidian --version
 
+With no request it opens a screen, where each message is a request of its own.
 doctor checks Git, the configuration and the visible files. It does not call a model.
 A request calls Bedrock: xsidian sizes it, asks what only you can decide, explores
 the code when needed and answers questions. Changes need a clean Git tree: files
@@ -50,43 +54,42 @@ function openProject() {
   return GitProject.open(process.cwd(), loadExclusions)
 }
 
-async function doctor() {
+async function doctor({ print }: Front): Promise<boolean> {
   const checks = await runDoctor({
     openProject,
     findConfig: async (root) => (await loadConfig(root)).path,
   })
 
-  for (const { name, ok, detail } of checks) console.log(`${ok ? '✓' : '✗'} ${name.padEnd(7)} ${detail}`)
-  if (checks.some((check) => !check.ok)) process.exitCode = 1
+  print(checks.map(({ name, ok, detail }) => `${ok ? '✓' : '✗'} ${name.padEnd(7)} ${detail}`).join('\n'))
+  return checks.every((check) => check.ok)
 }
 
 const isInteractive = () => Boolean(process.stdin.isTTY && process.stdout.isTTY)
 
 /** What a run that may write is made of. */
-async function openRun(flags: ModelFlags) {
+async function openRun(flags: ModelFlags, { print, prompts, interactive }: Front) {
   const project = await openProject()
   const { config } = await loadConfig(project.root)
-  const interactive = isInteractive()
   const workspace = new GitWorkspace(project.root, loadExclusions)
-  const shell = createShell(project.root, createApprove(project.root, interactive), {
-    onRun: (command) => console.log(`\nRunning: ${visible(command)}`),
-    onBlocked: (command, reason) => console.log(`\nBlocked, not run (${reason}): ${visible(command)}`),
+  const shell = createShell(project.root, createApprove(project.root, interactive, prompts), {
+    onRun: (command) => print(`\nRunning: ${visible(command)}`),
+    onBlocked: (command, reason) => print(`\nBlocked, not run (${reason}): ${visible(command)}`),
   })
   const runner = (phase: keyof Config['models']) => createStrandsRunner(resolveModel(config, flags, phase), project)
   const worker = createStrandsRunner(resolveModel(config, flags, 'work'), project, undefined, { workspace, shell }, (call) =>
-    console.log(formatCall(call)),
+    print(formatCall(call)),
   )
   const reviewer = createStrandsRunner(resolveModel(config, flags, 'verify'), project, undefined, undefined, (call) =>
-    console.log(formatCall(call)),
+    print(formatCall(call)),
   )
   const verifier = { runner: reviewer, maxTurns: config.limits.verifyTurns }
-  const correct = createCorrect(interactive)
+  const correct = createCorrect(interactive, prompts, print)
   const meter = createMeter((phase) => resolveModel(config, flags, phase).model)
-  const onStep = (step: Parameters<typeof formatStep>[0]) => console.log(formatStep(step, meter.add(step.name, step.tokens)))
+  const onStep = (step: Parameters<typeof formatStep>[0]) => print(formatStep(step, meter.add(step.name, step.tokens)))
 
-  const retry = createRetry(interactive)
-  const newCommand = createNewCommand(interactive)
-  const onBaseline = (checks: Parameters<typeof formatBaseline>[0]) => console.log(`\n${formatBaseline(checks)}\n`)
+  const retry = createRetry(interactive, prompts, print)
+  const newCommand = createNewCommand(interactive, prompts, print)
+  const onBaseline = (checks: Parameters<typeof formatBaseline>[0]) => print(`\n${formatBaseline(checks)}\n`)
 
   const large = {
     project,
@@ -104,15 +107,15 @@ async function openRun(flags: ModelFlags) {
     interactive,
     // The local date, as year-month-day.
     today: new Intl.DateTimeFormat('en-CA').format(new Date()),
-    review: createReview(interactive),
-    confirm: createConfirm(interactive),
+    review: createReview(interactive, prompts, print),
+    confirm: createConfirm(interactive, prompts),
     retry,
-    leftovers: createLeftovers(interactive),
-    blocked: createBlocked(interactive),
+    leftovers: createLeftovers(interactive, prompts),
+    blocked: createBlocked(interactive, prompts),
     newCommand,
     onBaseline,
     onStep,
-    onTask: (...done: Parameters<typeof formatTask>) => console.log(`\n${formatTask(...done)}\n`),
+    onTask: (...done: Parameters<typeof formatTask>) => print(`\n${formatTask(...done)}\n`),
   }
 
   return { project, config, interactive, workspace, shell, worker, runner, retry, newCommand, verifier, correct, meter, onStep, onBaseline, large }
@@ -120,13 +123,14 @@ async function openRun(flags: ModelFlags) {
 
 const stopped = (large: LargeResult | undefined) => large?.status === 'failed' || large?.status === 'blocked'
 
-async function request(text: string, flags: ModelFlags) {
+async function request(text: string, flags: ModelFlags, front: Front): Promise<boolean> {
+  const { print, prompts } = front
   const { project, config, interactive, workspace, shell, worker, runner, retry, newCommand, verifier, correct, meter, onStep, onBaseline, large } =
-    await openRun(flags)
+    await openRun(flags, front)
 
   // Said before spending tokens. The flow checks again before it writes.
   if (interactive && (await new GitWorkspace(project.root, loadExclusions).changes()).length > 0) {
-    console.log('Note: there are uncommitted changes, so this run will not change files.\n')
+    print('Note: there are uncommitted changes, so this run will not change files.\n')
   }
 
   const result = await runFlow(
@@ -136,7 +140,7 @@ async function request(text: string, flags: ModelFlags) {
       explorer: runner('explore'),
       limits: config.limits,
       writer: { worker, workspace, shell, verify: config.verify, format: config.format, retry, verifier, correct, interactive, newCommand, onBaseline },
-      ask: createAsk(),
+      ask: createAsk(interactive, prompts),
       saveFindings: (findings) => saveFindings(project.root, findings),
       onStep,
       large: (input) => startLarge(large, input),
@@ -144,26 +148,47 @@ async function request(text: string, flags: ModelFlags) {
     text,
   )
 
-  console.log(`\n${formatReport(result)}`)
-  console.log(`\nTokens:   ${formatTokens(result.tokens, meter.total())}`)
-  if (result.findingsPath) console.log(`Findings: ${result.findingsPath}`)
+  print(`\n${formatReport(result)}`)
+  print(`\nTokens:   ${formatTokens(result.tokens, meter.total())}`)
+  if (result.findingsPath) print(`Findings: ${result.findingsPath}`)
 
   const committed =
-    result.work && (await commitSmall({ history: large.history, offer: createOffer(interactive), confirm: large.confirm }, result.work, text))
-  if (committed) console.log(`\n${formatCommit(committed)}`)
-  if (committed?.status === 'failed') process.exitCode = 1
+    result.work && (await commitSmall({ history: large.history, offer: createOffer(interactive, prompts), confirm: large.confirm }, result.work, text))
+  if (committed) print(`\n${formatCommit(committed)}`)
 
   const status = result.work?.status
-  if (result.blocked || status === 'failed' || status === 'incomplete' || status === 'rejected' || stopped(result.large)) process.exitCode = 1
+  const bad = result.blocked || status === 'failed' || status === 'incomplete' || status === 'rejected' || stopped(result.large)
+  return !bad && committed?.status !== 'failed'
 }
 
-async function resume(feature: string | undefined, flags: ModelFlags) {
-  const { large, meter } = await openRun(flags)
+async function resume(feature: string | undefined, flags: ModelFlags, front: Front): Promise<boolean> {
+  const { large, meter } = await openRun(flags, front)
   const result = await resumeLarge(large, feature)
 
-  console.log(`\n${formatLarge(result)}`)
-  console.log(`\nTokens:   ${formatTokens(result.tokens, meter.total())}`)
-  if (stopped(result)) process.exitCode = 1
+  front.print(`\n${formatLarge(result)}`)
+  front.print(`\nTokens:   ${formatTokens(result.tokens, meter.total())}`)
+  return !stopped(result)
+}
+
+/** Stays open for one request after another. */
+async function screen(flags: ModelFlags) {
+  // Before the screen opens: outside a repository, or with a broken configuration, there is nothing to do in it.
+  const project = await openProject()
+  const { config } = await loadConfig(project.root)
+  const phases = Object.keys(config.models) as (keyof Config['models'])[]
+  const front = createScreen()
+  logWarningsTo(front.print)
+
+  try {
+    front.print(formatHeader(pkg.version, project.root, homedir(), phases.map((phase) => resolveModel(config, flags, phase).model)))
+    await runSession(front, {
+      request: (text) => request(text, flags, front),
+      resume: (feature) => resume(feature, flags, front),
+      doctor: () => doctor(front),
+    })
+  } finally {
+    await front.close()
+  }
 }
 
 async function main() {
@@ -180,22 +205,26 @@ async function main() {
   const command = parseCommand(positionals)
 
   if (values.version) return console.log(pkg.version)
-  if (values.help || command.name === 'help') return console.log(HELP)
-  if (command.name === 'doctor') return doctor()
-  if (command.name === 'request') return request(command.request, values)
-  if (command.name === 'resume') return resume(command.feature, values)
+  // Without a terminal there is no screen to open.
+  if (values.help || (command.name === 'screen' && !isInteractive())) return console.log(HELP)
+  if (command.name === 'screen') return screen(values)
+  if (command.name !== 'unknown') {
+    const front = consoleFront()
+    const ok =
+      command.name === 'doctor'
+        ? await doctor(front)
+        : command.name === 'request'
+          ? await request(command.request, values, front)
+          : await resume(command.feature, values, front)
+    if (!ok) process.exitCode = 1
+    return
+  }
 
   console.error(`Unknown command: ${command.input}\nA request goes in quotes: xsidian "add a budgets screen"\n\n${HELP}`)
   process.exitCode = 1
 }
 
 main().catch((error: unknown) => {
-  if (error instanceof XsidianError) {
-    console.error(error.message)
-    if (error instanceof AgentError) console.error(formatSpent(error))
-  } else {
-    const { name, message } = error instanceof Error ? error : new Error(String(error))
-    console.error(`Error (${name}): ${message}`)
-  }
+  console.error(formatError(error))
   process.exitCode = 1
 })

@@ -316,6 +316,8 @@ test('a check can be approved for the whole run, with no as the default', async 
   expect(shown[0].initialValue).toBe('no')
   expect(shown[0].message).toBe('Run this command?\nnpm test')
   expect(shown[0].options.map((option: { value: string }) => option.value)).toEqual(['no', 'once', 'run'])
+  // The screen stays open after a request, and the approval does not outlive it.
+  expect(shown[0].options[2].hint).toBe('not asked again until this request ends')
   expect(await createApprove('/repo', true, fakeApproval(cancelled).prompts)('npm test', true)).toBe('no')
 })
 

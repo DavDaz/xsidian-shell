@@ -50,6 +50,7 @@ The executable needs neither Bun nor Node on the machine where it runs.
 ## What works today
 
 ```bash
+xsidian                          # opens the screen
 xsidian "add a budgets screen"   # sizes it, asks or explores if needed, then does it
 xsidian "where is the session checked?"   # answers it
 xsidian resume                   # continues the large change of this branch
@@ -68,13 +69,30 @@ To keep the cost down:
 - `read_file` gives 400 lines at a time and reaches the first 1 MB of a file, a tool result has at most 20,000 characters and each explorer reads at most 40,000 in all.
 - The last 2 turns of an agent are kept for its report, which for an explorer lists at most 8 files, 5 conventions and 3 questions.
 
+## The screen
+
+`xsidian` with no request opens a screen in the project's folder: you write, it works, and what it did stays above. Each message is a request of its own, as on the command line: **it does not remember the earlier ones**, it calls Bedrock and it has at least two words.
+
+| Command | What it does |
+|---|---|
+| `/help` | Shows the commands and keys |
+| `/doctor` | Checks Git, the configuration and the visible files; calls no model |
+| `/resume [feature]` | Continues a large change |
+| `/exit` | Leaves |
+
+- Enter sends, Alt+Enter or Ctrl-J adds a line, and the up arrow brings back an earlier message.
+- The questions are those of the command line, with the same defaults. Esc cancels one, which says no or stops.
+- Ctrl-C cancels a question, clears the message, or leaves when there is none. While xsidian works it closes xsidian and stops the command that runs: stopping only the request is not possible yet.
+- What you type while it works is discarded, so it cannot answer a question you have not seen.
+- Without a terminal, `xsidian` shows the help.
+
 ## Small changes
 
 A worker makes the change, then commands check it. It needs a terminal and a clean Git tree, so the diff at the end holds only what xsidian did. With uncommitted changes, a request for a change stops right after it is sized, before asking anything.
 
 - Each file the worker reads or edits is shown as it happens, so you can stop a run that is getting nowhere with Ctrl-C.
 - Files are edited without asking, and so are commands run, including the checks and `format`. Each one is shown as it runs. **A delicate command asks first, and a destructive one is blocked**: see [Commands](#commands). The default answer to a question is no.
-- A delicate check or `format` command can be approved for the whole run. That exact check is then not asked about again until xsidian ends. The approval of `format` covers it with any list of files. A command that names a path outside the project is asked about every time, and the question says so.
+- A delicate check or `format` command can be approved for the whole run. That exact check is then not asked about again until the request ends. The approval of `format` covers it with any list of files. A command that names a path outside the project is asked about every time, and the question says so.
 - With `format` set, the files that changed are given to it before the checks, without calling the model. If it fails or you refuse it, the report says so and the change goes on. A file that was not formatted before is formatted whole, so the diff can be larger.
 - **Test first:** when the change alters behavior and your project can test it, the worker writes the test, runs only that one and sees it fail before making the change. xsidian takes it as seen only if that command ran and failed between two edits, and then runs it again with the checks. The report says so, or why it was not shown; that alone does not change the result.
 - The checks are the `verify` commands of the configuration. Without them, the worker proposes up to 3. When one fails, xsidian shows the end of its output and asks before giving it to a new worker, 3 attempts in all. The new worker is given the files that output names, up to 5. A worker that did not finish gets the same offer when a check fails; if it is declined, or no check fails, the change ends as incomplete.

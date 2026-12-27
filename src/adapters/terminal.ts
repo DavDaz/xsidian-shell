@@ -11,6 +11,19 @@ export type ApprovePrompts = Pick<typeof clack, 'confirm' | 'isCancel'>
 export type CommandPrompts = Pick<typeof clack, 'confirm' | 'select' | 'isCancel'>
 export type ReviewPrompts = Pick<typeof clack, 'select' | 'text' | 'isCancel'>
 
+/** Where a run is shown and where the person answers. */
+export interface Front {
+  print(text: string): void
+  prompts: Pick<typeof clack, 'select' | 'text' | 'confirm' | 'isCancel'>
+  /** Whether the person can be asked. */
+  interactive: boolean
+}
+
+/** The plain terminal, where each question is asked on its own. */
+export function consoleFront(): Front {
+  return { print: (text) => console.log(text), prompts: clack, interactive: Boolean(process.stdin.isTTY && process.stdout.isTTY) }
+}
+
 /** Gives no answer, instead of waiting forever, when nobody can be asked. */
 export function createAsk(
   interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY),
@@ -57,7 +70,7 @@ export function createApprove(
         options: [
           { value: 'no', label: 'No' },
           { value: 'once', label: 'Yes' },
-          { value: 'run', label: 'Yes, for the whole run', hint: 'not asked again until xsidian ends' },
+          { value: 'run', label: 'Yes, for the whole run', hint: 'not asked again until this request ends' },
         ],
         initialValue: 'no',
       })

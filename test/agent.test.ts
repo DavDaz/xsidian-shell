@@ -1,7 +1,7 @@
 import { tool } from '@strands-agents/sdk'
 import { expect, test } from 'bun:test'
 import { z } from 'zod'
-import { createStrandsRunner, runAgent } from '../src/adapters/strands/agent.ts'
+import { createStrandsRunner, logWarningsTo, runAgent } from '../src/adapters/strands/agent.ts'
 import { AgentError } from '../src/core/errors.ts'
 import { fakeProject } from './fake-project.ts'
 import { ScriptedModel } from './scripted-model.ts'
@@ -210,6 +210,19 @@ test('goes on after a cut answer, without running its tool calls', async () => {
   expect(uses).toBe(0)
   expect(turns).toBe(2)
   expect(tokens.total).toBe(220)
+})
+
+// Written to the console, they would break the screen.
+test('the warnings of Strands go where they are told', async () => {
+  const warned: string[] = []
+  logWarningsTo((text) => warned.push(text))
+  try {
+    await run(new ScriptedModel((self) => (self.turns === 1 ? cutAdd : report)), 5)
+  } finally {
+    logWarningsTo(console.warn)
+  }
+
+  expect(warned).toEqual([expect.stringContaining('maxTokens truncation')])
 })
 
 test('a second cut answer fails and says what it spent', async () => {

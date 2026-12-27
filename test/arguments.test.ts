@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test'
-import { parseCommand } from '../src/adapters/arguments.ts'
+import { parseCommand, parseInput } from '../src/adapters/arguments.ts'
 
 test.each([
-  [[], { name: 'help' }],
+  [[], { name: 'screen' }],
   [['doctor'], { name: 'doctor' }],
   [['resume'], { name: 'resume' }],
   [['resume', 'budgets'], { name: 'resume', feature: 'budgets' }],
@@ -16,4 +16,29 @@ test.each([
 // A typo or a forgotten quote must not spend tokens.
 test.each([[['doctr']], [['ping']], [['add', 'a', 'screen']], [['doctor', 'now']], [['resume', 'a', 'b']], [['   ']]])('does not take %p as a request', (positionals) => {
   expect(parseCommand(positionals).name).toBe('unknown')
+})
+
+test.each([
+  ['', { name: 'empty' }],
+  ['  \n ', { name: 'empty' }],
+  ['/help', { name: 'help' }],
+  ['/doctor', { name: 'doctor' }],
+  ['  /exit  ', { name: 'exit' }],
+  ['/resume', { name: 'resume' }],
+  ['/resume budgets', { name: 'resume', feature: 'budgets' }],
+  ['add a budgets screen', { name: 'request', request: 'add a budgets screen' }],
+  ['  fix this:\nthe total is wrong ', { name: 'request', request: 'fix this:\nthe total is wrong' }],
+  // A path is not a command.
+  ['/api/users fails with 500', { name: 'request', request: '/api/users fails with 500' }],
+])('reads the message %p', (text, input) => {
+  expect(parseInput(text)).toEqual(input as never)
+})
+
+// Nothing of this may spend tokens.
+test.each(['/', '/resum', '/exit now', '/resume a b'])('does not take %p as a command', (text) => {
+  expect(parseInput(text)).toEqual({ name: 'unknown', input: text })
+})
+
+test.each(['exit', 'help', 'hola', '/tmp/a.txt'])('does not send the single word %p', (text) => {
+  expect(parseInput(text)).toEqual({ name: 'short', input: text })
 })

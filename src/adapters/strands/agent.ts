@@ -4,6 +4,7 @@ import {
   BedrockModel,
   BeforeModelCallEvent,
   BeforeToolCallEvent,
+  configureLogging,
   InvokeModelStage,
   MaxTokensError,
   type InvokableTool,
@@ -42,6 +43,12 @@ export function createStrandsRunner(
       return request.access === 'write' ? { ...response, ...actions } : response
     },
   }
+}
+
+/** Where the warnings of Strands go. It writes them to the console, which would break a screen. */
+export function logWarningsTo(write: (text: string) => void): void {
+  const line = (...parts: unknown[]) => write(clean(parts.map(String).join(' ')))
+  configureLogging({ debug: () => {}, info: () => {}, warn: line, error: line })
 }
 
 /** Input is derived from the total, because some models report cached tokens outside inputTokens. */

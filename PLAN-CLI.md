@@ -12,7 +12,7 @@
 
 ## What it is
 
-One command that understands a request, does the least that request needs and leaves everything in sight. It asks only when it has to, finishes and exits.
+One command that understands a request, does the least that request needs and leaves everything in sight. It asks only when it has to, finishes and exits. Run with no request, it opens a simple screen where one request follows another (see "The screen").
 
 ```
 xsidian "add a budgets screen"
@@ -554,6 +554,23 @@ Reviewed on 2026-12-26 and 2026-12-27 against gentle-shell 5.4.0, installed in `
 
 The trial project is a finance manager; copies live in `~/Work/xsidian-compare/`, hidden tests and scoring in `~/Work/xsidian-compare-eval/`. For a new run: `git clone question-xsidian <name>` there (base commit 7f680ba), remove its remote, and copy `api/node_modules` and `frontend/node_modules` from `small-xsidian`. Run `dist/xsidian` from the copy in a new herdr tab, with `env -u AWS_BEARER_TOKEN_BEDROCK AWS_PROFILE=default AWS_REGION=us-east-2`. If the AWS session expired, David runs `aws login --remote`. The small request and its requirements are in "Comparison"; on 2026-12-27 it cost about 0.03 to 0.06 USD.
 
+## The screen (2026-12-27, branch `feat/tui`)
+
+David wants to operate xsidian from a screen, as with Claude Code or Pi, starting small. Decided by David: `@earendil-works/pi-tui`, the library of Pi and gentle-shell, and each message a separate request for now.
+
+- `xsidian` with no request opens it; the command line stays as it was.
+- The questions of `adapters/terminal.ts` already received the prompts and the printer, so the screen is a second implementation of both (`Front`, an Adapter) and no question or default was rewritten.
+- Under the history there is one thing at a time (`adapters/tui/screen.ts`). `TuiMainScreen` keeps the scrollback of the terminal.
+- The list of options is our own (`choice.ts`): `SelectList` cuts long labels, and an option has to be read whole.
+- Raw mode takes Ctrl-C, so while it works the screen closes and sends SIGINT to the process, where `shell.ts` already kills the command.
+- A warning of Strands would be written over the screen, so it is redirected (`logWarningsTo`).
+- "Yes, for the whole run" lasts one request on the screen, and now says so.
+- `stripTerminalSequences` of pi-tui knows only some sequences and drops the text after others, so the fake terminal of the tests has its own.
+- Tried with the built binary and no tokens: the commands, several lines, a long paste, zoom and leaving; with a scripted model, an approval and Ctrl-C during `sleep`.
+- pi-tui writes a space where it leaves the cursor on stopping, which overwrote the first letter of the last line. The screen leaves the cursor on an empty line.
+- Tried with Ergo on a toy repository (2026-12-27): a question, and a small change committed on a new branch; about 0.011 USD. Not tried on the screen with Bedrock: a large change, `/resume` and a delicate command.
+- Next, each with its own plan: memory between messages; stopping a request without leaving (a cancel signal through `AgentRunner`); completion, switching models, Markdown and colors.
+
 ## Resume a document in gentle-shell
 
 `gentle-shell` runs apart from Pi, in `~/.gentle-shell`, and uses the AWS credentials of the terminal.
@@ -569,14 +586,14 @@ Then ask: `Resume the feature in odd/tasks/<feature>.md`. It spends tokens.
 
 ## Out of scope for now
 
-Chat sessions, parallel writers, an HTML canvas for screens, elaborate terminal UI, memory across sessions, MCP, skills, and AWS deployment.
+Conversations that remember earlier messages, parallel writers, an HTML canvas for screens, a terminal UI beyond the simple screen, memory across sessions, MCP, skills, and AWS deployment.
 
 ## Technical decisions
 
 - **Base:** strict TypeScript and Bun 1.4.5 or later. `@strands-agents/sdk` 1.29.0 pinned, **without the harness**: most of what it adds would have to be turned off, and its dependencies complicate the executable.
 - **Provider:** AWS Bedrock with `BedrockModel` and an AWS profile. Default model: `global.amazon.ergo-1.0`.
 - **Validation:** Zod 4.
-- **Terminal:** simple questions with a small library such as `@clack/prompts`.
+- **Terminal:** simple questions with `@clack/prompts` on the command line; `@earendil-works/pi-tui` 1.11.0 for the screen.
 - **Tests:** `bun test`, with fake runners and a scripted Strands model. Tests spend no tokens.
 - **Distribution:** executable built with `bun build --compile`. The target machine needs Git, but neither Node nor Bun.
 
@@ -611,6 +628,7 @@ src/
     pricing.ts        estimates the cost of a run
     task-store.ts     writes .xsidian/
     terminal.ts       questions and approvals
+    tui/              the screen: screen.ts, prompts.ts, choice.ts, session.ts
 test/
 ```
 
