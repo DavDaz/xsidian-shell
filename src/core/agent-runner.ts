@@ -51,7 +51,20 @@ export interface ToolCall {
   refused?: boolean
 }
 
-export interface AgentResponse<T> {
+/** A command an agent ran, and how many edits it had made by then. */
+export interface CommandRun {
+  command: string
+  exitCode: number
+  edits: number
+}
+
+/** What a writing agent did, in the order it did it. */
+export interface Actions {
+  edits: number
+  commands: CommandRun[]
+}
+
+export interface AgentResponse<T> extends Partial<Actions> {
   data: T
   tokens: Tokens
   /** Model turns taken. Each one sends the whole conversation again. */

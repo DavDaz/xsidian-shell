@@ -424,3 +424,15 @@ test.each([
 ])('tells a change that was not committed: %p', (committed, text) => {
   expect(formatCommit(committed)).toBe(text)
 })
+
+test.each([
+  [{ command: 'bun test a' }, 'Test first: `bun test a` failed before the change.'],
+  [{ command: 'x \u202e' }, 'Test first: `x \\u{202e}` failed before the change.'],
+  [{ missing: 'Only documentation.\n' }, 'Test first: not shown: Only documentation.'],
+])('says whether the test was seen to fail: %o', (testFirst, line) => {
+  expect(done({ testFirst })).toContain(line)
+})
+
+test('says nothing about the test when nothing changed', () => {
+  expect(done({ status: 'unchanged', files: [], diff: '', testFirst: { missing: 'x' } })).not.toContain('Test first')
+})

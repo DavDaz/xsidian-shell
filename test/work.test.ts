@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { smallBrief, work, type WorkDependencies, type WorkInput } from '../src/core/phases/work.ts'
 import { AgentError } from '../src/core/errors.ts'
 import type { Check } from '../src/core/phases/checks.ts'
-import type { AgentRunner } from '../src/core/agent-runner.ts'
+import type { AgentRunner, CommandRun } from '../src/core/agent-runner.ts'
 import type { CommandResult } from '../src/core/project.ts'
 import { fakeProject } from './fake-project.ts'
 import { FAKE_TOKENS, fakeRunner } from './fake-runner.ts'
@@ -762,4 +762,110 @@ test('the commit message is the one of the first attempt, as the next ones only 
   const { run } = setup({ replies: [first, { ...done, commit: 'fix: typo' }], results: [failed, passed] })
 
   expect((await run()).commit).toBe('feat: add alias')
+})
+
+/** A worker that answers each attempt with what it says and what it did. */
+function acting(...attempts: { reply?: object; edits?: number; commands?: CommandRun[] }[]): AgentRunner {
+  let calls = 0
+  return {
+    async run(request) {
+      const { reply = {}, edits = 2, commands = [] } = attempts[Math.min(++calls, attempts.length) - 1]!
+      return { data: request.schema.parse({ ...done, ...reply }) as never, tokens: FAKE_TOKENS, turns: 3, edits, commands }
+    },
+  }
+}
+
+const red = { command: 'bun test a', exitCode: 1, edits: 1 }
+
+test('a test seen to fail between two edits is run again with the checks', async () => {
+  const { run, commands } = setup({ worker: acting({ reply: { red: ' bun test a ' }, commands: [red] }) })
+
+  const outcome = await run()
+
+  expect(outcome.testFirst).toEqual({ command: 'bun test a' })
+  expect(commands).toEqual(['bun test', 'bun test a'])
+  expect(outcome.status).toBe('verified')
+})
+
+test('a red command that is already a check runs once', async () => {
+  const { run, commands } = setup({ verify: ['bun test a'], worker: acting({ reply: { red: 'bun test a' }, commands: [red] }) })
+
+  await run()
+
+  expect(commands).toEqual(['bun test a'])
+})
+
+test.each([
+  ['was never run', []],
+  ['passed', [{ ...red, exitCode: 0 }]],
+  ['was not found', [{ ...red, exitCode: 127 }]],
+  ['ran before any edit', [{ ...red, edits: 0 }]],
+  ['ran after the last edit', [{ ...red, edits: 2 }]],
+  ['is another command', [{ ...red, command: 'bun test b' }]],
+])('a red command that %s is not proof, and is not added', async (_, ran) => {
+  const { run, commands } = setup({ worker: acting({ reply: { red: 'bun test a' }, commands: ran }) })
+
+  const outcome = await run()
+
+  expect(outcome.testFirst).toEqual({ missing: 'the command given was not seen to fail between two edits' })
+  expect(commands).toEqual(['bun test'])
+  expect(outcome.status).toBe('verified')
+})
+
+test('a check that already failed before the change is no red', async () => {
+  const { run } = setup({
+    verify: ['bun test a'],
+    results: [failed],
+    before: [{ command: 'bun test a', status: 'failed', output: 'BOOM' }],
+    worker: acting({ reply: { red: 'bun test a' }, commands: [red] }),
+  })
+
+  expect((await run()).testFirst).toHaveProperty('missing')
+})
+
+test.each([
+  [{ noRed: 'Only documentation.' }, 'Only documentation.'],
+  [{}, 'the worker did not say why'],
+])('without a red command the reason is kept: %o', async (reply, missing) => {
+  const { run } = setup({ worker: acting({ reply }) })
+
+  expect((await run()).testFirst).toEqual({ missing })
+})
+
+test('what was seen to fail is kept for the next attempt, which has to pass it', async () => {
+  const { run, commands } = setup({
+    results: [passed, failed, passed, passed],
+    worker: acting({ reply: { red: 'bun test a' }, commands: [red] }, {}),
+  })
+
+  const outcome = await run()
+
+  expect(commands).toEqual(['bun test', 'bun test a', 'bun test', 'bun test a'])
+  expect(outcome).toMatchObject({ status: 'verified', testFirst: { command: 'bun test a' } })
+})
+
+test('a worker that does not answer leaves the red unseen', async () => {
+  const worker: AgentRunner = {
+    run: async () => {
+      throw new AgentError('limitTurns', FAKE_TOKENS, 20)
+    },
+  }
+  const { run } = setup({ worker })
+
+  expect((await run()).testFirst).toEqual({ missing: 'the worker did not finish' })
+})
+
+test('changes only checked had no worker to write a test', async () => {
+  const { run } = setup({ leftovers: 'check', verify: ['bun test'] })
+
+  expect((await run()).testFirst).toBeUndefined()
+})
+
+test('the worker is asked to see its test fail first', async () => {
+  const { run, requests } = setup()
+
+  await run()
+
+  expect(requests[0]?.instructions).toContain('see it fail')
+  expect(requests[0]?.instructions).toContain('Apart from that one test')
 })

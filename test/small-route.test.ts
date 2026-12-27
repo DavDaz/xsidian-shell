@@ -50,6 +50,44 @@ test('a scripted worker writes a real file, an approved command checks it, and n
   expect(head()).toBe(before)
 })
 
+test('the worker sees its test fail, and the program runs it again after the change', async () => {
+  const root = tempRepo({ 'a.txt': 'old\n' })
+  const load = async () => []
+  const project = await GitProject.open(root, load)
+  const workspace = new GitWorkspace(project.root, load)
+  const ran: string[] = []
+  const shell = createShell(project.root, async () => 'no', { onRun: (command) => ran.push(command) })
+  const red = 'grep -q new a.txt'
+  const calls = [
+    { name: 'create_file', input: { path: 'a.test.sh', content: `${red}\n` } },
+    { name: 'run_command', input: { command: red } },
+    { name: 'edit_files', input: { edits: [{ path: 'a.txt', old_text: 'old', new_text: 'new' }] } },
+    { name: 'strands_structured_output', input: { done: true, summary: 'Changed a', checks: [], red } },
+  ]
+  const model = new ScriptedModel((self) => calls[self.results.length] ?? calls.at(-1)!)
+
+  const outcome = await work(
+    {
+      project,
+      worker: createStrandsRunner({ model: 'unused' }, project, model, { workspace, shell }),
+      workspace,
+      shell,
+      verify: [],
+      maxTurns: 10,
+      retry: async () => false,
+      verifier: { runner: createStrandsRunner({ model: 'unused' }, project, model), maxTurns: 6 },
+      correct: async () => false,
+      onReview: () => {},
+      onAttempt: () => {},
+    },
+    smallBrief({ request: 'say new', context: '', answers: [], explorations: [], triage: triageData() }),
+  )
+
+  expect(outcome).toMatchObject({ status: 'verified', testFirst: { command: red }, checks: [{ command: red, status: 'passed' }] })
+  // Once for the program, which is told: the worker's own run is shown as its tool call.
+  expect(ran).toEqual([red])
+})
+
 test('a committed change goes to a new branch with only its files, and runs no hook', async () => {
   const root = tempRepo({ 'a.ts': 'a\n' })
   git(root, 'symbolic-ref', 'HEAD', 'refs/heads/main')

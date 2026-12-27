@@ -161,12 +161,19 @@ function reviewed({ status, requirements, findings, cut, error }: Verdict): stri
   ].join('\n')
 }
 
+function testedFirst({ testFirst, status }: Outcome): string[] {
+  if (!testFirst || status === 'unchanged') return []
+  if (testFirst.command) return [`Test first: \`${visible(testFirst.command).replace(/\s+/g, ' ')}\` failed before the change.`]
+  return [`Test first: not shown: ${clean(testFirst.missing!).trim().replace(/\.+$/, '')}.`]
+}
+
 function worked(work: Outcome, decided: string[] = []): string[] {
   return [
     ...(work.summary ? [cleanLines(work.summary)] : []),
     ...decided,
     ...(work.checks.length > 0 ? [work.checks.map(checked).join('\n')] : []),
     ...(work.format ? [`Not formatted:\n${checked(work.format)}`] : []),
+    ...testedFirst(work),
     ...(work.review ? [reviewed(work.review)] : []),
     verdict(work),
     ...(work.diff ? [`Diff:\n${cleanLines(work.diff.trimEnd())}`] : []),

@@ -471,6 +471,17 @@ Accepted risks: it is not a sandbox, so a script, a variable or an unknown tool 
 
 Tried with Ergo on the small change of the comparison: 7 of 7 requirements, no command approvals, about 0.057 USD (one run). No command asked or was blocked, so those two paths have only their tests.
 
+### Test first (2026-12-27, branch `feat/test-first`)
+
+gentle-shell asks its writer to see a test fail before implementing, when the change alters behavior and a test can run. xsidian never asked its worker, and on a small change did not even ask for tests.
+
+- The worker is asked the same, and gives the command in `Work.red`, or why there is none in `Work.noRed`.
+- gentle-shell takes the report. xsidian checks it: that command ran and failed, after a first edit and before another, and did not already fail before the change. Then the program runs it with the checks, where a failure is retried like any other.
+- Decided by David: a red that is not shown is only reported; the result does not change.
+- It applies to small changes and to each task of a large one, with no new agent.
+
+Limits: the code cannot tell why the command failed, so a syntax error or a service that is down count too (the check then fails again); a worker that runs out of turns leaves no evidence; files its test run leaves are part of the diff. Not done from gentle-shell: triangulation and refactor steps.
+
 ## Resume a document in gentle-shell
 
 `gentle-shell` runs apart from Pi, in `~/.gentle-shell`, and uses the AWS credentials of the terminal.

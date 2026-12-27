@@ -1,7 +1,7 @@
 // The project operations as Strands tools.
 import { tool, type InvokableTool } from '@strands-agents/sdk'
 import { z } from 'zod'
-import type { Access } from '../../core/agent-runner.ts'
+import type { Access, Actions } from '../../core/agent-runner.ts'
 import type { Project, Shell, Workspace } from '../../core/project.ts'
 
 const CUT = '\n(cut: there is more)'
@@ -31,8 +31,8 @@ export interface Writer {
   shell: Shell
 }
 
-/** `edited` hears of each file written, and of commands, which may write any. */
-function writingTools({ workspace, shell }: Writer, edited: (path?: string) => void) {
+/** `edited` hears of each file written, and of commands, which may write any. `ran`, of each command that ran. */
+function writingTools({ workspace, shell }: Writer, edited: (path?: string) => void, ran: (command: string, exitCode: number) => void) {
   const path = z.string().describe('Path from the project root')
 
   const createFile = tool({
@@ -81,6 +81,7 @@ function writingTools({ workspace, shell }: Writer, edited: (path?: string) => v
         return 'The person refused to run it. Do not ask for it again.'
       }
       edited()
+      ran(command, result.exitCode)
       return `Exit code ${result.exitCode}\n${result.output}`
     },
   })
@@ -94,6 +95,8 @@ export function createTools(
   budget = MAX_READ,
   writer?: Writer,
   given: string[] = [],
+  /** Filled with what the writing tools do. */
+  actions: Actions = { edits: 0, commands: [] },
 ): InvokableTool<never, string>[] {
   if (access === 'none') return []
 
@@ -101,7 +104,13 @@ export function createTools(
 
   const unchanged = new Set(given)
   const plain = (path: string) => path.replace(/^(\.\/)+/, '')
-  const edited = (path?: string) => (path === undefined ? unchanged.clear() : void unchanged.delete(plain(path)))
+  // A command may write any file, but it is not counted as an edit.
+  const edited = (path?: string) => {
+    if (path === undefined) return unchanged.clear()
+    unchanged.delete(plain(path))
+    actions.edits++
+  }
+  const ran = (command: string, exitCode: number) => void actions.commands.push({ command, exitCode, edits: actions.edits })
 
   /** Takes from the agent's allowance what `lines` use, and says how many went in. */
   function take(lines: string[]): { text: string; count: number } {
@@ -161,6 +170,6 @@ export function createTools(
     },
   })
 
-  const writing = access === 'write' && writer ? writingTools(writer, edited) : []
+  const writing = access === 'write' && writer ? writingTools(writer, edited, ran) : []
   return [listFiles, searchCode, readFile, ...writing] as InvokableTool<never, string>[]
 }

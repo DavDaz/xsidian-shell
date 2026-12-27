@@ -12,7 +12,7 @@ export type Check = { command: string } & (
 export type NewCommand = (check: { command: string; output: string; unstartable?: boolean }) => Promise<string | undefined>
 
 /** How a shell says that a command was not found, or could not be run. */
-const NOT_STARTED = new Set([126, 127])
+export const NOT_STARTED = new Set([126, 127])
 
 async function run(shell: Shell, command: string): Promise<Check> {
   const result = await shell.run(command, { remember: command })

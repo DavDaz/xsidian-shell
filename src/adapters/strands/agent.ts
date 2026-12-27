@@ -11,7 +11,7 @@ import {
   type Model,
 } from '@strands-agents/sdk'
 import type { z } from 'zod'
-import { toolTurns, type AgentRequest, type AgentResponse, type AgentRunner, type Tokens, type ToolCall } from '../../core/agent-runner.ts'
+import { toolTurns, type Actions, type AgentRequest, type AgentResponse, type AgentRunner, type Tokens, type ToolCall } from '../../core/agent-runner.ts'
 import { AgentError } from '../../core/errors.ts'
 import type { Project } from '../../core/project.ts'
 import { clean } from '../report.ts'
@@ -35,9 +35,11 @@ export function createStrandsRunner(
   onToolCall?: (call: ToolCall) => void,
 ): AgentRunner {
   return {
-    run: (request) => {
-      const tools = createTools(request.access ?? 'none', project, request.readBudget, writer, request.given)
-      return runAgent({ ...request, ...options, tools, onToolCall }, model)
+    run: async (request) => {
+      const actions: Actions = { edits: 0, commands: [] }
+      const tools = createTools(request.access ?? 'none', project, request.readBudget, writer, request.given, actions)
+      const response = await runAgent({ ...request, ...options, tools, onToolCall }, model)
+      return request.access === 'write' ? { ...response, ...actions } : response
     },
   }
 }

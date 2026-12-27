@@ -298,3 +298,31 @@ test('a run without an answer shows the text the model wrote instead, on one sho
   expect(message).not.toContain('\n')
   expect(message.length).toBeLessThan(450)
 })
+
+test('a writing run tells its edits and the commands it ran between them', async () => {
+  const calls = [
+    { name: 'create_file', input: { path: 'a.test.ts', content: 'x' } },
+    { name: 'run_command', input: { command: 'test a' } },
+    { name: 'run_command', input: { command: 'refused' } },
+    { name: 'edit_files', input: { edits: [{ path: 'a.ts', old_text: 'a', new_text: 'b' }] } },
+  ]
+  const model = new ScriptedModel((self) => calls[self.results.length] ?? report)
+  const writer = {
+    workspace: { changes: async () => [], create: async () => {}, edit: async () => {}, diff: async () => '', checkpoint: async () => {} },
+    shell: {
+      run: async (command: string) =>
+        command === 'refused' ? ({ approved: false } as const) : ({ approved: true, exitCode: 1, output: 'BOOM' } as const),
+    },
+  }
+
+  const response = await createStrandsRunner({ model: 'unused' }, fakeProject(['a.ts']), model, writer).run({
+    access: 'write',
+    instructions: 'i',
+    prompt: 'p',
+    schema: z.object({ done: z.boolean() }),
+    maxTurns: 10,
+  })
+
+  expect(response.edits).toBe(2)
+  expect(response.commands).toEqual([{ command: 'test a', exitCode: 1, edits: 1 }])
+})
