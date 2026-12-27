@@ -491,7 +491,10 @@ gentle-shell marks a task `pending`, `in_progress`, `blocked`, `done` or `droppe
 - Other task forms are not read, by decision of David: of 44 real documents xsidian read none, and their tables, `T1 | S1 | …` lines and checkboxes have no single shape, so guessing could redo a finished task. `resume` now says how many documents it could not read.
 - `parseTask` took the last `Status:` of a line and `completeTask` changed the first one. One function finds it for both.
 
-No trial with the real model: nothing a model reads changed, except the line that tells the worker a task was blocked.
+Trial with Ergo (2026-12-27, `~/Work/xsidian-compare/gentle-statuses`, a document marked `done`, `dropped (L2)`, `blocked: …`, `in_progress`; about 0.09 USD in all, logs in `xsidian-compare-eval/logs/`):
+
+- Stopping is the default and spent nothing. Leaving T3 aside did T4 and ended `paused`; the next run offered no way to go on, since only T3 was left, and did it. The dropped task was untouched, the log kept what T3 waited for, and a last `resume` counted 43 documents it could not read.
+- Not from this change: the worker of T4 deleted the price formatter while editing, the tests caught it, and the second attempt put it back as `en-US` instead of `es-US` (same output for the amounts tried). The task was `Verified`, and the log says the formatter was "missing", as the new agent of a retry cannot tell it was the first one that removed it.
 
 ## Pending: gaps against gentle-shell
 
