@@ -803,7 +803,7 @@ Found in the trial of the packages: on the screen, a change of who may delete, a
 | Plus "Judge the change of each message on its own…" | 3 of 5 (item 2) | 0 of 10 |
 
 - The added sentence said that an earlier change without risks says nothing of this one, and that being small, asked for or tested does not take away items 1, 2, 4 or 5. It had to reach 4 of 5 to stay, so it was removed. The high-risk list was not touched.
-- **Still open:** the screen misses the review of some permission changes. Not known: the cause and whether the earlier messages have to do with it. An agent that names the risk from the diff could close it: one more call for each change and a difference with gentle-shell, so David decides it.
+- **Known limit:** the screen misses the review of some permission changes. Not known: the cause and whether the earlier messages have to do with it. An agent that names the risk from the diff could close it, at one more call for each change and a difference with gentle-shell. David decided on 2026-12-28 to leave it, after the measure below.
 
 #### The same case in gentle-shell (2026-12-28)
 
