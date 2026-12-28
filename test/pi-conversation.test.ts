@@ -2,73 +2,16 @@ import { tool } from '@strands-agents/sdk'
 import { afterEach, expect, test } from 'bun:test'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { createPiConversation, withAwsChain, type PiConversation, type PiOptions } from '../src/adapters/pi/conversation.ts'
+import { createPiConversation, type PiConversation, type PiOptions } from '../src/adapters/pi/conversation.ts'
+import { withAwsChain } from '../src/adapters/pi/session.ts'
 import { createShell } from '../src/adapters/shell.ts'
 import { bedrockRegion } from '../src/adapters/strands/agent.ts'
 import { createBashTool } from '../src/adapters/strands/coding-tools/bash.ts'
 import type { Front } from '../src/adapters/terminal.ts'
 import type { Actions, ToolCall } from '../src/core/agent-runner.ts'
 import { AgentError } from '../src/core/errors.ts'
+import { answer, extension, replying, schema, SCRIPTED, script, sent } from './pi-scripted.ts'
 import { tempDirectory, tempRepo, write } from './temp-repo.ts'
-
-/** A model that says what `script` answers, registered by an extension as any provider of Pi is. */
-const SCRIPTED = `
-import { createAssistantMessageEventStream } from '@earendil-works/pi-ai'
-
-const free = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
-let calls = 0
-
-export default function (pi) {
-  pi.registerProvider('scripted', {
-    baseUrl: 'http://localhost',
-    apiKey: 'none',
-    api: 'scripted',
-    models: ['model', 'other'].map((id) => ({ id, name: id, reasoning: false, input: ['text'], cost: free, contextWindow: 100000, maxTokens: 4000 })),
-    streamSimple: (model, context) => {
-      const stream = createAssistantMessageEventStream()
-      const reply = globalThis.xsidianScript({ ...context, modelUsed: model.id })
-      const tools = (reply.calls ?? []).map(({ name, input }) => ({ type: 'toolCall', id: 'call-' + ++calls, name, arguments: input }))
-      const message = {
-        role: 'assistant',
-        content: [...(reply.text ? [{ type: 'text', text: reply.text }] : []), ...tools],
-        api: model.api,
-        provider: model.provider,
-        model: model.id,
-        usage: { input: 100, output: 10, cacheRead: 20, cacheWrite: 5, totalTokens: 135, cost: { ...free, total: 0 } },
-        stopReason: reply.error ? 'error' : tools.length > 0 ? 'toolUse' : 'stop',
-        errorMessage: reply.error,
-        timestamp: Date.now(),
-      }
-      queueMicrotask(() => {
-        stream.push({ type: 'start', partial: message })
-        stream.push(reply.error ? { type: 'error', reason: 'error', error: message } : { type: 'done', reason: message.stopReason, message })
-        stream.end()
-      })
-      return stream
-    },
-  })
-}
-`
-
-interface Reply {
-  calls?: { name: string; input: object }[]
-  text?: string
-  error?: string
-}
-
-/** What the model was sent on each of its turns, as text. */
-let sent: string[] = []
-function script(next: (turn: number) => Reply) {
-  sent = []
-  ;(globalThis as { xsidianScript?: (context: unknown) => Reply }).xsidianScript = (context) => {
-    sent.push(JSON.stringify(context))
-    return next(sent.length)
-  }
-}
-
-const schema = z.object({ done: z.boolean() })
-const answer = { name: 'xsidian_answer', input: { done: true } }
-const replying = (...replies: Reply[]) => script((turn) => replies[turn - 1] ?? { calls: [answer] })
 
 const said: string[] = []
 const asked: string[] = []
@@ -93,13 +36,6 @@ afterEach(async () => {
 const adds = (actions: Actions) => [
   tool({ name: 'add', description: 'Ours.', inputSchema: z.object({}), callback: () => (actions.edits++, 'added by ours') }),
 ]
-
-/** An extension, written to a folder of its own. */
-function extension(source: string, name = 'index.ts'): string {
-  const folder = tempDirectory()
-  write(folder, name, source)
-  return join(folder, name)
-}
 
 async function converse(options: Partial<PiOptions> = {}) {
   const calls: ToolCall[] = []
@@ -380,4 +316,16 @@ test('sends Bedrock requests to the region Strands would', async () => {
       else process.env[name] = value
     }
   }
+})
+
+test('lists the models that the extensions add, and none of its own', async () => {
+  replying()
+  const { conversation, say } = await converse()
+  const added = ['model', 'other'].map((id) => ({ id: `scripted/${id}`, name: id, contextWindow: 100_000, maxTokens: 4000 }))
+
+  expect(await conversation.offered()).toEqual(added)
+
+  await say('go')
+  conversation.reset()
+  expect(await conversation.offered()).toEqual(added)
 })

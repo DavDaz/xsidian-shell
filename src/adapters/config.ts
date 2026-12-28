@@ -91,6 +91,9 @@ export interface ModelFlags {
   saved?: string
 }
 
+/** `provider/id`, a model that a package adds. A Bedrock id has no slash, unless it is an ARN. */
+export const namesProvider = (model: string) => model.includes('/') && !model.startsWith('arn:')
+
 /** What was just chosen wins over a terminal flag, which wins over the config file, then what was saved, then the default. */
 export function resolveModel(config: Config, flags: ModelFlags, phase: Phase = 'triage') {
   return {

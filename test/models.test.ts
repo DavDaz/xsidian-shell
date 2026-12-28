@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'bun:test'
 import { catalogModel, type ModelEntry } from '../src/adapters/catalog.ts'
-import { chooseModel, listBedrockModels } from '../src/adapters/models.ts'
+import { chooseModel, listBedrockModels, listModels } from '../src/adapters/models.ts'
 import { XsidianError } from '../src/core/errors.ts'
 
 const SONNET = 'global.anthropic.claude-sonnet-5-6'
@@ -169,4 +169,28 @@ test('takes the name given when the models cannot be listed, and says why', asyn
 
   // The reviewer and the planner cannot run the model of an extension yet.
   expect(await chooseModel('claude-bridge/claude-opus-5-6', ERGO, chooser(SONNET, failing))).toBeUndefined()
+})
+
+const BRIDGE = { id: 'claude-bridge/claude-opus-5-6', name: 'Claude Opus 5.6', contextWindow: 1_000_000, maxTokens: 64_000 }
+
+test('lists the models of the extensions among those of Bedrock', async () => {
+  const offered = async () => [
+    { id: SONNET, enabled: true },
+    { id: ERGO, enabled: false },
+  ]
+
+  const models = await listModels({ model: ERGO }, [BRIDGE], () => {}, offered)
+
+  expect(models.map((one) => one.id)).toEqual([BRIDGE.id, SONNET, ERGO])
+})
+
+test('keeps those of the extensions when AWS does not list its own, and says why', async () => {
+  const printed: string[] = []
+  const refused = async () => {
+    throw new Error('not authorized')
+  }
+
+  expect(await listModels({ model: ERGO }, [BRIDGE], (text) => printed.push(text), refused)).toEqual([BRIDGE])
+  expect(printed.join('\n')).toContain('not authorized')
+  await expect(listModels({ model: ERGO }, [], () => {}, refused)).rejects.toBeInstanceOf(XsidianError)
 })

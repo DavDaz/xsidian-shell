@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { CONFIG_FILE, DEFAULT_MODEL, loadConfig, PHASES, resolveModel } from '../src/adapters/config.ts'
+import { CONFIG_FILE, DEFAULT_MODEL, loadConfig, namesProvider, PHASES, resolveModel } from '../src/adapters/config.ts'
 import { tempDirectory, write } from './temp-repo.ts'
 
 function directoryWith(config: string): string {
@@ -92,4 +92,10 @@ test('the context window is optional, and reaches the model', async () => {
   expect((await loadConfig(tempDirectory())).config.contextWindow).toBeUndefined()
   expect(resolveModel(capped, {}, 'work').contextWindow).toBe(200_000)
   expect(loadConfig(directoryWith('{"contextWindow":0}'))).rejects.toThrow('contextWindow')
+})
+
+test('tells the model of a package from one of Bedrock', () => {
+  expect(namesProvider('claude-bridge/claude-opus-5-6')).toBe(true)
+  expect(namesProvider(DEFAULT_MODEL)).toBe(false)
+  expect(namesProvider('arn:aws:bedrock:us-east-1:123456789012:inference-profile/us.amazon.nova-pro-v1:0')).toBe(false)
 })

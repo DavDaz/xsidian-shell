@@ -12,7 +12,7 @@ import {
   type Model,
 } from '@strands-agents/sdk'
 import type { z } from 'zod'
-import { addTokens, toolTurns, type AgentRequest, type AgentResponse, type ContextUse, type Tokens, type ToolCall } from '../../core/agent-runner.ts'
+import { addTokens, toolTurns, writingRule, type AgentRequest, type AgentResponse, type ContextUse, type Tokens, type ToolCall } from '../../core/agent-runner.ts'
 import { AgentError } from '../../core/errors.ts'
 import { clean } from '../report.ts'
 import { countTokens } from './tokens.ts'
@@ -42,10 +42,7 @@ interface Run {
   turn: number
   maxTurns: number
   schema: z.ZodType
-  writeBy?: number
-  unread: Set<string | undefined>
-  /** Whether an edit was tried. */
-  tried: boolean
+  writing: ReturnType<typeof writingRule>
 }
 
 /** The metrics of an agent add up every run, so one run is what they grew by. */
@@ -57,28 +54,12 @@ const since = (before: Tokens, after: Tokens): Tokens => ({
   cacheWrite: after.cacheWrite - before.cacheWrite,
 })
 
-const EDITING = new Set(['edit_files', 'create_file'])
-
-const READING_A_FILE = new Set(['read_file', 'search_code'])
-
-const plain = (path: unknown) => (typeof path === 'string' ? path.replace(/^(\.\/)+/, '') : undefined)
-
-/**
- * A model may keep reading until its turns run out. Once `writeBy` turns pass without
- * an attempt to edit, only editing is left. A failed attempt counts, so it can read again to fix it.
- * The files in `unread` did not fit in the prompt, so they can be read for `writeBy` turns more.
- */
 function requireWriting(agent: Agent, names: Set<string>, current: () => Run): void {
   agent.addHook(BeforeToolCallEvent, (event) => {
-    const run = current()
-    const { writeBy } = run
-    if (writeBy === undefined) return
-
     const { name, input } = event.toolUse
-    const wanted = () =>
-      run.turn <= 2 * writeBy && READING_A_FILE.has(name) && run.unread.has(plain((input as { path?: unknown } | null)?.path))
-    if (EDITING.has(name)) run.tried = true
-    else if (!run.tried && run.turn > writeBy && names.has(name) && !wanted()) event.cancel = 'Stop reading: make the change now with what you have.'
+    if (!names.has(name)) return
+    const why = current().writing(current().turn, { name, input })
+    if (why) event.cancel = why
   })
 }
 
@@ -191,9 +172,7 @@ export function openSession(model: Model, tools: InvokableTool<never, unknown>[]
         turn: 0,
         maxTurns: request.maxTurns,
         schema: request.schema,
-        writeBy: request.writeBy,
-        unread: new Set(request.unread?.map(plain)),
-        tried: false,
+        writing: writingRule(request),
       }
       agent.systemPrompt = request.instructions
       const before = { tokens: totals(), cycles: agent.metrics.cycleCount, calls: toolCalls(), summaries: summarized.length }

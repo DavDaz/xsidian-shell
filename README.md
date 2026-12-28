@@ -112,7 +112,7 @@ After a plan, or `/resume`, the agent is told what was done and reads the files 
 
 ### Choosing the model
 
-`/model` lists the models of Amazon Bedrock that your account offers in your region and that can use tools, with their price and how much they remember. Type to search, Enter picks and Esc leaves it as it is. `/model sonnet` opens the list searching for that, `/model <id>` takes one by name and `/model default` goes back.
+`/model` lists the models of Amazon Bedrock that your account offers in your region and that can use tools, with their price and how much they remember, and the models that your [extensions](#extensions) add. Type to search, Enter picks and Esc leaves it as it is. `/model sonnet` opens the list searching for that, `/model <id>` takes one by name and `/model default` goes back.
 
 - **The one you pick does everything:** the conversation, which goes on with what was said, and also the triage, plans, workers and reviews.
 - It is saved in `~/.xsidian-shell/settings.json`, for every project and for `xsidian-shell "<request>"` and `resume` too, which say so.
@@ -120,7 +120,7 @@ After a plan, or `/resume`, the agent is told what was done and reads the files 
 - Those your account has not enabled come last and say so. AWS may still enable one on first use, so they are not left out. Being listed does not promise access: if Bedrock refuses, pick another.
 - Listing needs `bedrock:ListInferenceProfiles`, `bedrock:ListFoundationModels` and `bedrock:GetFoundationModelAvailability`. Without the last nothing is marked; without the others, write the id.
 - The turn and reading limits were measured with Ergo. Another model may need more, do worse or cost much more.
-- The models that extensions add are not listed yet: name one in `models.chat`.
+- A model of an extension is written `provider/model` and has no price: you see tokens only. With one, **its extension runs inside every agent, the reviewer and the planner included**, with all your permissions. No other extension is loaded in them, and they are given only the tools of xsidian-shell. If its package is removed, xsidian-shell says so and uses the usual model.
 
 ## Small changes
 
@@ -258,17 +258,17 @@ xsidian-shell remove @dietrichgebert/ponytail
 
 ### Extensions
 
-With a package that has extensions, [the screen](#the-screen) runs its conversation on [Pi](https://pi.dev), which is what they are written for, and says so as it opens: `Extensions: pi-claude-bridge`. Without one, nothing changes. A request and `resume` never run them, and the reviewer never does.
+With a package that has extensions, [the screen](#the-screen) runs its conversation on [Pi](https://pi.dev), which is what they are written for, and says so as it opens: `Extensions: pi-claude-bridge`. Without one, nothing changes. Outside the conversation they run only when [you choose a model that one adds](#choosing-the-model): every agent of that model loads that extension, in requests and `resume` too.
 
 - **Works:** the tools an extension adds, its handlers of the events of a conversation, the models it adds, and its questions and notices on the screen.
 - **Not yet:** the commands and shortcuts of an extension, and anything that draws its own panel or window. It says so when one tries.
 - **Not promised:** extensions that build on the screen or the saved sessions of Pi.
-- The model keeps the tools of xsidian-shell, with the same [rules](#commands); Pi's own are off. An extension's tool with the name of one of them is left out. What an extension does in its own code is not checked.
-- To use a model an extension adds, name it as `provider/model` in `models.chat`, for that step only. Extensions keep their settings in `~/.xsidian-shell/pi/`; nothing of a Pi of yours is read.
+- The model keeps the tools of xsidian-shell, with the same [rules](#commands); Pi's own are off. An extension's tool with the name of one of them is left out, and the agents other than the conversation get none of an extension's tools. What an extension does in its own code is not checked.
+- To use a model an extension adds, choose it with [`/model`](#choosing-the-model), for every step, or name it as `provider/model` in `models`, for the steps you want. Extensions keep their settings in `~/.xsidian-shell/pi/`; nothing of a Pi of yours is read.
 - An extension that does not load is named and left out.
 - Running the conversation on Pi, what it spends and how it summarizes can differ from without extensions.
 
-**Claude with your subscription.** [`pi-claude-bridge`](https://pi.dev/packages) adds the models of Claude Code. Install it, run `claude auth login`, and set `"models": { "chat": "claude-bridge/claude-opus-5-6" }`. Claude Code runs with no tools of its own, but **the hooks and plugins of your `~/.claude/settings.json` do run**; `~/.xsidian-shell/pi/claude-bridge.json` with `{"provider": {"userSettings": false}}` turns them off. It takes about 360 MB.
+**Claude with your subscription.** [`pi-claude-bridge`](https://pi.dev/packages) adds the models of Claude Code. Install it, run `claude auth login`, and choose one of its models with `/model`, such as `claude-bridge/claude-opus-5-6`. Claude Code runs with no tools of its own, but **the hooks and plugins of your `~/.claude/settings.json` do run**; `~/.xsidian-shell/pi/claude-bridge.json` with `{"provider": {"userSettings": false}}` turns them off. When every agent uses it, those hooks run in each one, a large change spends a good part of your quota, and Claude Code keeps a record of each agent under `~/.claude/projects`, one folder for each copy a review works in. It takes about 360 MB.
 
 ## Configuration
 
@@ -315,7 +315,7 @@ A terminal option wins over this file, which wins over what was chosen with `/mo
 - A change edits files without asking, only on a clean Git tree. It cannot write outside the project, through links, in `.git/`, or in files that are sensitive, excluded, ignored by Git or `xsidian-shell.config.json`.
 - **No command changes `xsidian-shell.config.json`.** When one that xsidian-shell runs (the agent's, a check or `format`) rewrites, removes or creates it, it is put back and said. An edit of yours made while a command runs is undone too. A program a command leaves running could still change it afterwards.
 - **The skills of your packages are text a model reads in every project.** Only what you `add` is used. See [Packages](#packages-beta).
-- **The extensions of your packages are code that runs as you**, on the screen, once you accept it. See [Extensions](#extensions).
+- **The extensions of your packages are code that runs as you**, on the screen, once you accept it, and inside every agent when you choose a model that one adds. See [Extensions](#extensions).
 - **Most commands run without asking**, with your permissions, and can do anything you can, including reading your credentials or writing outside the project. Only what is listed in [Commands](#commands) asks or is blocked. The worker can edit the scripts and tests a check runs, and they run what was edited.
 - **The `verify` and `format` commands of a project run as soon as you ask for a change.** Do not use xsidian-shell on a repository you do not trust.
 - A review of a risky change runs the project's code and commands the model writes, in a copy that is [not a sandbox](#the-copy-where-a-review-runs-things).

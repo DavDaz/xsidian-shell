@@ -68,7 +68,12 @@ These never justify complexity ahead of need: the over-engineering limit above d
 
 ### Agents
 
-Each step calls `AgentRunner.run()` (`core/agent-runner.ts`) with a fresh agent, an access level (`none`, `read`, `probe`, `write`), a turn limit and a reading budget. `adapters/strands/agent.ts` is the only implementation of `AgentRunner` outside the tests; it also gives a `Conversation`, a runner that remembers until it is reset. The other `Conversation` is `adapters/pi/conversation.ts`, used by the screen only when a package with extensions is installed: a session of Pi with our tools, loaded lazily. Both are a session of `adapters/strands/session.ts`, whose window (`window.ts`) summarizes the older messages near the limit of the model. The session enforces what asking the model did not achieve: the last 2 turns are reserved for the answer, and a worker that has not tried to edit after `writeBy` turns loses its reading tools.
+Each step calls `AgentRunner.run()` (`core/agent-runner.ts`) with a fresh agent, an access level (`none`, `read`, `probe`, `write`), a turn limit and a reading budget. A `Conversation` is a runner that remembers until it is reset. Each has two implementations:
+
+- On Strands (`adapters/strands/agent.ts`), for Bedrock. Both are a session of `adapters/strands/session.ts`, whose window (`window.ts`) summarizes the older messages near the limit of the model.
+- On Pi, loaded lazily: the conversation (`adapters/pi/conversation.ts`) of the screen when a package with extensions is installed, and the runner (`adapters/pi/runner.ts`) of a step whose model is `provider/id`, one an extension adds. Both are a session of `adapters/pi/session.ts`. A runner loads only the extension that gives its model, and is given only our tools.
+
+Both engines enforce what asking the model did not achieve: the last 2 turns are reserved for the answer, and a worker that has not tried to edit after `writeBy` turns loses its reading tools (`writingRule` in `core/agent-runner.ts`).
 
 The model of each step comes from `resolveModel` (`adapters/config.ts`): the `/model` of this session, `--model`, the project file, the saved choice, the default. `adapters/catalog.ts` knows the limits of the Bedrock models; a new call to Bedrock must respect them.
 
@@ -97,7 +102,7 @@ The interfaces in `core/project.ts` are split by permission, and each has one ad
 - Text from a model or a command goes through `clean`, `cleanLines` or `visible` before it is printed. A command shown to the person uses `visible`, which escapes hidden characters instead of removing them.
 - The configuration is a strict Zod object, so an unknown field is an error. A new field goes in `adapters/config.ts` and in the table of `README.md`.
 - The build flags keep the executable from loading the `.env` or `bunfig.toml` of the project where it runs. Keep them. `--compile-autoload-package-json` is for the extensions, which cannot find their dependencies without it.
-- Extensions are third-party code with all the permissions of the person. Only the screen loads them, only from `~/.xsidian-shell/packages/`; no other agent does, the reviewer least of all.
+- Extensions are third-party code with all the permissions of the person, loaded only from `~/.xsidian-shell/packages/`. The conversation of the screen loads them. Any other agent, the reviewer too, loads one only when its model is one the extension adds (picked with /model, `--model` or the configuration of the project), and then only that one, with no tool of its own. Nothing else may bring third-party code into an agent.
 
 ## Tests
 

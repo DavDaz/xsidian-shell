@@ -740,7 +740,7 @@ Later: prompts as `/name` and `/skill:name` on the screen.
 
 David wants any package of pi.dev to work, such as `pi-claude-bridge`. Of the 98 most popular ones looked at, 73 declare extensions and 21 skills. Writing the API of Pi ourselves (some 40 events, sessions, models and screen) is not worth it.
 
-- Approved by David: Pi as a library (`@earendil-works/pi-coding-agent`), its session behind our `Conversation`, for the screen only and only when a package with extensions is installed. Our tools stay the ones the model has. The reviewer gets none of it.
+- Approved by David: Pi as a library (`@earendil-works/pi-coding-agent`), its session behind our `Conversation`, for the screen only and only when a package with extensions is installed. Our tools stay the ones the model has. The reviewer gets none of it (changed for the models an extension adds: see "Choosing the model").
 - Phases, each with approval: **1** install the code (done), **2** the engine (done), **3** commands and screen parts of the extensions.
 - Accepted with it: the code of an extension runs with all the permissions of the person, past our checks, as in Pi. So `add` asks, and no installation script runs.
 - **Spike (not in the repository), with 1.12.0 and Bun 1.5.0.** A compiled binary loads an extension from disk, its own tools win over an extension's of the same name, and `pi-claude-bridge` registers its models. It needs `--compile-autoload-package-json`: without it the bridge loads and fails on first use. The binary grows about 13 MB, and the bridge takes 359 MB installed.
@@ -853,7 +853,23 @@ The only way to change model was to write its id in the configuration. `/model` 
 - **Two sources:** what the account offers in the region (`ListInferenceProfiles`, `ListFoundationModels`), crossed with the catalog Pi ships, which keeps the ones that can use tools and gives name, window, longest answer and price. No list of our own to keep up to date.
 - **Precedence:** what is picked in a session wins over everything; on the next start, `--model`, the project file, the saved choice, the default. A project that names its models keeps them, as project settings do in Pi. `models.*` lost its default in the schema so that naming one can be told apart.
 - The conversation keeps what was said. On Strands a new session takes the messages without the reasoning blocks, which another model refuses; on Pi it is `setModel`.
-- **Phase 2, not done:** the models of extensions in the list. They need an `AgentRunner` on Pi for the other agents, and their code would then run in the reviewer.
+- **Phase 2:** the models of extensions are in the list too (David approved it, 2026-12-28), so they run every agent, and the code of their extension then runs in the planner and the reviewer.
+
+How phase 2 is made:
+
+- `createPiRunner` is the second `AgentRunner` outside the tests: a session of Pi for each run, as a fresh agent on Strands, with the same tools of `createTools`. The session is shared with the conversation (`adapters/pi/session.ts`), and the rule that stops reading moved to core, for both engines. Bedrock stays on Strands: `cli.ts` picks the engine from the name, `provider/id` or not.
+- A runner loads only the extension that gives the model. Which one it is, is found by opening a session with each in turn: the bridge registers its models only when a session starts, so asking a session is what works.
+- A runner is given only our tools, whatever the extension adds, and a call to another is refused.
+
+Spike (not in the repository), with `pi-claude-bridge` 0.13.4: three sessions at once, each with a tool of its own, got each its own result; the one that stayed open remembered after the others closed, and after being forgotten.
+
+Trial (the built binary, a toy project, Claude Haiku 5.5 through the bridge, on David's subscription, with the hooks turned off):
+
+- A permission change on the screen: the worker, then a review in its copy with our tools, its own test and the risk judged; approved and verified.
+- A large change from the command line with the saved model: plan, three tasks, three commits, 10 tests passing. It had no task with a risk, so no review.
+- With the package removed, the screen and a request said the model is given by no package and went on with Ergo (0.004 USD).
+- Claude Code keeps a record under `~/.claude/projects` for each folder an agent works in, the copy of each review included.
+- Not tried: a large change with a review through the bridge, another extension that gives models, and the hooks of a person turned on in every agent.
 
 Found while building and trying it, and fixed:
 
@@ -946,7 +962,7 @@ src/
     phases/           one function per step: triage, explore, plan, work, verify, final
   adapters/           everything that touches the outside world
     strands/          agent.ts, session.ts, window.ts, tools.ts
-    pi/               the screen's conversation on Pi, when there are extensions: conversation.ts, tools.ts, ui.ts
+    pi/               on Pi, the conversation when there are extensions and the agents of their models: session.ts, conversation.ts, runner.ts, tools.ts, ui.ts
       coding-tools/   the tools of the screen's agent
     open-files.ts     what that agent reads: everything but secrets
     edit-match.ts     how its edits find their text

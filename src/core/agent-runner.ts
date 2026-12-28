@@ -82,6 +82,32 @@ export function toolTurns(maxTurns: number): number {
   return Math.max(1, maxTurns - 2)
 }
 
+const EDITING = new Set(['edit_files', 'create_file'])
+
+const READING_A_FILE = new Set(['read_file', 'search_code'])
+
+const plain = (path: unknown) => (typeof path === 'string' ? path.replace(/^(\.\/)+/, '') : undefined)
+
+/**
+ * A model may keep reading until its turns run out. Once `writeBy` turns pass without an attempt to edit, only editing
+ * is left. A failed attempt counts, so it can read again to fix it. The files in `unread` did not fit in the prompt, so
+ * they can be read for `writeBy` turns more. Gives what judges each call of one run: why it is refused, or nothing.
+ */
+export function writingRule({ writeBy, unread }: Pick<AgentRequest<z.ZodType>, 'writeBy' | 'unread'>): (turn: number, call: ToolCall) => string | undefined {
+  const pending = new Set(unread?.map(plain))
+  let tried = false
+  return (turn, { name, input }) => {
+    if (writeBy === undefined) return undefined
+    if (EDITING.has(name)) {
+      tried = true
+      return undefined
+    }
+    if (tried || turn <= writeBy) return undefined
+    const wanted = turn <= 2 * writeBy && READING_A_FILE.has(name) && pending.has(plain((input as { path?: unknown } | null)?.path))
+    return wanted ? undefined : 'Stop reading: make the change now with what you have.'
+  }
+}
+
 /** Runs an agent and returns schema-validated data. A phase gets a fresh one on each run. */
 export interface AgentRunner {
   run<T extends z.ZodType>(request: AgentRequest<T>): Promise<AgentResponse<z.infer<T>>>
