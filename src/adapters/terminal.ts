@@ -302,7 +302,7 @@ export function createCorrect(
     if (!interactive) return false
 
     print(`\nThe review blocks this change:\n${blockers(verdict).join('\n')}`)
-    const answer = await prompts.confirm({ message: 'Let the worker correct it once?', initialValue: true })
+    const answer = await prompts.confirm({ message: 'Let the worker correct it? If the same problem is still there, it tries once more.', initialValue: true })
     return !prompts.isCancel(answer) && answer === true
   }
 }

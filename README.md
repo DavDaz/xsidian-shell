@@ -191,7 +191,7 @@ After the checks, a new agent gets what was asked, the requirements, the risks, 
 
 - **approved:** every requirement met and nothing blocks.
 - **inconclusive:** something could not be checked, the diff was over 60,000 characters, or the reviewer failed. It never counts as approval: a large task is committed only if you say so. A small change shows it and exits as usual.
-- **rejected:** a requirement is not met or a finding blocks. If you agree, a worker gets one correction, the checks run again and only what blocked is reviewed again. If it stands, nothing is committed and xsidian-shell exits with code 1.
+- **rejected:** a requirement is not met or a finding blocks. If you agree, a worker gets a correction, the checks run again and only what blocked is reviewed again. When that review sees the same problem still there, a second correction follows without asking; a new problem, or one it could not check, earns none. If it stands, nothing is committed and xsidian-shell exits with code 1.
 
 A finding about a file that does not exist does not block. xsidian-shell offers no way to override a rejection: if you disagree, commit the change yourself and mark the task done in the document.
 
@@ -200,7 +200,7 @@ A finding about a file that does not exist does not block. xsidian-shell offers 
 The reviewer proposes up to 5 test files, 20,000 characters in all. The program reads each file from the copy, not from the answer, and runs its command there; one that cannot run, or whose command sets a variable (it could choose which database the test empties), is left out.
 
 - **approved:** another worker adds the ones that passed, as new files, and the checks and those tests run again. Anything else changed meanwhile makes the review inconclusive. A test that fails in your project fails the change.
-- **rejected**, and you agree to the correction: the worker that corrects gets them, and the ones it adds are run with the checks. One that failed and that the reviewer marks as showing an advisory finding is left out and only listed, as `failed, advisory`: it may ask for what contradicts your tests. If the check of the correction approves, the new ones it proposes and that passed are added as after an approval.
+- **rejected**, and you agree to the correction: the worker that corrects gets them, and the ones it adds are run with the checks. A second correction is given only the ones not in the project yet. One that failed and that the reviewer marks as showing an advisory finding is left out and only listed, as `failed, advisory`: it may ask for what contradicts your tests. If the check of a correction approves, the new ones it proposes and that passed are added as after an approval.
 - Otherwise they are only listed, as the change may be dropped.
 
 ### The copy where a review runs things
@@ -218,7 +218,7 @@ When no task is left, a feature with a risk, in its header or on a task, is revi
 
 - **approved:** the log gets a `final review` entry, committed as `docs(odd): review <feature>`.
 - **inconclusive:** xsidian-shell asks whether to close the feature anyway.
-- **rejected:** if you agree, a worker gets one correction, the checks run and only what blocked is reviewed again. When it holds, it is committed with the log entry; one that was not verified is committed only if you say so. When it stands, the changes stay in the tree, the document is untouched and xsidian-shell exits with code 1.
+- **rejected:** if you agree, a worker gets a correction, the checks run and only what blocked is reviewed again, with a second one if the same problem is still there. When it holds, it is committed, in one commit with the log entry; one that was not verified is committed only if you say so. When it stands, the changes stay in the tree, the document is untouched and xsidian-shell exits with code 1.
 
 It needs a clean tree. A review not made, because you stopped or it failed, is made by the next `resume`, on the branch the document names; `resume <feature>` also takes one by name.
 

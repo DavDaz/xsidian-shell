@@ -262,7 +262,7 @@ test('shows what blocks the change before asking to spend a correction', async (
   for (const part of ['S1', 'Only admins', 'a.ts:3', 'Check removed', 'Anyone reads']) expect(text).toContain(part)
   expect(text).not.toContain('A nit')
   expect(text).not.toContain('\u001b')
-  expect(shown[0]).toEqual({ message: 'Let the worker correct it once?', initialValue: true })
+  expect(shown[0]).toEqual({ message: 'Let the worker correct it? If the same problem is still there, it tries once more.', initialValue: true })
 })
 
 test.each([

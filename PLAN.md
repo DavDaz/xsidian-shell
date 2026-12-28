@@ -769,6 +769,21 @@ Both found in the trial of "Changing the plan of a large change".
 
 Limits: a blocker marked as advisory loses its test, though it is still corrected and checked again; two tests of blockers could still contradict each other, which has not been seen; a delete written another way still asks. Not tried with a real model.
 
+### A second correction (2026-12-28, branch `feat/second-correction`)
+
+xsidian-shell allowed one correction of what a review blocks. gentle-shell allows a second one, without asking, only when the recheck shows the same blocker still failing, and never for a new finding. David chose to do the same: the first one is still asked about, and the question says that a second one can follow.
+
+- The program decides: `recheck()` marks `persists` when a requirement or a blocker it was asked about comes back as `unmet`, and `correctsAgain()` in `core/phases/verify.ts` allows two corrections in all. `not_checked`, a failed reviewer or only a new problem give none. When an old problem stays beside a new one, the second correction gets both.
+- What the check said of a blocker that stands (`after`) goes to the second worker, which is told to find the cause instead of repeating itself, and to the report.
+- A test of the reviewer that is already in the project is run and not asked for again.
+- On the final review the two are one: one commit, and the log says `after two corrections`. There is no question before the second, so a stop is looked at there.
+- The checks keep their 3 attempts in all, so a second correction with a failing check may get no other attempt.
+- Tried with Ergo (2026-12-28, about 0.34 USD, two toy repositories, approved by David; `dist/xsidian-shell` through herdr). A first correction that fails was not expected on its own, so it was forced: the `format` command of the trial project undid it and skipped the tests it added. Review, workers and questions were the real ones.
+  - A pending task with a permission check missing: rejected, one question, the first fix undone, rejected again, a second correction without asking, approved and committed.
+  - The final review of a finished feature with the same fault: the same, reported as `Two corrections:`, logged `after two corrections`, one commit.
+  - On a task nothing on the screen says that a second correction was made: only the tool lines show it.
+- **Found, older than this change: a command can change `xsidian-shell.config.json`.** In the second trial the second worker found the sabotage, removed `format` from the configuration with a command, and it was committed; the review approved it. `git-workspace.ts` refuses that file to the file tools only, and the README says a change cannot write it. Not fixed.
+
 ## Pending: gaps against gentle-shell
 
 Reviewed on 2026-12-26 and 2026-12-27 against gentle-shell 5.4.0, installed in `~/.local/lib/node_modules/gentle-pi/`. The aim is to follow its way of working; a difference needs a reason David agreed to. Done: which commands ask, test first, statuses (A), the risk list (B), the final review (C) and the probes (D).
@@ -777,7 +792,6 @@ Reviewed on 2026-12-26 and 2026-12-27 against gentle-shell 5.4.0, installed in `
 
 ### Smaller differences, not scheduled
 
-- A second correction: gentle-shell allows it when the same blocker is still there. xsidian-shell allows exactly one.
 - Test first: gentle-shell also asks for other cases and a refactor step.
 
 ### Trials

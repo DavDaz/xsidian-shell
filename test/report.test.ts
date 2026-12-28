@@ -517,6 +517,19 @@ test('a correction of the feature is shown before what the review says of it', (
   expect(report.indexOf('+owner')).toBeLessThan(report.indexOf('Review: approved'))
 })
 
+test('two corrections are named, and why a problem is still there', () => {
+  const finding = { file: 'a.ts', problem: 'No owner check', failingCase: 'Anyone reads', severity: 'blocker' as const, exists: true, after: 'wrong route' }
+
+  const report = formatFinal({
+    verdict: { status: 'rejected', requirements: [metS1], findings: [finding] },
+    correction: { status: 'verified', summary: 'Added the owner', checks: [], files: ['a.ts'], diff: '+owner' },
+    twice: true,
+    tokens: FAKE_TOKENS,
+  })
+
+  for (const part of ['Two corrections:', 'Fails when: Anyone reads. After the correction: wrong route']) expect(report).toContain(part)
+})
+
 const proposed = (path: string, passed: boolean) => ({ path, command: `bun test ${path}`, requirements: [], content: 'SECRET CONTENT', passed })
 const reviewedWith = (review: object) =>
   formatTask(reviewedTask, { ...outcome, status: 'verified', review: { status: 'approved', requirements: [], findings: [], ...review } })

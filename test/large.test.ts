@@ -1037,6 +1037,18 @@ test('what blocks the feature is corrected and committed with the log', async ()
   expect(result.tokens.total).toBe(FAKE_TOKENS.total * 3)
 })
 
+test('what persists is corrected twice and committed once', async () => {
+  const still = { requirements: [{ id: 'B1', verdict: 'unmet', reason: 'same' }], findings: [] }
+  const { resume, state, worker } = closed(['done'], { reviews: [refusal, still, fixed], replies: [fix] })
+
+  const result = await resume()
+
+  expect(result.status).toBe('finished')
+  expect(worker.requests).toHaveLength(2)
+  expect(state.commits).toEqual([{ paths: ['a.sql', PATH], message: 'fix: keep the owner', body: `Final review of ${PATH}` }])
+  expect(log(state)).toContain('after two corrections, verified with `bun test`.')
+})
+
 test('a correction without a conventional message gets one', async () => {
   const { resume, state } = closed(['done'], { reviews: [refusal, fixed], replies: [{ ...fix, commit: 'owner' }] })
 

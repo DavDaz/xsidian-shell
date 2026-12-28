@@ -147,6 +147,28 @@ test('still rejected when the second check fails, with the first blockers standi
   expect(verdict.findings.map((one) => one.problem)).toEqual(['No owner check'])
 })
 
+test.each([
+  ['a blocker is still there', { requirements: [met('S2'), { ...met('B1'), verdict: 'unmet' }], findings: [] }, true],
+  ['a requirement is still unmet', { requirements: [{ ...met('S2'), verdict: 'unmet' }, met('B1')], findings: [] }, true],
+  ['it cannot tell', { requirements: [met('S2'), { ...met('B1'), verdict: 'not_checked' }], findings: [] }, false],
+  ['only something new blocks', { requirements: [met('S2'), met('B1')], findings: [{ ...finding, problem: 'Now it throws' }] }, false],
+])('the same problem persists when %s', async (_, reply, persists) => {
+  const first = await rejected()
+
+  const { verdict } = await recheck(fakeRunner(reply).runner, fakeProject(['src/a.ts']), input, first, 12)
+
+  expect(Boolean(verdict.persists)).toBe(persists)
+})
+
+test('a blocker that stands says why it is still there', async () => {
+  const first = await rejected()
+  const reply = { requirements: [met('S2'), { id: 'B1', verdict: 'unmet', reason: 'the check is on the wrong route' }], findings: [] }
+
+  const { verdict } = await recheck(fakeRunner(reply).runner, fakeProject(['src/a.ts']), input, first, 12)
+
+  expect(verdict.findings).toMatchObject([{ problem: 'No owner check', after: 'the check is on the wrong route' }])
+})
+
 test('a fix does not approve what the first check could not tell', async () => {
   const reply = { requirements: [{ ...met('S1'), verdict: 'not_checked' }, met('S2')], findings: [finding] }
   const first = (await run(reply).result).verdict

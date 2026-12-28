@@ -165,10 +165,10 @@ function requirementLine({ id, verdict, text, reason }: CheckedRequirement): str
   return `- ${clean(id)} ${verdict.replace('_', ' ')}: ${clean(text)} (${clean(reason)})`
 }
 
-function findingLine({ severity, file, line, problem, failingCase, exists }: CheckedFinding): string {
+function findingLine({ severity, file, line, problem, failingCase, exists, after }: CheckedFinding): string {
   const at = line ? `:${line}` : ''
   const missing = exists ? '' : ' (NOT FOUND, so it does not block)'
-  return `- ${severity} ${clean(file)}${at}: ${clean(problem).replace(/\.+$/, '')}. Fails when: ${clean(failingCase)}${missing}`
+  return `- ${severity} ${clean(file)}${at}: ${clean(problem).replace(/\.+$/, '')}. Fails when: ${clean(failingCase)}${after ? `. After the correction: ${clean(after)}` : ''}${missing}`
 }
 
 /** Only what stops the change. */
@@ -271,8 +271,9 @@ export function formatTask(task: Task, work: Outcome): string {
 }
 
 /** What the review of the whole feature found, after its correction when it had one. */
-export function formatFinal({ verdict, correction }: FinalReview): string {
-  return ['Final review of the whole feature', ...(correction ? ['One correction:', ...worked(correction)] : []), reviewed(verdict)].join('\n\n')
+export function formatFinal({ verdict, correction, twice }: FinalReview): string {
+  const corrected = correction ? [twice ? 'Two corrections:' : 'One correction:', ...worked(correction)] : []
+  return ['Final review of the whole feature', ...corrected, reviewed(verdict)].join('\n\n')
 }
 
 /** The checks of the run that did not pass, whose output was shown when they ran. */

@@ -623,7 +623,7 @@ class Run {
     const how = correction && !unverified ? `verified with ${ran}` : 'committed without verification'
     const entry = [
       `${verdict.status === 'approved' ? 'approved' : 'inconclusive, closed anyway'}, of the changes since ${from.slice(0, 7)}`,
-      correction ? `, after one correction, ${how}. ${correction.summary}` : tests ? `, with tests added: ${verdict.added?.join(', ')}.` : '.',
+      correction ? `, after ${result.twice ? 'two corrections' : 'one correction'}, ${how}. ${correction.summary}` : tests ? `, with tests added: ${verdict.added?.join(', ')}.` : '.',
     ].join('')
     const done = closeReview(text, entry, today)
     await documents.write(name, done)

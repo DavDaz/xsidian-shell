@@ -12,6 +12,8 @@ const READ_BUDGET = 60_000
 const MAX_TESTS = 5
 /** Of all the tests together: they are sent to the worker that adds them. */
 const MAX_TEST_TEXT = 20_000
+/** As gentle-shell: the second one only for the same problem. */
+const MAX_CORRECTIONS = 2
 
 const CANNOT_RUN = 'You change nothing.'
 const PROBING = `You work in a temporary copy of the project, where you may run commands. Nothing there reaches the project. You report, you do not fix: leave the files of the change as they are.
@@ -99,7 +101,8 @@ export interface ProbeTest {
 export const proving = (tests: ProbeTest[] = []) => tests.filter((test) => !test.advisory)
 
 export type CheckedRequirement = Requirement & Omit<Review['requirements'][number], 'id'>
-export type CheckedFinding = Review['findings'][number] & { exists: boolean }
+/** `after`: what the check of a correction said of a blocker that is still there. */
+export type CheckedFinding = Review['findings'][number] & { exists: boolean; after?: string }
 
 export interface Verdict {
   status: 'approved' | 'inconclusive' | 'rejected'
@@ -118,6 +121,8 @@ export interface Verdict {
   unprobed?: string
   /** Files of the project that changed while it was reviewed. */
   moved?: string[]
+  /** The check of a correction saw that something it had to fix still happens. */
+  persists?: true
 }
 
 export interface Verification {
@@ -273,7 +278,12 @@ export async function recheck(
   const verdictOf = (id: string) => second.requirements.find((one) => one.id === id)!
 
   const requirements = first.requirements.map((one) => (one.verdict === 'unmet' ? { ...one, ...verdictOf(one.id), text: one.text } : one))
-  const standing = problems.filter(({ id }) => verdictOf(id).verdict !== 'met').map(({ finding }) => finding)
+  const standing = problems.flatMap(({ id, finding }) => {
+    const { verdict, reason } = verdictOf(id)
+    return verdict === 'met' ? [] : [{ ...finding, after: reason }]
+  })
+  // Seen to happen still: what could not be checked does not count.
+  const persists = [...unmet, ...problems].some(({ id }) => verdictOf(id).verdict === 'unmet')
   // The ones that stand, then whatever the correction broke.
   const findings = [...standing, ...second.findings]
   const confirmed = requirements.every((one) => !unmet.some(({ id }) => id === one.id) || one.verdict === 'met')
@@ -283,8 +293,13 @@ export async function recheck(
   const earlier = first.tests ?? []
   const tests = [...earlier, ...(second.tests ?? []).filter((one) => !earlier.some(({ path }) => path === one.path))]
 
-  return { ...again, verdict: { ...second, status, requirements, findings, ...(tests.length > 0 ? { tests } : {}) } }
+  const marked = { ...(tests.length > 0 ? { tests } : {}), ...(persists ? { persists } : {}) }
+
+  return { ...again, verdict: { ...second, status, requirements, findings, ...marked } }
 }
+
+/** Whether what a correction did not fix gets another one, without asking. A new problem earns none. */
+export const correctsAgain = (verdict: Verdict, made: number) => made < MAX_CORRECTIONS && verdict.persists === true
 
 type Tree = Pick<Workspace, 'changes' | 'diff'>
 

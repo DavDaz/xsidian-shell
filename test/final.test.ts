@@ -17,7 +17,7 @@ const input: FinalInput = {
   checks: [{ command: 'bun test', status: 'passed' }],
 }
 
-function setup({ reviews = [met] as unknown[], replies = [done] as unknown[], corrects = true, exitCode = 0, changed = true, padding = 0 } = {}) {
+function setup({ reviews = [met] as unknown[], replies = [done] as unknown[], corrects = true, exitCode = 0, changed = true, padding = 0, signal = undefined as AbortSignal | undefined } = {}) {
   const verifier = fakeRunner(...reviews)
   const worker = fakeRunner(...replies)
   /** Where each checkpoint was taken: the changes before the correction are those since there. */
@@ -46,6 +46,7 @@ function setup({ reviews = [met] as unknown[], replies = [done] as unknown[], co
     verifier: { runner: verifier.runner, maxTurns: 12 },
     correct: async () => corrects,
     onReview: () => {},
+    signal,
   }
   return { verifier, worker, checkpoints, run: () => reviewFeature(dependencies, input) }
 }
@@ -117,3 +118,48 @@ test('a blocker the correction did not fix still blocks', async () => {
 
   expect((await run()).verdict.status).toBe('rejected')
 })
+
+const unfixed = { requirements: [{ id: 'B1', verdict: 'unmet', reason: 'the check is on the wrong route' }], findings: [] }
+const fixed = { requirements: [{ id: 'B1', verdict: 'met', reason: 'fixed' }], findings: [] }
+
+test('the same problem gets a second correction, and both are reported as one', async () => {
+  const { run, verifier, worker } = setup({
+    reviews: [refused, unfixed, fixed],
+    replies: [{ ...done, commit: 'fix: count code points' }, { ...done, summary: 'Counted them in the other route', commit: 'fix: other' }],
+  })
+
+  const result = await run()
+
+  expect(result).toMatchObject({ twice: true, verdict: { status: 'approved' } })
+  expect(result.correction).toMatchObject({ status: 'verified', commit: 'fix: count code points' })
+  expect(result.correction?.summary).toBe('Counted code points. Counted them in the other route')
+  expect([worker.requests.length, verifier.requests.length]).toEqual([2, 3])
+  for (const part of ['the check is on the wrong route', 'not committed', 'did not fix']) expect(worker.requests[1]?.prompt).toContain(part)
+  expect(result.tokens.total).toBe(FAKE_TOKENS.total * 5)
+})
+
+test('the feature stays blocked when the second correction does not fix it either', async () => {
+  const { run, worker } = setup({ reviews: [refused, unfixed] })
+
+  const result = await run()
+
+  expect(result).toMatchObject({ twice: true, verdict: { status: 'rejected' } })
+  expect(worker.requests).toHaveLength(2)
+})
+
+test('once stopped, the feature gets no second correction', async () => {
+  const stop = new AbortController()
+  const { run, worker, verifier } = setup({ reviews: [refused, unfixed], signal: stop.signal })
+  const reading = verifier.runner.run.bind(verifier.runner)
+  // Stopped as the check of the first correction ends.
+  verifier.runner.run = async (request) => {
+    const answer = await reading(request)
+    if (verifier.requests.length === 2) stop.abort()
+    return answer
+  }
+
+  await run()
+
+  expect(worker.requests).toHaveLength(1)
+})
+

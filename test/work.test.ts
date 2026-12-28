@@ -14,6 +14,7 @@ const blocker = { file: 'src/a.ts', problem: 'No owner check', failingCase: 'Any
 const refusal = { requirements: [{ id: 'R1', verdict: 'met', reason: 'seen' }], findings: [blocker] }
 const fixed = { requirements: [{ id: 'B1', verdict: 'met', reason: 'checked' }], findings: [] }
 const done = { done: true, summary: 'Added it', checks: ['bun test'] }
+const unfixed = { requirements: [{ id: 'B1', verdict: 'unmet', reason: 'the check is on the wrong route' }], findings: [] }
 const passed: CommandResult = { approved: true, exitCode: 0, output: 'ok' }
 const failed: CommandResult = { approved: true, exitCode: 1, output: 'BOOM' }
 
@@ -512,13 +513,52 @@ test('blockers are asked about, corrected once, checked again and reviewed again
   expect(outcome).toMatchObject({ status: 'verified', review: { status: 'approved' } })
 })
 
-test('rejected when the blockers remain, with no second correction', async () => {
-  const { run, requests, reviews } = setup({ review: true, reviews: [refusal, refusal] })
+test('the same problem gets a second correction without asking again', async () => {
+  const { run, requests, reviews, corrections } = setup({ review: true, reviews: [refusal, unfixed, fixed] })
+
+  const outcome = await run()
+
+  expect(corrections).toEqual(['rejected'])
+  expect([requests.length, reviews.length]).toEqual([3, 3])
+  for (const part of ['No owner check', 'the check is on the wrong route', 'did not fix']) expect(requests[2]?.prompt).toContain(part)
+  expect(requests[1]?.prompt).not.toContain('did not fix')
+  expect(outcome).toMatchObject({ status: 'verified', review: { status: 'approved' } })
+})
+
+test('rejected when the same problem remains after the second correction', async () => {
+  const { run, requests, reviews } = setup({ review: true, reviews: [refusal, unfixed] })
 
   const outcome = await run()
 
   expect(outcome).toMatchObject({ status: 'rejected', review: { status: 'rejected' } })
+  expect([requests.length, reviews.length]).toEqual([3, 3])
+})
+
+test.each([
+  ['only a new problem blocks', { ...fixed, findings: [{ ...blocker, problem: 'Now it throws' }] }],
+  ['the problem cannot be checked', { requirements: [], findings: [] }],
+])('no second correction when %s', async (_, second) => {
+  const { run, requests, reviews } = setup({ review: true, reviews: [refusal, second] })
+
+  const outcome = await run()
+
+  expect(outcome.status).toBe('rejected')
   expect([requests.length, reviews.length]).toEqual([2, 2])
+})
+
+test('once stopped, there is no second correction', async () => {
+  const stop = new AbortController()
+  let runs = 0
+  const { run, requests } = setup({
+    review: true,
+    reviews: [refusal, unfixed],
+    signal: stop.signal,
+    // Stopped while the checks of the first correction run.
+    results: [{ approved: true, get exitCode() { if (++runs > 1) stop.abort(); return 0 }, output: '' }],
+  })
+
+  expect(await run()).toMatchObject({ status: 'incomplete', error: 'Stopped.' })
+  expect(requests).toHaveLength(2)
 })
 
 test('rejected without spending more when the person says no', async () => {

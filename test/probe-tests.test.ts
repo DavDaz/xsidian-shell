@@ -219,7 +219,8 @@ test('no test of the check of a correction is added when it still blocks', async
 
   const outcome = await run()
 
-  expect(briefs).toHaveLength(2)
+  // The requirement stays unmet, so it is corrected twice, and nothing is added after that.
+  expect(briefs).toHaveLength(3)
   expect(outcome.status).toBe('rejected')
 })
 
@@ -256,3 +257,17 @@ test('nor does the correction of a whole feature', async () => {
   expect(briefs[0]).not.toContain(legacy.path)
   expect(ran).not.toContain(legacy.command)
 })
+
+test('a second correction is not asked to add again a test that is in the project, which still runs', async () => {
+  const unfixed = { requirements: [{ id: 'R1', verdict: 'unmet', reason: 'same' }], findings: [] }
+  const again: Turn = (tree) => void tree.set('a.ts', 'fixed again')
+  const { run, briefs, ran } = setup({ turns: [change, fix, again], reviews: [mixed, unfixed, fixed], inCopy: 1 })
+
+  const outcome = await run()
+
+  expect(briefs).toHaveLength(3)
+  expect(briefs[2]).not.toContain(`--- ${probe.path}`)
+  expect(ran.filter((command) => command === probe.command)).toHaveLength(2)
+  expect(outcome).toMatchObject({ status: 'verified', review: { status: 'approved', added: [probe.path] } })
+})
+

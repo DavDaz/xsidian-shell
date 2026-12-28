@@ -57,12 +57,13 @@ if you choose one. A large one is planned in
 odd/tasks/<feature>.md, which you approve, then done task by task with one commit
 each, on a new branch when you are on the default one. Commit hooks are not run.
 When the last task of a feature with a risk is done, a separate agent reviews all it
-changed against every requirement, and what it blocks gets one correction, if you
-agree, in a commit of its own.
+changed against every requirement, and what it blocks gets a correction, if you
+agree, and a second one if the same problem is still there, in a commit of its own.
 A change with a high risk is also checked by a separate agent, which runs its own
-probes in a temporary copy of the project. What it blocks gets one correction, if
-you agree; a change still blocked is never committed by xsidian-shell. The tests it
-wrote are added to the project by the worker.
+probes in a temporary copy of the project. What it blocks gets a correction, if you
+agree, and a second one if the same problem is still there; a change still blocked
+is never committed by xsidian-shell. The tests it wrote are added to the project by
+the worker.
 resume continues the feature of the current branch, and can take the changes a
 task left uncommitted. Between tasks and on resume you can change something: the
 plan is rewritten and only the tasks it affects are done again. resume <feature>
