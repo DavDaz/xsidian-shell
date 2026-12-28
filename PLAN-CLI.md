@@ -698,18 +698,21 @@ David wants to use the packages of pi.dev in xsidian, as a beta: it stays if it 
 
 #### Trial with Bedrock (2026-12-28)
 
-The `small` request of the Comparison, on two clean copies of the trial project (7f680ba), with the built binary of this branch and the default models. One run each, launched and scored by Claude Code through herdr, with David's approval. Both were offered to fix a lint failure that was there before; the answer was no.
+The `small` request of the Comparison, on a clean copy of the trial project (7f680ba) for each run, with the built binary of this branch and the default models. One run each, launched and scored by Claude Code through herdr, with David's approval. All were offered to fix a lint failure that was there before; the answer was no.
 
-| | Without packages | With `ponytail` |
-|---|---|---|
-| Requirements met | 7 of 7 | 7 of 7 |
-| `read_skill` calls | not available | **0** |
-| Turns of the worker | 10 | 6 |
-| Tokens | 298,490 | 121,488 |
-| Cost (USD) | 0.098 | 0.060 |
+The first notice said to read a skill "when one fits what you are doing (…); otherwise leave it". The second says to compare the task with each description before the first other call, and that a description of that kind of work in general applies.
 
-- **The model did not read the skill**, although its description says to use it on any coding task. So the package added nothing: the lower cost is the difference between two runs, not the skill.
-- Open: what makes a fitting skill get read. A stronger notice (`INTRO` in `adapters/skills.ts`), or the person naming it (`/skill:name`). Try before deciding whether the beta stays.
+| | Without packages | `ponytail`, first notice | `ponytail`, second notice |
+|---|---|---|---|
+| Requirements met | 7 of 7 | 7 of 7 | 7 of 7 |
+| `read_skill` calls | not available | **0** | **1, the first call** |
+| Turns of the worker | 10 | 6 | 8 |
+| Tokens | 298,490 | 121,488 | 171,218 |
+| Cost (USD) | 0.098 | 0.060 | 0.071 |
+
+- **With the first notice the model did not read the skill**, although its description says to use it on any coding task. With the second it did.
+- **No benefit seen yet**: the three changes are practically the same, and the costs differ as much between runs as with the package. The request is too small for `ponytail` to show anything.
+- Not tried with the model: the planner, a skill with many documents (`modern-web-guidance`), and a request that no skill fits, to see that none is read.
 - Copies: `~/Work/xsidian-compare/pi-*`; logs: `~/Work/xsidian-compare-eval/logs/pi-*.log`.
 
 #### To integrate (David, 2026-12-28: once the screen work of `feat/context-window` is finished)

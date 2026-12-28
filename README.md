@@ -233,7 +233,7 @@ xsidian remove @dietrichgebert/ponytail
 ```
 
 - They are yours, not the project's: they are kept in `~/.xsidian/packages/`, so every project gets them and cloning a repository brings none. Neither Pi nor npm is needed.
-- The planner and the worker are told the name and the description of each skill, and read one, or one of its documents, when it fits. The screen shows it as `· read_skill ponytail`. The model decides: in the only trial so far it did not read a skill that fitted. The other agents, the reviewer included, do not get them.
+- The planner and the worker are told the name and the description of each skill, and read one, or one of its documents, when it fits. The screen shows it as `· read_skill ponytail`. The model decides which. The other agents, the reviewer included, do not get them.
 - **Only documents are saved** (`.md`, `.txt`, `.json`, `.yaml`). No code of a package reaches your disk and no script of it runs. The download is checked against the hash npm announces.
 - Not used yet: extensions, prompts and themes. A skill that depends on them, or on scripts of its own, will not work as written. A package with no skills is not installed.
 - A skill is text from a third party that a model reads and may follow. It grants no permission, but it can steer what the worker writes and runs: read a package before you add it. With skills installed, [downloading a program and running it asks first](#commands).
@@ -300,7 +300,7 @@ A terminal option wins over this file, which wins over the default. Never put cr
 - [x] **Phase 6:** large work: task document, commits and `resume`. Tried on a real project; gentle-shell can resume the document too.
 - [x] **Phase 7:** a separate verifier for high-risk changes. It caught a permission check removed on purpose, with the tests passing.
 - [x] **Probes:** the verifier runs its own cases in a temporary copy, and the project keeps its tests. In its trial, a review of a large feature used 19 of its 20 turns.
-- [ ] **Packages (beta):** the skills of Pi packages. Tried once with the model, which did not read the skill it was offered. The code of packages is a later step.
+- [ ] **Packages (beta):** the skills of Pi packages. On one small change the model read the skill that fitted, and no benefit was seen yet. The code of packages is a later step.
 
 Details in [PLAN-CLI.md](PLAN-CLI.md).
 

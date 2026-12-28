@@ -47,6 +47,8 @@ test('lists the skills with what each one does', () => {
   const { text, left } = catalog([made('a'), made('b')])
 
   expect(text).toContain('read_skill')
+  expect(text).toContain('Before your first other tool call')
+  expect(text).not.toContain('otherwise leave it')
   expect(text).toContain('- a: Does a.\n- b: Does b.')
   expect(left).toEqual([])
 })
