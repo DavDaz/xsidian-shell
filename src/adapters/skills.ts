@@ -1,6 +1,8 @@
 // Skills: guides for one kind of work, from the packages the person installed. An agent is told what each one does
 // and reads one when it fits. Their text comes from third parties, so it grants nothing.
 import { z } from 'zod'
+import { outline } from '../core/context.ts'
+import { XsidianError } from '../core/errors.ts'
 
 export interface SkillHeader {
   name: string
@@ -17,6 +19,9 @@ export interface Skill extends SkillHeader {
   /** Its guide, or one of `documents`. */
   read(path?: string): Promise<string>
 }
+
+/** The names of the documents of a skill, as many characters as an explorer gets of file names. */
+const MAX_NAMES = 10_000
 
 const FRONTMATTER = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(\r?\n|$)/
 /** As a name is written in the list and asked for, so without spaces. */
@@ -100,4 +105,23 @@ export function catalog(skills: Skill[]): { text: string; left: Skill[] } {
 export function withSkills(instructions: string, skills: Skill[]): string {
   const { text } = catalog(skills)
   return text ? `${instructions}\n\n${text}` : instructions
+}
+
+export function findSkill(skills: Skill[], name: string): Skill {
+  const found = skills.find((one) => one.name === name)
+  if (!found) throw new XsidianError(`There is no skill ${name}. There are: ${skills.map((one) => one.name).join(', ')}`)
+  return found
+}
+
+/** The guide of a skill with the names of its documents, one of them, or the names in one of its folders. */
+export async function skillText(skill: Skill, path = ''): Promise<string> {
+  const name = path.replace(/^(\.\/)+/, '').replace(/\/+$/, '')
+  if (!name || name === 'SKILL.md') {
+    const guide = await skill.read()
+    if (skill.documents.length === 0) return guide
+    return `${guide}\n\nDocuments of this skill, read one with path:\n${outline(skill.documents, MAX_NAMES)}`
+  }
+
+  const inside = skill.documents.filter((document) => document.startsWith(`${name}/`))
+  return inside.length > 0 ? outline(inside, MAX_NAMES) : skill.read(name)
 }

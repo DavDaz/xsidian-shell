@@ -21,6 +21,28 @@ function listed(lines: string[], notices: string[]): string {
   return noted(cut.content, cut.truncatedBy ? [...notices, `${READ_LIMIT} limit reached`] : notices)
 }
 
+/**
+ * The lines of a text from `offset`, as many as `limit` and the limits allow, saying how to go on. `tooLong` answers for
+ * a first line that does not fit on its own.
+ */
+export function paged(text: string, offset: number | undefined, limit: number | undefined, tooLong: (line: number, size: string) => string): string {
+  const lines = text.split('\n')
+  const start = offset ? Math.max(0, Math.floor(offset) - 1) : 0
+  if (start >= lines.length) throw new Error(`Offset ${offset} is beyond end of file (${lines.length} lines total)`)
+
+  const end = limit === undefined ? lines.length : Math.min(start + atLeastOne(limit, 1), lines.length)
+  const cut = truncateHead(lines.slice(start, end).join('\n'))
+  const first = start + 1
+  if (cut.truncatedBy && cut.outputLines === 0) return tooLong(first, formatSize(Buffer.byteLength(lines[start]!, 'utf8')))
+  if (cut.truncatedBy) {
+    const last = start + cut.outputLines
+    const why = cut.truncatedBy === 'bytes' ? ` (${formatSize(MAX_BYTES)} limit)` : ''
+    return noted(cut.content, [`Showing lines ${first}-${last} of ${lines.length}${why}. Use offset=${last + 1} to continue.`])
+  }
+  if (end < lines.length) return noted(cut.content, [`${lines.length - end} more lines in file. Use offset=${end + 1} to continue.`])
+  return cut.content
+}
+
 function readTool(files: OpenFiles) {
   return tool({
     name: 'read',
@@ -30,26 +52,10 @@ function readTool(files: OpenFiles) {
       offset: z.number().optional().describe('Line number to start reading from (1-indexed)'),
       limit: z.number().optional().describe('Maximum number of lines to read'),
     }),
-    callback: async ({ path, offset, limit }) => {
-      const lines = (await files.text(path)).split('\n')
-      const start = offset ? Math.max(0, Math.floor(offset) - 1) : 0
-      if (start >= lines.length) throw new Error(`Offset ${offset} is beyond end of file (${lines.length} lines total)`)
-
-      const end = limit === undefined ? lines.length : Math.min(start + atLeastOne(limit, 1), lines.length)
-      const cut = truncateHead(lines.slice(start, end).join('\n'))
-      const first = start + 1
-      if (cut.truncatedBy && cut.outputLines === 0) {
-        const size = formatSize(Buffer.byteLength(lines[start]!, 'utf8'))
-        return `[Line ${first} is ${size}, exceeds ${formatSize(MAX_BYTES)} limit. Use bash: sed -n '${first}p' ${path} | head -c ${MAX_BYTES}]`
-      }
-      if (cut.truncatedBy) {
-        const last = start + cut.outputLines
-        const why = cut.truncatedBy === 'bytes' ? ` (${formatSize(MAX_BYTES)} limit)` : ''
-        return noted(cut.content, [`Showing lines ${first}-${last} of ${lines.length}${why}. Use offset=${last + 1} to continue.`])
-      }
-      if (end < lines.length) return noted(cut.content, [`${lines.length - end} more lines in file. Use offset=${end + 1} to continue.`])
-      return cut.content
-    },
+    callback: async ({ path, offset, limit }) =>
+      paged(await files.text(path), offset, limit, (line, size) => {
+        return `[Line ${line} is ${size}, exceeds ${formatSize(MAX_BYTES)} limit. Use bash: sed -n '${line}p' ${path} | head -c ${MAX_BYTES}]`
+      }),
   })
 }
 

@@ -2,6 +2,7 @@ import { tool, type InvokableTool, type Message } from '@strands-agents/sdk'
 import { expect, test } from 'bun:test'
 import { z } from 'zod'
 import { DEFAULT_MODEL } from '../src/adapters/config.ts'
+import type { Skill } from '../src/adapters/skills.ts'
 import { bedrock, createStrandsConversation, runAgent } from '../src/adapters/strands/agent.ts'
 import { answerRoom, compactAt, windowOf } from '../src/adapters/strands/window.ts'
 import type { Actions } from '../src/core/agent-runner.ts'
@@ -55,6 +56,24 @@ test('a message is read with the ones before it', async () => {
   expect(history(model.sent.at(-1)!)).toContain('first message')
   expect(history(model.sent.at(-1)!)).toContain('second message')
   expect(model.prompts.at(-1)).toBe('You converse.')
+})
+
+test('it is told which skills there are with every message, also after it is reset', async () => {
+  const tidy: Skill = { name: 'tidy', description: 'Tidies.', hidden: false, package: 'demo', documents: [], read: async () => '' }
+  const model = answering()
+  const conversation = createStrandsConversation({ model: 'unused' }, () => [], model, undefined, [tidy])
+  const say = () => conversation.run({ instructions: 'You converse.', prompt: 'go', schema, maxTurns: 10 })
+
+  await say()
+  await say()
+  conversation.reset()
+  await say()
+
+  for (const told of model.prompts) {
+    expect(told).toStartWith('You converse.\n\n')
+    expect(told).toContain('- tidy: Tidies.')
+  }
+  expect(model.prompts).toHaveLength(3)
 })
 
 test('the two roles take turns, after an answer and after a failure', async () => {

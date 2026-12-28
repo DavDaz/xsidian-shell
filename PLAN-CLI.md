@@ -715,12 +715,21 @@ The first notice said to read a skill "when one fits what you are doing (…); o
 - Not tried with the model: the planner, a skill with many documents (`modern-web-guidance`), and a request that no skill fits, to see that none is read.
 - Copies: `~/Work/xsidian-compare/pi-*`; logs: `~/Work/xsidian-compare-eval/logs/pi-*.log`.
 
-#### To integrate (David, 2026-12-28: once the screen work of `feat/context-window` is finished)
+#### On the screen (2026-12-28)
 
-1. Bring `main` into this branch.
-2. Expected conflicts: `adapters/strands/agent.ts` (rewritten there: keep that version and add the `skills` parameter and `withSkills` again), `cli.ts`, `report.ts`, `shell.ts`, `arguments.ts`, `README.md`, `CLAUDE.md` and this file.
-3. The conversation of the screen has tools of its own (`adapters/strands/coding-tools/` in its plan), so give it `read_skill`, the list in its instructions, `askDownloads` on its shell and the line of offered skills.
-4. Still true afterwards: without packages nothing changes, and the reviewer gets no skills.
+The branch was rebased on the screen work and the agent that converses was given the skills. David asked for the integration.
+
+- It has `read_skill` with the reading limits, `offset` and notices of its `read`, the same list in its instructions as the other two agents, and a shell that asks before downloading. The reviewer still gets none of it.
+- The skills are read once, when the screen opens, and passed to the conversation, to each message and to `/resume`, so the line that names them is said once. A package added meanwhile counts from the next time.
+- The text of the list is the one of the trial above, though gentle-shell words it as "load a skill's file when the task matches its description": the model ignored the wording of that kind.
+- **Known limits.** The reviewer's copy does not ask before a download, as it gets no skills. Packages are not managed from the screen.
+
+- Trial (2026-12-28, Ergo, about 0.08 USD, a toy repository, run by Claude Code through herdr with David's approval, `ponytail` 5.4.0):
+  - A greeting read no skill. The first change read `ponytail` before anything else, passed and was committed with `/commit`. The second did not read it again.
+  - `npx -y cowsay hola` was asked about first, and refused.
+  - A change of who may delete, made in a new conversation with the package, was marked as a risk, reviewed and approved. The reviewer had no `read_skill`. **The agent did not read the skill there**, though it is a coding task.
+  - **The same change, as third message of a conversation, was not marked as a risk, so nothing reviewed it.** The same three messages without the package did the same, so it is not the package. One run of each.
+  - Removed, the package left no line and no tool.
 
 Later: prompts as `/name` and `/skill:name` on the screen.
 

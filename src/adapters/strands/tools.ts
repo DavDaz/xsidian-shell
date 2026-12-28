@@ -2,9 +2,8 @@
 import { tool, type InvokableTool } from '@strands-agents/sdk'
 import { z } from 'zod'
 import type { Access, Actions } from '../../core/agent-runner.ts'
-import { outline } from '../../core/context.ts'
 import type { Project, Shell, Workspace } from '../../core/project.ts'
-import type { Skill } from '../skills.ts'
+import { findSkill, skillText, type Skill } from '../skills.ts'
 
 const CUT = '\n(cut: there is more)'
 const SPENT = 'Nothing left to read: report now.'
@@ -16,8 +15,6 @@ const MAX_RESULT = 20_000
 const MAX_READ = 80_000
 /** Less room than this would only give fragments. */
 const MIN_READ = 1_000
-/** The names of the documents of a skill, as many characters as an explorer gets of file names. */
-const MAX_NAMES = 10_000
 
 /** The first whole lines that fit. A single line longer than the room is cut. */
 function fit(lines: string[], room: number): { text: string; count: number } {
@@ -97,19 +94,6 @@ function editingTools(workspace: Workspace, edited: (path?: string) => void) {
   })
 
   return [createFile, editFiles]
-}
-
-/** The guide of a skill with the names of its documents, one of them, or the names in one of its folders. */
-async function skillText(skill: Skill, path = ''): Promise<string> {
-  const name = path.replace(/^(\.\/)+/, '').replace(/\/+$/, '')
-  if (!name || name === 'SKILL.md') {
-    const guide = await skill.read()
-    if (skill.documents.length === 0) return guide
-    return `${guide}\n\nDocuments of this skill, read one with path:\n${outline(skill.documents, MAX_NAMES)}`
-  }
-
-  const inside = skill.documents.filter((document) => document.startsWith(`${name}/`))
-  return inside.length > 0 ? outline(inside, MAX_NAMES) : skill.read(name)
 }
 
 export function createTools(
@@ -203,8 +187,7 @@ export function createTools(
       'Reads a skill: without path, its guide and the names of its documents. With path, one of those documents, or the names in one of its folders.',
     inputSchema: z.object({ skill: z.string(), path: z.string().optional().describe('Path from the folder of the skill'), from }),
     callback: async ({ skill, path, from = 1 }) => {
-      const found = skills.find((one) => one.name === skill)
-      if (!found) throw new Error(`There is no skill ${skill}. There are: ${skills.map((one) => one.name).join(', ')}`)
+      const found = findSkill(skills, skill)
       if (left < MIN_READ) return SPENT
       return page(await skillText(found, path), from)
     },

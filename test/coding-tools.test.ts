@@ -5,6 +5,7 @@ import { z } from 'zod'
 import { GitWorkspace } from '../src/adapters/git-workspace.ts'
 import { createOpenFiles } from '../src/adapters/open-files.ts'
 import { formatCall } from '../src/adapters/report.ts'
+import type { Skill } from '../src/adapters/skills.ts'
 import { createShell } from '../src/adapters/shell.ts'
 import { createStrandsConversation } from '../src/adapters/strands/agent.ts'
 import { createCodingTools } from '../src/adapters/strands/coding-tools/index.ts'
@@ -14,7 +15,9 @@ import { tempRepo } from './temp-repo.ts'
 
 const report: Call = { name: 'strands_structured_output', input: { done: true } }
 
-function converse(calls: Call[]) {
+const tidy: Skill = { name: 'tidy', description: 'Tidies.', hidden: false, package: 'demo', documents: [], read: async () => 'Keep it small.' }
+
+function converse(calls: Call[], skills: Skill[] = []) {
   const root = tempRepo({ 'a.ts': 'const a = 1\n' })
   const exclude = async () => []
   const files = createOpenFiles(root, exclude)
@@ -24,7 +27,7 @@ function converse(calls: Call[]) {
   const shown: string[] = []
   const conversation = createStrandsConversation(
     { model: 'unused' },
-    (actions) => createCodingTools({ files, workspace, shell, ask: async () => undefined, todo: createTodoList() }, actions),
+    (actions) => createCodingTools({ files, workspace, shell, ask: async () => undefined, todo: createTodoList(), skills }, actions),
     model,
     (call) => shown.push(formatCall(call)),
   )
@@ -83,4 +86,19 @@ test('stopping kills the command that runs, and the conversation goes on', async
   // The call and its result stay in what is remembered, so the next one is accepted.
   const results = model.sent.at(-1)!.flatMap((message) => message.content).filter((block) => block.type === 'toolResultBlock')
   expect(JSON.stringify(results)).toContain('aborted')
+})
+
+test('reads a skill in the real loop, and shows which one', async () => {
+  const { say, model, shown } = converse([{ name: 'read_skill', input: { skill: 'tidy' } }], [tidy])
+
+  await say()
+
+  expect(model.results[0]).toBe('Keep it small.')
+  expect(shown).toEqual(['  · read_skill tidy'])
+})
+
+test('has a tool for skills only when there are some', () => {
+  const names = (skills: Skill[]) => createCodingTools({ todo: createTodoList(), skills } as never, { edits: 0, commands: [] }).map((tool) => tool.name)
+
+  expect(names([tidy])).toEqual([...names([]), 'read_skill'])
 })

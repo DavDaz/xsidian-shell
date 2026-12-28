@@ -580,6 +580,7 @@ test('the reason an attempt was not finished ends in one full stop', () => {
 test.each([
   [{ name: 'read_skill', input: { skill: 'tidy' } }, '  · read_skill tidy'],
   [{ name: 'read_skill', input: { skill: 'tidy', path: 'guides/a.md', from: 401 } }, '  · read_skill tidy guides/a.md from 401'],
+  [{ name: 'read_skill', input: { skill: 'tidy', offset: 2001 } }, '  · read_skill tidy from 2001'],
 ])('says which skill a call reads: %o', (call, line) => {
   expect(formatCall(call)).toBe(line)
 })

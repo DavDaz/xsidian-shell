@@ -86,7 +86,7 @@ To keep the cost down:
 | `/resume [feature]` | Continues a large change |
 | `/exit` | Leaves |
 
-**What the agent can do.** It reads any file that may not hold secrets, ignored or outside the project included; edits and writes files of the project; runs commands under [the same rules](#commands) as the rest of xsidian; keeps a task list; and asks you questions, with options or your own answer. It is given the same project notes as the other agents.
+**What the agent can do.** It reads any file that may not hold secrets, ignored or outside the project included; edits and writes files of the project; runs commands under [the same rules](#commands) as the rest of xsidian; keeps a task list; asks you questions, with options or your own answer; and reads the skills of your [packages](#packages-beta). It is given the same project notes as the other agents.
 
 **A large task.** When the agent finds that a task could not be finished from your message and `git diff` alone (work for several sessions, a wait on something outside, parts you want delivered apart), it looks at the code, asks what only you can decide and, before changing anything, you are asked how to go on. Touching several parts is not enough.
 
@@ -233,11 +233,12 @@ xsidian remove @dietrichgebert/ponytail
 ```
 
 - They are yours, not the project's: they are kept in `~/.xsidian/packages/`, so every project gets them and cloning a repository brings none. Neither Pi nor npm is needed.
-- The planner and the worker are told the name and the description of each skill, and read one, or one of its documents, when it fits. The screen shows it as `· read_skill ponytail`. The model decides which. The other agents, the reviewer included, do not get them.
+- The agent of [the screen](#the-screen), the planner and the worker are told the name and the description of each skill, and read one, or one of its documents, when it fits. It is shown as `· read_skill ponytail`. The model decides which. The other agents, the reviewer included, do not get them.
+- A run reads what is installed as it starts, and says it in a line: `Skills: ponytail`. A package added while the screen is open counts from the next time you open it.
 - **Only documents are saved** (`.md`, `.txt`, `.json`, `.yaml`). No code of a package reaches your disk and no script of it runs. The download is checked against the hash npm announces.
 - Not used yet: extensions, prompts and themes. A skill that depends on them, or on scripts of its own, will not work as written. A package with no skills is not installed.
 - A skill is text from a third party that a model reads and may follow. It grants no permission, but it can steer what the worker writes and runs: read a package before you add it. With skills installed, [downloading a program and running it asks first](#commands).
-- The list of skills goes on every turn of those two agents, so it costs tokens. It has at most 8,000 characters, and `packages` says what was left out.
+- The list of skills goes on every turn of those agents, so it costs tokens. It has at most 8,000 characters, and `packages` says what was left out.
 - Without packages, xsidian works and costs the same as before.
 
 ## Configuration
@@ -300,7 +301,7 @@ A terminal option wins over this file, which wins over the default. Never put cr
 - [x] **Phase 6:** large work: task document, commits and `resume`. Tried on a real project; gentle-shell can resume the document too.
 - [x] **Phase 7:** a separate verifier for high-risk changes. It caught a permission check removed on purpose, with the tests passing.
 - [x] **Probes:** the verifier runs its own cases in a temporary copy, and the project keeps its tests. In its trial, a review of a large feature used 19 of its 20 turns.
-- [ ] **Packages (beta):** the skills of Pi packages. On one small change the model read the skill that fitted, and no benefit was seen yet. The code of packages is a later step.
+- [ ] **Packages (beta):** the skills of Pi packages. The model read the skill that fitted on some changes and not on others, and no benefit was seen yet. The code of packages is a later step.
 
 Details in [PLAN-CLI.md](PLAN-CLI.md).
 

@@ -4,10 +4,12 @@ import type { InvokableTool } from '@strands-agents/sdk'
 import type { Actions } from '../../../core/agent-runner.ts'
 import type { Shell, Workspace } from '../../../core/project.ts'
 import type { OpenFiles } from '../../open-files.ts'
+import type { Skill } from '../../skills.ts'
 import { createAskTool, type Ask } from './ask.ts'
 import { createBashTool } from './bash.ts'
 import { createEditingTools } from './editing.ts'
 import { createReadingTools } from './reading.ts'
+import { createSkillTool } from './skill.ts'
 import type { TodoList } from './todo.ts'
 
 export interface CodingDependencies {
@@ -17,10 +19,12 @@ export interface CodingDependencies {
   ask: Ask
   /** Outside, so the screen can show it and send what is open with each message. */
   todo: TodoList
+  /** Guides it may read, from the packages of the person. */
+  skills?: Skill[]
 }
 
 /** The writing tools and `bash` say in `actions` what they did. */
-export function createCodingTools({ files, workspace, shell, ask, todo }: CodingDependencies, actions: Actions): InvokableTool<never, unknown>[] {
+export function createCodingTools({ files, workspace, shell, ask, todo, skills = [] }: CodingDependencies, actions: Actions): InvokableTool<never, unknown>[] {
   const [read, grep, find, ls] = createReadingTools(files)
   return [
     read!,
@@ -31,5 +35,6 @@ export function createCodingTools({ files, workspace, shell, ask, todo }: Coding
     ls!,
     todo.tool as InvokableTool<never, string>,
     createAskTool(ask),
+    ...(skills.length > 0 ? [createSkillTool(skills)] : []),
   ]
 }

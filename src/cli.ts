@@ -15,7 +15,7 @@ import { createStrandsConversation, createStrandsRunner, logWarningsTo } from '.
 import { createCodingTools } from './adapters/strands/coding-tools/index.ts'
 import { createTodoList } from './adapters/strands/coding-tools/todo.ts'
 import { createShell } from './adapters/shell.ts'
-import { offered } from './adapters/skills.ts'
+import { offered, type Skill } from './adapters/skills.ts'
 import { TaskDocuments } from './adapters/task-documents.ts'
 import { saveFindings } from './adapters/task-store.ts'
 import { consoleFront, createApprove, createAsk, createBlocked, createConfirm, createCorrect, createLeftovers, createNewCommand, createNext, createOffer, createPlanOffer, createQuestions, createRetry, createReview, type Front } from './adapters/terminal.ts'
@@ -69,9 +69,10 @@ plan is rewritten and only the tasks it affects are done again. resume <feature>
 also takes a change to a finished feature, on its branch. xsidian never pushes.
 What it explored is saved in .xsidian/.
 add installs the skills of a Pi package (pi.dev/packages) for all your projects,
-in ~/.xsidian/packages: guides the planner and the worker read when one fits. No
-code of a package is saved or run. With skills installed, a command that would
-download a program and run it asks first.
+in ~/.xsidian/packages: guides the agent of the screen, the planner and the worker
+read when one fits; a screen already open does not see them. No code of a package
+is saved or run. With skills installed, a command that would download a program
+and run it asks first.
 It sends data to your AWS account and spends its tokens.`
 
 const loadExclusions = async (root: string) => (await loadConfig(root)).config.exclude
@@ -92,19 +93,20 @@ async function doctor({ print }: Front): Promise<boolean> {
 
 const isInteractive = () => Boolean(process.stdin.isTTY && process.stdout.isTTY)
 
-/** What the installed packages give an agent. */
-async function installedSkills() {
+/** What the installed packages give an agent, said as it is read. */
+async function loadSkills(print: Front['print']) {
   const { packages, broken } = await listPackages(homedir())
-  return { skills: offered(packages.flatMap((one) => one.skills)).offered, broken }
+  const skills = offered(packages.flatMap((one) => one.skills)).offered
+  if (skills.length > 0 || broken.length > 0) print(formatOffered(skills, broken))
+  return skills
 }
 
-/** What a run that may write is made of. */
-async function openRun(flags: ModelFlags, { print, prompts, interactive }: Front) {
+/** What a run that may write is made of. `known`: the skills, when they were already read. */
+async function openRun(flags: ModelFlags, { print, prompts, interactive }: Front, known?: Skill[]) {
   const project = await openProject()
   const { config } = await loadConfig(project.root)
   const workspace = new GitWorkspace(project.root, loadExclusions)
-  const { skills, broken } = await installedSkills()
-  if (skills.length > 0 || broken.length > 0) print(formatOffered(skills, broken))
+  const skills = known ?? (await loadSkills(print))
   const shell = createShell(project.root, createApprove(project.root, interactive, prompts), {
     askDownloads: skills.length > 0,
     onRun: (command) => print(`\nRunning: ${visible(command)}`),
@@ -227,8 +229,8 @@ async function request(text: string, flags: ModelFlags, front: Front): Promise<b
 }
 
 /** `signal`: given by the screen, where Esc stops it. */
-async function resume(feature: string | undefined, flags: ModelFlags, front: Front, signal?: AbortSignal): Promise<LargeResult> {
-  const { large, meter } = await openRun(flags, front)
+async function resume(feature: string | undefined, flags: ModelFlags, front: Front, signal?: AbortSignal, skills?: Skill[]): Promise<LargeResult> {
+  const { large, meter } = await openRun(flags, front, skills)
   const result = await resumeLarge({ ...large, signal }, feature)
 
   front.print(`\n${formatLarge(result, signal !== undefined)}`)
@@ -244,11 +246,12 @@ async function packagesCommand(command: Extract<Command, { name: 'add' | 'packag
 }
 
 /** The agent that converses on the screen, with its tools. It lasts as long as the screen. */
-function openConversation(project: GitProject, config: Config, flags: ModelFlags, { print, prompts }: Screen) {
+function openConversation(project: GitProject, config: Config, flags: ModelFlags, { print, prompts }: Screen, skills: Skill[]) {
   const options = resolveModel(config, flags, 'chat')
   const files = createOpenFiles(project.root, loadExclusions)
   const workspace = new GitWorkspace(project.root, loadExclusions)
   const shell = createShell(project.root, createApprove(project.root, true, prompts), {
+    askDownloads: skills.length > 0,
     onBlocked: (command, reason) => print(`\nBlocked, not run (${reason}): ${visible(command)}`),
   })
   const ask = createQuestions(prompts, (question, answer) => chat.answered(question, answer))
@@ -258,20 +261,21 @@ function openConversation(project: GitProject, config: Config, flags: ModelFlags
     // Called again when the conversation is forgotten, so the list of tasks goes with it.
     (actions) => {
       todo = createTodoList((list) => print(`\nTasks:\n${cleanLines(list)}`))
-      return createCodingTools({ files, workspace, shell, ask, todo }, actions)
+      return createCodingTools({ files, workspace, shell, ask, todo, skills }, actions)
     },
     undefined,
     (call) => print(formatCall(call)),
+    skills,
   )
   const chat = createChat({ conversation, project, workspace, history: new GitHistory(project.root), tasks: () => todo.open() })
 
-  return { chat, conversation, model: options.model }
+  return { chat, conversation, model: options.model, skills }
 }
 
 /** One message of the conversation, checked with the configuration as it is now. */
-async function converse({ chat, conversation }: ReturnType<typeof openConversation>, text: string, flags: ModelFlags, front: Screen) {
+async function converse({ chat, conversation, skills }: ReturnType<typeof openConversation>, text: string, flags: ModelFlags, front: Screen) {
   const { print } = front
-  const { config, large, verifier, correct, newCommand, onBaseline, onStep, meter } = await openRun(flags, front)
+  const { config, large, verifier, correct, newCommand, onBaseline, onStep, meter } = await openRun(flags, front, skills)
 
   const reply = await front.interruptible((signal) =>
     chat.say(
@@ -316,7 +320,8 @@ async function screen(flags: ModelFlags) {
 
   try {
     front.print(formatHeader(pkg.version, project.root, homedir(), phases.map((phase) => resolveModel(config, flags, phase).model)))
-    const open = openConversation(project, config, flags, front)
+    // Read once: a package added while the screen is open counts from the next time.
+    const open = openConversation(project, config, flags, front, await loadSkills(front.print))
     const { chat, conversation, model } = open
     const { print, prompts } = front
 
@@ -332,7 +337,7 @@ async function screen(flags: ModelFlags) {
         print(`\nSummarized.\nTokens:   ${formatTokens(spent, estimateCost(spent, model))}\n${formatContext(conversation.context())}`)
       },
       reset: () => chat.reset(),
-      resume: (feature) => chat.large(() => front.interruptible((signal) => resume(feature, flags, front, signal))),
+      resume: (feature) => chat.large(() => front.interruptible((signal) => resume(feature, flags, front, signal, open.skills))),
       doctor: () => doctor(front),
     })
   } finally {

@@ -53,6 +53,8 @@ export function createStrandsConversation(
   tools: (actions: Actions) => InvokableTool<never, unknown>[],
   model: Model = bedrock(options),
   onToolCall?: (call: ToolCall) => void,
+  /** Guides it is told of. Reading them is one of its tools. */
+  skills: Skill[] = [],
 ): Conversation {
   const actions: Actions = { edits: 0, commands: [] }
   // Edits and approvals must not overlap.
@@ -64,7 +66,7 @@ export function createStrandsConversation(
     run: async ({ instructions, prompt, schema, maxTurns, signal }) => {
       actions.edits = 0
       actions.commands = []
-      const response = await session.send({ instructions, prompt, schema, maxTurns, signal })
+      const response = await session.send({ instructions: withSkills(instructions, skills), prompt, schema, maxTurns, signal })
       return { ...response, ...actions }
     },
     context: () => session.context(),
