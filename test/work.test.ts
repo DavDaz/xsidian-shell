@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { smallBrief, work, type WorkDependencies, type WorkInput } from '../src/core/phases/work.ts'
+import { featureBrief, smallBrief, taskBrief, work, type WorkDependencies, type WorkInput } from '../src/core/phases/work.ts'
 import { AgentError } from '../src/core/errors.ts'
 import type { Check } from '../src/core/phases/checks.ts'
 import type { AgentRunner, CommandRun } from '../src/core/agent-runner.ts'
@@ -868,4 +868,23 @@ test('the worker is asked to see its test fail first', async () => {
 
   expect(requests[0]?.instructions).toContain('see it fail')
   expect(requests[0]?.instructions).toContain('Apart from that one test')
+})
+
+test('a small change is reported in the language of the request, and committed in English', async () => {
+  const { run, requests } = setup()
+
+  await run()
+
+  expect(requests[0]?.prompt).toContain('in the language of their request')
+  expect(requests[0]?.instructions).toContain('commit message is in English')
+  expect(requests[0]?.instructions).not.toContain('Answer in English')
+})
+
+test('what goes into a feature document is asked for in English', () => {
+  const task = { id: 'T1', title: 't', specs: ['S1'], files: [], commit: 'feat: t', status: 'pending' as const, note: '' }
+
+  for (const brief of [taskBrief({ context: '', path: 'p.md', document: 'D', task }), featureBrief('', 'p.md', 'D')]) {
+    expect(brief).toContain('summary in English')
+    expect(brief).not.toContain('in the language of their request')
+  }
 })

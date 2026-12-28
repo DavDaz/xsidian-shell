@@ -324,3 +324,14 @@ test('after a correction the tests of the first review are still known', async (
   expect(verdict.status).toBe('approved')
   expect(verdict.tests).toEqual(first.tests)
 })
+
+test('the report is in the language of the request, which a large change keeps in its log', async () => {
+  const { fake, result } = run({ requirements: all, findings: [] })
+
+  await result
+
+  const instructions = fake.requests[0]?.instructions
+  expect(instructions).toContain('in the language of their request')
+  expect(instructions).toContain('Log of the feature document')
+  expect(instructions).not.toContain('Answer in English')
+})

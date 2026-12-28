@@ -36,6 +36,10 @@ export const HIGH_RISKS = `1. Data or irreversible effects that cannot be rebuil
 /** For the agents that mark the risks. */
 export const DOUBTFUL_RISK = 'Count a doubtful case only when a short look cannot tell whether one of 1 to 5 applies.'
 
+/** For what the person reads. What is written into the project is not covered by it. */
+export const REPLY_LANGUAGE =
+  'Write to the person in the language of their request, even when these instructions, the project notes or the files are in another. Names, paths, commands and quotes stay as they are.'
+
 const riskItem = z.number().int().min(1).max(6)
 
 export const Triage = z.object({

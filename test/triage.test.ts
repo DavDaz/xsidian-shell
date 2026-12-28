@@ -122,3 +122,11 @@ test('asks for options with a recommendation, and settles a decision the person 
   expect(instructions).toContain('recommended')
   expect(instructions).toContain('do not know')
 })
+
+test('asks for the language of the request, and keeps the reason of a risk in English', async () => {
+  const { instructions } = await sent()
+
+  expect(instructions).toContain('in the language of their request')
+  expect(instructions).toContain('the reason of each risk is in English')
+  expect(instructions).not.toContain('Answer in English')
+})

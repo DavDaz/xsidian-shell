@@ -7,7 +7,7 @@
 3. At the end of each phase, stop and show how to test it.
 4. If the Strands API does not match this document, the installed types in `node_modules/@strands-agents` win. Report the difference.
 5. Do not add anything from the "Out of scope" list.
-6. Everything is in English: folders, files, code, commands, configuration, output, prompts, tests and documents.
+6. Everything in this repository is in English: folders, files, code, commands, configuration, fixed output, prompts, tests and documents. What the model writes to the person is in their language (see "Language of the answers").
 7. Test first: write a unit test, run it and see it fail, implement until it passes, then continue. `bun check` (types and tests) must pass before a phase is done.
 
 ## What it is
@@ -619,6 +619,19 @@ Found in the trial and not fixed, neither from this change:
 
 - **A correction can be given tests that contradict each other.** The review of T4 blocked on one finding and wrote a test for it, and another for an advisory one that asked for the opposite of what the other tests expected. The correcting worker got both, could not pass them, and T4 ended unfinished (about 0.47 USD for that run). The change asked next settled it.
 - The reviewer is asked about each time it removes its own temporary folder (`rm -rf "$tmpdir"`), 4 times in the trial.
+
+### Language of the answers (2026-12-28, branch `feat/reply-language`)
+
+A question asked in Spanish was answered in English: every step ended its instructions with "Answer in English", taken from rule 6, which was meant for this repository.
+
+- Decided by David: what xsidian tells the person is in the language of their request, and what stays in the project is in English, as in gentle-shell (its generated artifacts, task documents included, default to English).
+- The model reads the language from the request; the code does not detect it. `REPLY_LANGUAGE` in `core/schemas.ts` is the one text that asks for it.
+- One worker serves both routes, so the language of its summary is asked in the brief: the person's on a small change, English on a task or a final correction, since it is written into the feature document.
+- Kept in English too: the reason of each risk and the plan, both written into the document, and commit messages.
+
+Limits: a long feature document is cut before its Log, so the reviewer of a large change may then answer in English; the text the program prints around the answers is in English.
+
+Trial (2026-12-28, Ergo, about 0.05 USD, on this repository, whose notes say that everything is in English): `porque respondes en ingles?` was answered in Spanish and `where is the high-risk list defined?` in English. Only the answer route was tried: not a question with options, a small change or a review.
 
 ## Pending: gaps against gentle-shell
 

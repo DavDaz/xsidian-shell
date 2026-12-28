@@ -116,3 +116,11 @@ test('gives every explorer the file names', async () => {
 
   expect(requests[0]?.prompt).toContain('src/routes.ts\nweb/styles.css')
 })
+
+test('asks each explorer for the language of the request', async () => {
+  const { runner, requests } = fakeRunner(finding)
+  await exploreAll(runner, fakeProject(), 'x y', ['a'], 5)
+
+  expect(requests[0]?.instructions).toContain('in the language of their request')
+  expect(requests[0]?.instructions).not.toContain('Answer in English')
+})

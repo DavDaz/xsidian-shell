@@ -59,6 +59,8 @@ xsidian doctor                   # checks Git, the configuration and the visible
 
 Add `.xsidian/` to your project's `.gitignore`, then run xsidian from that project. A request goes in quotes and has at least two words. `--model`, `--region` and `--profile` are optional.
 
+xsidian writes to you in the language of your request: answers, questions, exploration findings, the summary of a small change and reviews. What stays in the project is not translated: the feature document of a large change, the summary of each task and the commit messages are in English, and code and documentation follow the language the project already uses. Your request and your decisions are kept in the document word for word. The fixed text around it, such as `Route:` and `Tokens:`, is in English.
+
 Every run prints the tokens, model turns and time of each step, the route and why it was taken. With the default model it also estimates the cost in dollars, from the AWS price per million tokens; with another model it shows tokens only. Questions are asked in the terminal; without one, xsidian says what is missing and stops.
 
 The request, your answers, the file names, the start of `AGENTS.md` (or else `CLAUDE.md` or `README.md`) and the content the agents read are sent to Amazon Bedrock and spend tokens from your account. When the code needs a closer look, one explorer runs per focus, up to 3 in parallel, and what they found is saved in `.xsidian/tasks/<id>/findings.json`; a cited file that does not exist is marked. The terminal shows only the start of each summary.
