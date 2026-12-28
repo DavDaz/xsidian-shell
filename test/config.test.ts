@@ -17,6 +17,20 @@ test('uses defaults when there is no file', async () => {
   expect(config.verify).toEqual([])
 })
 
+test('asks to rename a file with the name it had before', async () => {
+  const root = tempDirectory()
+  write(root, 'xsidian.config.json', '{}')
+
+  expect(loadConfig(root)).rejects.toThrow(`rename it to ${CONFIG_FILE}`)
+})
+
+test('reads the new file when the old one is still there', async () => {
+  const root = directoryWith('{"models":{"triage":"small"}}')
+  write(root, 'xsidian.config.json', '{"models":{"triage":"old"}}')
+
+  expect((await loadConfig(root)).config.models.triage).toBe('small')
+})
+
 test('fills what a partial file leaves out', async () => {
   const { config } = await loadConfig(directoryWith('{"models":{"triage":"small"},"limits":{"workTurns":5}}'))
 

@@ -155,7 +155,7 @@ export function createWindow(model: Model) {
     const systemPrompt = focus ? `${SUMMARY}\n\nAdditional focus: ${focus}` : SUMMARY
     return Offload.summarize('*', { systemPrompt }).when({ preserveRecent }).apply(state)
   }
-  const summarize: ContextStrategy = { name: 'xsidian:summarize', apply: (state) => apply(state) }
+  const summarize: ContextStrategy = { name: 'xsidian-shell:summarize', apply: (state) => apply(state) }
 
   return {
     size,

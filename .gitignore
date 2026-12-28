@@ -1,6 +1,6 @@
 node_modules/
 dist/
-.xsidian/
+.xsidian-shell/
 .env
 .env.*
 *.bun-build

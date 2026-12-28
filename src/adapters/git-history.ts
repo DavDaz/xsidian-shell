@@ -33,7 +33,7 @@ export class GitHistory implements History {
       await runGit(this.root, ['var', 'GIT_AUTHOR_IDENT'])
       await runGit(this.root, ['var', 'GIT_COMMITTER_IDENT'])
     } catch {
-      return 'Git does not know who you are. Set user.name and user.email and run xsidian again.'
+      return 'Git does not know who you are. Set user.name and user.email and run xsidian-shell again.'
     }
   }
 

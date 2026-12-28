@@ -211,7 +211,7 @@ test('cancels free text with Esc', async () => {
   expect(screen.prompts.isCancel(await answer)).toBe(true)
 })
 
-// The questions of xsidian run on the screen as they are.
+// The questions of xsidian-shell run on the screen as they are.
 test('a command is approved only by choosing it', async () => {
   const { terminal, screen } = open()
   const approve = createApprove('/repo', true, screen.prompts)

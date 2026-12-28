@@ -19,7 +19,7 @@ const show = (root: string, ...args: string[]) => execFileSync('git', args, { cw
 test('one run does the first task, resume does the rest: a commit each, nothing pushed, no hook run', async () => {
   const remote = tempDirectory()
   git(remote, 'init', '--bare')
-  const root = tempRepo({ 'a.ts': 'a\n', '.gitignore': '.xsidian/\n' })
+  const root = tempRepo({ 'a.ts': 'a\n', '.gitignore': '.xsidian-shell/\n' })
   git(root, 'symbolic-ref', 'HEAD', 'refs/heads/main')
   git(root, 'config', 'user.name', 't')
   git(root, 'config', 'user.email', 't@t')
@@ -430,7 +430,7 @@ test('a change asked in the middle, and another once finished, redo only the tas
 })
 
 test('a conversation turns a large task into a plan, does it and goes on knowing what happened', async () => {
-  const root = tempRepo({ 'a.ts': 'a\n', '.gitignore': '.xsidian/\n' })
+  const root = tempRepo({ 'a.ts': 'a\n', '.gitignore': '.xsidian-shell/\n' })
   git(root, 'symbolic-ref', 'HEAD', 'refs/heads/main')
   git(root, 'config', 'user.name', 't')
   git(root, 'config', 'user.email', 't@t')

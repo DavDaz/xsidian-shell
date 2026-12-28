@@ -20,7 +20,7 @@ function changed() {
   write(root, 'src/added.txt', 'added\n')
   rmSync(join(root, 'gone.txt'))
   write(root, 'ignored.txt', 'i\n')
-  write(root, '.xsidian/tasks/1/findings.json', '{}')
+  write(root, '.xsidian-shell/tasks/1/findings.json', '{}')
   return root
 }
 
@@ -34,7 +34,7 @@ test('work holds the change and baseline the commit before it', async () => {
   expect(existsSync(join(scratch.work, 'gone.txt'))).toBe(false)
   expect(existsSync(join(scratch.baseline, 'gone.txt'))).toBe(true)
   expect(existsSync(join(scratch.baseline, 'src/added.txt'))).toBe(false)
-  expect([existsSync(join(scratch.work, 'ignored.txt')), existsSync(join(scratch.work, '.xsidian'))]).toEqual([false, false])
+  expect([existsSync(join(scratch.work, 'ignored.txt')), existsSync(join(scratch.work, '.xsidian-shell'))]).toEqual([false, false])
   await scratch.close()
 })
 
@@ -138,13 +138,13 @@ test('a file of the copy is read, and nothing outside it or secret', async () =>
 })
 
 test('commands get a clean environment with its home and temporary folder inside the copy', async () => {
-  process.env.XSIDIAN_SECRET = 'leak'
+  process.env.XSIDIAN_SHELL_SECRET = 'leak'
   const scratch = await createScratch(changed())
 
-  expect(scratch.env.XSIDIAN_SECRET).toBeUndefined()
+  expect(scratch.env.XSIDIAN_SHELL_SECRET).toBeUndefined()
   expect(scratch.env.HOME).toStartWith(scratch.folder)
   expect(scratch.env.TMPDIR).toStartWith(scratch.folder)
   expect(scratch.env.PATH).toBe(process.env.PATH)
-  delete process.env.XSIDIAN_SECRET
+  delete process.env.XSIDIAN_SHELL_SECRET
   await scratch.close()
 })

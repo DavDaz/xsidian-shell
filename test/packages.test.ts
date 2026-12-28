@@ -5,7 +5,7 @@ import { installPackage, listPackages, removePackage, type Fetch } from '../src/
 import { fakeRegistry, skill } from './fake-registry.ts'
 import { tempDirectory, write } from './temp-repo.ts'
 
-const installed = (home: string, ...path: string[]) => join(home, '.xsidian', 'packages', ...path)
+const installed = (home: string, ...path: string[]) => join(home, '.xsidian-shell', 'packages', ...path)
 
 /** Every file under a folder, by path from it. */
 const filesIn = (folder: string) =>
@@ -35,7 +35,7 @@ test('installs the documents of the skills and nothing that runs', async () => {
   const result = await installPackage(home, 'npm:demo', registry.fetch)
 
   expect(result).toEqual({ name: 'demo', version: '1.0.0', skills: ['tidy'], unused: ['extensions', 'prompts'], unsaved: 4, unread: [] })
-  expect(filesIn(installed(home, 'demo'))).toEqual(['package.json', 'skills/tidy/SKILL.md', 'skills/tidy/data.json', 'skills/tidy/references/rules.md', 'xsidian.json'])
+  expect(filesIn(installed(home, 'demo'))).toEqual(['package.json', 'skills/tidy/SKILL.md', 'skills/tidy/data.json', 'skills/tidy/references/rules.md', 'xsidian-shell.json'])
   expect(registry.asked[0]).toBe('https://registry.npmjs.org/demo/latest')
 })
 
@@ -115,7 +115,7 @@ test.each([
 test('a package with no skills says what it ships instead', async () => {
   const registry = await fakeRegistry({ 'extensions/a.ts': '' })
 
-  await expect(installPackage(tempDirectory(), 'npm:demo', registry.fetch)).rejects.toThrow('it ships extensions, which xsidian does not run')
+  await expect(installPackage(tempDirectory(), 'npm:demo', registry.fetch)).rejects.toThrow('it ships extensions, which xsidian-shell does not run')
 })
 
 test('says when npm does not have it, or cannot be reached', async () => {
@@ -144,16 +144,16 @@ test('installing again replaces what was there', async () => {
 
   await installPackage(home, 'npm:demo', (await fakeRegistry({ 'skills/new/SKILL.md': skill('new') }, { version: '2.0.0' })).fetch)
 
-  expect(filesIn(installed(home, 'demo'))).toEqual(['skills/new/SKILL.md', 'xsidian.json'])
+  expect(filesIn(installed(home, 'demo'))).toEqual(['skills/new/SKILL.md', 'xsidian-shell.json'])
   expect(readdirSync(installed(home))).toEqual(['demo'])
 })
 
 test('does not replace a folder it did not install', async () => {
   const home = tempDirectory()
-  write(home, '.xsidian/packages/demo/mine.md', 'mine')
+  write(home, '.xsidian-shell/packages/demo/mine.md', 'mine')
   const registry = await fakeRegistry({ 'skills/a/SKILL.md': skill('a') })
 
-  await expect(installPackage(home, 'npm:demo', registry.fetch)).rejects.toThrow('not installed by xsidian')
+  await expect(installPackage(home, 'npm:demo', registry.fetch)).rejects.toThrow('not installed by xsidian-shell')
   expect(filesIn(installed(home, 'demo'))).toEqual(['mine.md'])
 })
 
@@ -183,13 +183,13 @@ test('a skill reads only its own documents, also when one became a link', async 
 
   expect(tidy!.documents).not.toContain('link.md')
   await expect(tidy!.read('link.md')).rejects.toThrow('no document')
-  await expect(tidy!.read('../../xsidian.json')).rejects.toThrow('no document')
+  await expect(tidy!.read('../../xsidian-shell.json')).rejects.toThrow('no document')
 })
 
 test('an index that points outside its package reads nothing there', async () => {
   const home = tempDirectory()
   write(home, 'private.md', skill('private'))
-  write(home, '.xsidian/packages/demo/xsidian.json', JSON.stringify({ name: 'demo', version: '1.0.0', skills: ['../../../private.md'] }))
+  write(home, '.xsidian-shell/packages/demo/xsidian-shell.json', JSON.stringify({ name: 'demo', version: '1.0.0', skills: ['../../../private.md'] }))
 
   expect((await listPackages(home)).packages[0]!.skills).toEqual([])
 })
@@ -197,7 +197,7 @@ test('an index that points outside its package reads nothing there', async () =>
 test('a folder that cannot be read is named, and the rest are listed', async () => {
   const home = tempDirectory()
   await installPackage(home, 'npm:demo', (await fakeRegistry(demo)).fetch)
-  write(home, '.xsidian/packages/odd/xsidian.json', 'not json')
+  write(home, '.xsidian-shell/packages/odd/xsidian-shell.json', 'not json')
 
   const { packages, broken } = await listPackages(home)
 
@@ -218,7 +218,7 @@ test('removes a package, and the folder of its scope when it is left empty', asy
 
 test.each(['demo', '../..', '.', '@me', '/etc'])('refuses to remove %p, which is not installed', async (name) => {
   const home = tempDirectory()
-  write(home, '.xsidian/packages/demo/mine.md', 'mine')
+  write(home, '.xsidian-shell/packages/demo/mine.md', 'mine')
 
   await expect(removePackage(home, name)).rejects.toThrow()
   expect(existsSync(installed(home, 'demo', 'mine.md'))).toBe(true)

@@ -215,7 +215,7 @@ const GIT_WRITES = new Set([
   'add', 'commit', 'push', 'pull', 'reset', 'checkout', 'switch', 'restore', 'rebase', 'merge', 'clean', 'rm', 'mv', 'cherry-pick', 'revert',
   'apply', 'am', 'update-ref', 'update-index', 'symbolic-ref', 'gc', 'prune', 'repack', 'filter-branch', 'init', 'clone',
 ])
-const GIT_BLOCKED = 'a Git command that changes the repository: only xsidian commits and branches'
+const GIT_BLOCKED = 'a Git command that changes the repository: only xsidian-shell commits and branches'
 
 /** `git branch` and `git tag`: they list, unless told otherwise or given a name. */
 function lists(args: string[], writing: RegExp, listing: RegExp): boolean {

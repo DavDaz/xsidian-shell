@@ -10,7 +10,7 @@ import { XsidianError } from '../core/errors.ts'
 import { isSensitive } from './git-project.ts'
 import { visible } from './report.ts'
 import { parseSkill, type Skill } from './skills.ts'
-import { folder } from './task-store.ts'
+import { DATA_FOLDER, folder } from './task-store.ts'
 
 const REGISTRY = 'https://registry.npmjs.org/'
 const TIMEOUT_MS = 60_000
@@ -18,8 +18,8 @@ const MAX_DOWNLOAD = 30 * 1024 * 1024
 const MAX_UNPACKED = 100 * 1024 * 1024
 /** Of all the documents of one package. */
 const MAX_KEPT = 20 * 1024 * 1024
-/** What xsidian writes in each package folder, and what says it installed it. */
-const INDEX = 'xsidian.json'
+/** What xsidian-shell writes in each package folder, and what says it installed it. */
+const INDEX = 'xsidian-shell.json'
 const DOCUMENT = /\.(md|txt|json|ya?ml)$/i
 /** What a package can bring besides skills. */
 const UNUSED = ['extensions', 'prompts', 'themes'] as const
@@ -34,7 +34,7 @@ export interface Installation {
   version: string
   /** The names of its skills. */
   skills: string[]
-  /** What else it brings, which xsidian does not use. */
+  /** What else it brings, which xsidian-shell does not use. */
   unused: string[]
   /** Files of the skills that are not documents, so they were not saved. */
   unsaved: number
@@ -48,7 +48,7 @@ export interface InstalledPackage {
   skills: Skill[]
 }
 
-export const packagesFolder = (home: string = homedir()) => join(home, '.xsidian', 'packages')
+export const packagesFolder = (home: string = homedir()) => join(home, DATA_FOLDER, 'packages')
 
 const Release = z.object({ name: z.string(), version: z.string(), dist: z.object({ tarball: z.string(), integrity: z.string() }) })
 const Index = z.object({ name: z.string(), version: z.string(), skills: z.array(z.string()) })
@@ -170,12 +170,12 @@ function skillFiles(paths: string[], manifest: Manifest | undefined): string[] {
 
 /** Writes the package aside and then moves it into place, so none is left half written. */
 async function save(home: string, name: string, files: Map<string, Blob>, index: z.infer<typeof Index>): Promise<void> {
-  const root = await folder(join(await folder(join(home, '.xsidian')), 'packages'))
+  const root = await folder(join(await folder(join(home, DATA_FOLDER)), 'packages'))
   const target = join(root, name)
   if (name.includes('/')) await folder(dirname(target))
 
   const present = await readdir(target).catch(() => undefined)
-  if (present && !present.includes(INDEX)) throw new XsidianError(`${target} was not installed by xsidian, so it is left as it is`)
+  if (present && !present.includes(INDEX)) throw new XsidianError(`${target} was not installed by xsidian-shell, so it is left as it is`)
 
   const temporary = await mkdtemp(join(root, '.new-'))
   try {
@@ -198,7 +198,7 @@ async function save(home: string, name: string, files: Map<string, Blob>, index:
 /** Installs `npm:name` or `npm:name@version`. */
 export async function installPackage(home: string, source: string, fetch: Fetch = globalThis.fetch): Promise<Installation> {
   const [, asked, wanted = 'latest'] = SOURCE.exec(source) ?? []
-  if (!asked) throw new XsidianError(`xsidian only installs packages from npm, written as npm:name or npm:name@version, not ${visible(source)}`)
+  if (!asked) throw new XsidianError(`xsidian-shell only installs packages from npm, written as npm:name or npm:name@version, not ${visible(source)}`)
 
   const what = `${asked}@${wanted}`
   const answer = await download(fetch, `${REGISTRY}${asked}/${wanted}`, what)
@@ -247,8 +247,8 @@ export async function installPackage(home: string, source: string, fetch: Fetch 
 
   const unused = UNUSED.filter((field) => (manifest ? (manifest[field]?.length ?? 0) > 0 : paths.some((path) => path.startsWith(`${field}/`))))
   if (skills.length === 0) {
-    const ships = unused.length > 0 ? `: it ships ${unused.join(', ')}, which xsidian does not run or use yet` : ''
-    throw new XsidianError(`${what} has no skills xsidian can use${ships}`)
+    const ships = unused.length > 0 ? `: it ships ${unused.join(', ')}, which xsidian-shell does not run or use yet` : ''
+    throw new XsidianError(`${what} has no skills xsidian-shell can use${ships}`)
   }
   if ([...kept.values()].reduce((sum, file) => sum + file.size, 0) > MAX_KEPT) throw new XsidianError(`${what} is too large to install`)
 
@@ -332,7 +332,7 @@ export async function removePackage(home: string, source: string): Promise<strin
   if (!name || !(await installedNames(root)).includes(name)) throw new XsidianError(`${visible(source)} is not installed`)
 
   const target = join(root, name)
-  if (!(await readdir(target)).includes(INDEX)) throw new XsidianError(`${target} was not installed by xsidian, so it is left as it is`)
+  if (!(await readdir(target)).includes(INDEX)) throw new XsidianError(`${target} was not installed by xsidian-shell, so it is left as it is`)
 
   await rm(target, { recursive: true, force: true })
   // The folder of a scope, once it is empty.

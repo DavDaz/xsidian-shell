@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-xsidian is a terminal agent, compiled with Bun, that sizes a request and does what it needs: answer it, make a small change, or plan a large one. `README.md` says what it does today. `PLAN-CLI.md` holds the working rules, the design decisions with their reasons, and the results of real runs: read its relevant section before changing a behavior.
+xsidian-shell is a terminal agent, compiled with Bun, that sizes a request and does what it needs: answer it, make a small change, or plan a large one. `README.md` says what it does today. `PLAN.md` holds the working rules, the design decisions with their reasons, and the results of real runs: read its relevant section before changing a behavior.
 
 ## Commands
 
@@ -12,27 +12,27 @@ bun check                                  # types and tests (runs the "check" s
 bun check --no-script                      # types only
 bun test test/work.test.ts                 # one file
 bun test test/work.test.ts -t "some name"  # one test, by name
-bun run build                              # runs check, then compiles dist/xsidian
+bun run build                              # runs check, then compiles dist/xsidian-shell
 bun run dev doctor                         # run from source; doctor calls no model
 ```
 
 - There is no linter or formatter: match the surrounding style (no semicolons, single quotes, `.ts` in import paths).
 - Tests spend no tokens. **A request or `resume` calls Amazon Bedrock and spends money**, so do not run one unless asked.
-- `bun run dev` works on this repository. To try another project, run `dist/xsidian` from its folder.
+- `bun run dev` works on this repository. To try another project, run `dist/xsidian-shell` from its folder.
 - Routes that write need a terminal on stdin and stdout. Without one they stop before changing anything, so they cannot be tried from a non-interactive shell.
 
 ## Working rules
 
-From `PLAN-CLI.md`:
+From `PLAN.md`:
 
 - One phase at a time, with approval before starting each one. Add nothing from its "Out of scope for now" list.
 - Test first: see the test fail, then implement.
 - Everything in the repository is in English.
-- xsidian works on any project: assume no language, framework or layout of the target.
+- xsidian-shell works on any project: assume no language, framework or layout of the target.
 - If the Strands API differs from the document, the types in `node_modules/@strands-agents` win. Read "Strands and Bun notes" before touching `src/adapters/strands/`.
 - Avoid over-engineering: an interface needs two real implementations (a test fake counts) or a safety boundary; DRY at the third repetition; classes only to protect state; steps are functions.
 
-A change of behavior also updates `README.md` and, when it has a cause or a decision worth keeping, a dated section of `PLAN-CLI.md`.
+A change of behavior also updates `README.md` and, when it has a cause or a decision worth keeping, a dated section of `PLAN.md`.
 
 ## Design
 
@@ -43,7 +43,7 @@ Start with the simplest design that works. As the code grows, look for where a p
 - Favor composition over inheritance.
 - Follow SOLID.
 
-These never justify complexity ahead of need: the over-engineering limit above decides when an interface or a class is earned. `PLAN-CLI.md` ("SOLID" and "Patterns") shows how they apply today.
+These never justify complexity ahead of need: the over-engineering limit above decides when an interface or a class is earned. `PLAN.md` ("SOLID" and "Patterns") shows how they apply today.
 
 ## Architecture
 
@@ -54,7 +54,7 @@ These never justify complexity ahead of need: the over-engineering limit above d
 - `src/core/` holds the rules. It may import only its own files and `zod`; everything else arrives as a parameter. `test/architecture.test.ts` enforces it, and also rejects the text `process.`, `Bun.` or `console.` anywhere in core, comments included.
 - `src/adapters/` touches the outside world: Git, disk, shell, terminal, Strands.
 - `src/cli.ts` only wires the adapters into core and sets the exit code.
-- `src/adapters/tui/` is the screen `xsidian` opens without a request. Its messages are one conversation (`core/chat.ts`). It asks through the same functions of `adapters/terminal.ts` as the command line: they receive a `Front` (printer and prompts). While the screen is open nothing may write to the console. Its tests press keys on `test/fake-terminal.ts`.
+- `src/adapters/tui/` is the screen `xsidian-shell` opens without a request. Its messages are one conversation (`core/chat.ts`). It asks through the same functions of `adapters/terminal.ts` as the command line: they receive a `Front` (printer and prompts). While the screen is open nothing may write to the console. Its tests press keys on `test/fake-terminal.ts`.
 
 ### Flow
 
@@ -72,7 +72,7 @@ Each step calls `AgentRunner.run()` (`core/agent-runner.ts`) with a fresh agent,
 
 A failed run throws `AgentError`, which carries the tokens spent: catch it where the flow can go on, and still count them. `XsidianError` is for messages meant for the person.
 
-The budgets and turn constants come from measured real runs, noted beside them or in `PLAN-CLI.md`. Do not adjust them by guess.
+The budgets and turn constants come from measured real runs, noted beside them or in `PLAN.md`. Do not adjust them by guess.
 
 ### State of a large change
 
@@ -90,7 +90,7 @@ The interfaces in `core/project.ts` are split by permission, and each has one ad
 | `History` | `git-history.ts` | The only one that branches and commits. Never pushes, deletes or rewrites |
 
 - The agent of the screen has its own tools (`adapters/strands/coding-tools/`) and reads through `adapters/open-files.ts`, not `Project`: any file, ignored or outside the project, but no secrets and nothing in `exclude`. It never writes there, and `bash` goes through `Shell`.
-- Only `adapters/packages.ts` downloads Pi packages. It saves documents, never code, under `~/.xsidian/packages/`. Their skills (`adapters/skills.ts`) are third-party text: only the agent of the screen, the planner and the worker get them, never a reviewer, and nothing in them grants a permission. With skills installed, the shell also asks before a command downloads a program and runs it.
+- Only `adapters/packages.ts` downloads Pi packages. It saves documents, never code, under `~/.xsidian-shell/packages/`. Their skills (`adapters/skills.ts`) are third-party text: only the agent of the screen, the planner and the worker get them, never a reviewer, and nothing in them grants a permission. With skills installed, the shell also asks before a command downloads a program and runs it.
 - Run Git only through `runGit()`: no shell, with hooks and `core.fsmonitor` disabled. The one exception is `GitProject.open`, which finds the root with `rev-parse`.
 - Text from a model or a command goes through `clean`, `cleanLines` or `visible` before it is printed. A command shown to the person uses `visible`, which escapes hidden characters instead of removing them.
 - The configuration is a strict Zod object, so an unknown field is an error. A new field goes in `adapters/config.ts` and in the table of `README.md`.

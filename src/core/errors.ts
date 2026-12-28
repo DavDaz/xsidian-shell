@@ -1,6 +1,6 @@
 import type { Tokens } from './agent-runner.ts'
 
-/** An error whose message is meant for the person running xsidian. */
+/** An error whose message is meant for the person running xsidian-shell. */
 export class XsidianError extends Error {
   override name = 'XsidianError'
 }

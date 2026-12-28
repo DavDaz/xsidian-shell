@@ -3,7 +3,9 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import { XsidianError } from '../core/errors.ts'
 
-export const CONFIG_FILE = 'xsidian.config.json'
+export const CONFIG_FILE = 'xsidian-shell.config.json'
+/** Its name before the project was renamed. */
+export const OLD_CONFIG_FILE = 'xsidian.config.json'
 export const DEFAULT_MODEL = 'global.amazon.ergo-1.0'
 
 const text = z.string().min(1)
@@ -43,6 +45,13 @@ export interface LoadedConfig {
   path: string | undefined
 }
 
+/** A file with the old name would be left out in silence, and with it the checks and what is not read. */
+async function noConfig(root: string): Promise<LoadedConfig> {
+  const old = join(root, OLD_CONFIG_FILE)
+  if (await Bun.file(old).exists()) throw new XsidianError(`${old} is no longer read: rename it to ${CONFIG_FILE}`)
+  return { config: Config.parse({}), path: undefined }
+}
+
 export async function loadConfig(root: string): Promise<LoadedConfig> {
   const path = join(root, CONFIG_FILE)
 
@@ -50,7 +59,7 @@ export async function loadConfig(root: string): Promise<LoadedConfig> {
   try {
     source = await readFile(path, 'utf8')
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { config: Config.parse({}), path: undefined }
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return noConfig(root)
     throw new XsidianError(`Cannot read ${path}: ${(error as Error).message}`)
   }
 

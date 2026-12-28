@@ -23,7 +23,7 @@ export async function runDoctor({ openProject, findConfig }: DoctorDependencies)
 
   return [
     { name: 'Git', ok: true, detail: `repository at ${project.root}` },
-    await check('Config', async () => (await findConfig(project.root)) ?? 'no xsidian.config.json, using defaults'),
+    await check('Config', async () => (await findConfig(project.root)) ?? 'no xsidian-shell.config.json, using defaults'),
     await check('Files', async () => {
       const { total, hidden, excluded } = await project.list()
       return `${total} visible, ${hidden} hidden for safety, ${excluded} excluded`

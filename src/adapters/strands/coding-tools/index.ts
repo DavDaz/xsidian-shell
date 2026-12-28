@@ -1,5 +1,5 @@
 // The tools of the agent of the screen, with those of gentle-shell as the model: it reads any file but secrets, writes
-// inside the project and runs commands under the same policy as the rest of xsidian.
+// inside the project and runs commands under the same policy as the rest of xsidian-shell.
 import type { InvokableTool } from '@strands-agents/sdk'
 import type { Actions } from '../../../core/agent-runner.ts'
 import type { Shell, Workspace } from '../../../core/project.ts'

@@ -1,5 +1,5 @@
 // What a command of the screen prints: its end is kept for the model, and all of it goes to a file when it is too long,
-// which only the person can read and which is removed when xsidian ends.
+// which only the person can read and which is removed when xsidian-shell ends.
 import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -10,7 +10,7 @@ let saved = 0
 
 function newFile(): string {
   if (!folder) {
-    const created = mkdtempSync(join(tmpdir(), 'xsidian-'))
+    const created = mkdtempSync(join(tmpdir(), 'xsidian-shell-'))
     process.once('exit', () => rmSync(created, { recursive: true, force: true }))
     folder = created
   }

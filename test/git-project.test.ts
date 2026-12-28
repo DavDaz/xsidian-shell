@@ -203,12 +203,12 @@ describe('project questions', () => {
 
   test('its own folder is never part of the project', async () => {
     const root = tempRepo({ 'a.ts': 'needle' })
-    write(root, '.xsidian/tasks/1/findings.json', 'needle')
+    write(root, '.xsidian-shell/tasks/1/findings.json', 'needle')
     const project = await GitProject.open(root)
 
     expect((await project.list()).files).toEqual(['a.ts'])
     expect((await project.search('needle')).matches.map((match) => match.path)).toEqual(['a.ts'])
-    expect(project.read('.xsidian/tasks/1/findings.json')).rejects.toThrow('not available')
+    expect(project.read('.xsidian-shell/tasks/1/findings.json')).rejects.toThrow('not available')
   })
 })
 

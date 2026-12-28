@@ -36,7 +36,7 @@ export interface Scratch {
   folder: string
   work: string
   baseline: string
-  /** For commands in the copy: nothing of the environment of xsidian, such as credentials. */
+  /** For commands in the copy: nothing of the environment of xsidian-shell, such as credentials. */
   env: NodeJS.ProcessEnv
   /** A text file of `work`. Undefined when it is missing, outside it or may hold secrets. */
   read(path: string): Promise<string | undefined>
@@ -46,7 +46,7 @@ export interface Scratch {
 
 /** `from`: the commit `baseline` is at. The current one by default. */
 export async function createScratch(root: string, { from }: { from?: string } = {}): Promise<Scratch> {
-  const folder = await realpath(await mkdtemp(join(tmpdir(), 'xsidian-probe-')))
+  const folder = await realpath(await mkdtemp(join(tmpdir(), 'xsidian-shell-probe-')))
   const remove = () => rmSync(folder, { recursive: true, force: true })
   // A signal ends the program without closing. With a command running, its shell ends it, after killing the command.
   const interrupted = (signal: NodeJS.Signals) => {

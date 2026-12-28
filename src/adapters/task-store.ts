@@ -2,8 +2,8 @@ import { lstat, mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { XsidianError } from '../core/errors.ts'
 
-/** The only folder xsidian writes in. */
-export const DATA_FOLDER = '.xsidian'
+/** The only folder xsidian-shell writes in. */
+export const DATA_FOLDER = '.xsidian-shell'
 
 /** Creates the folder, or accepts it only when it is a real one and not a link. */
 export async function folder(path: string): Promise<string> {

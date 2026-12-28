@@ -3,7 +3,7 @@ import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join, relative, resolve, sep } from 'node:path'
 import { XsidianError } from '../core/errors.ts'
 import type { Replacement, Workspace } from '../core/project.ts'
-import { CONFIG_FILE } from './config.ts'
+import { CONFIG_FILE, OLD_CONFIG_FILE } from './config.ts'
 import { replaceAll } from './edit-match.ts'
 import { isExcluded, isOutside, isSensitive, runGit } from './git-project.ts'
 import { isSecret } from './open-files.ts'
@@ -124,7 +124,7 @@ export class GitWorkspace implements Workspace {
     return checked
   }
 
-  /** The checked path, or an error that says why xsidian will not write it. */
+  /** The checked path, or an error that says why xsidian-shell will not write it. */
   private async writable(path: string): Promise<{ name: string; full: string; exists: boolean }> {
     const name = relative(this.root, resolve(this.root, path))
     const refuse = (why: string) => new XsidianError(`Cannot write ${path}: ${why}`)
@@ -134,8 +134,8 @@ export class GitWorkspace implements Workspace {
     const lower = name.toLowerCase()
     const parts = lower.split(sep)
     if (parts.includes('.git')) throw refuse('it is inside .git')
-    if (parts[0] === DATA_FOLDER) throw refuse(`${DATA_FOLDER} belongs to xsidian`)
-    if (lower === CONFIG_FILE) throw refuse('it is the configuration of xsidian')
+    if (parts[0] === DATA_FOLDER) throw refuse(`${DATA_FOLDER} belongs to xsidian-shell`)
+    if (lower === CONFIG_FILE || lower === OLD_CONFIG_FILE) throw refuse('it is the configuration of xsidian-shell')
     if (isSensitive(lower)) throw refuse('it may hold secrets')
     const exclusions = await this.loadExclusions(this.root)
     if (isExcluded(lower, exclusions.map((entry) => entry.toLowerCase()))) throw refuse('it is excluded')

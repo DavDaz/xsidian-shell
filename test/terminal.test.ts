@@ -527,7 +527,7 @@ test('with uncommitted changes it says why there is no plan', async () => {
   expect(await offer('It takes days.', ['a.ts'])).toBe('here')
 
   expect(printed.join('\n')).toContain('a.ts')
-  expect(printed.join('\n')).toContain('/commit for what xsidian changed')
+  expect(printed.join('\n')).toContain('/commit for what xsidian-shell changed')
   expect(printed.join('\n')).toContain('discard')
   expect(asked[0]?.options.map((option) => option.value)).toEqual(['here', 'leave'])
   expect(asked[0]?.initialValue).toBe('leave')

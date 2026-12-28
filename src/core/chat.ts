@@ -313,7 +313,7 @@ export function createChat({ conversation, project, workspace, history, tasks }:
     const files = changes.filter((file) => pending.has(file))
     const not = (reason: string): Committed => ({ status: 'unavailable', reason })
 
-    if (files.length === 0 || !last) return not('There is nothing xsidian changed to commit.')
+    if (files.length === 0 || !last) return not('There is nothing xsidian-shell changed to commit.')
     if (blocked && files.some((file) => blocked!.files.has(file))) {
       return not('Not committed: the review blocks what was changed. Ask to have it fixed, or commit it yourself.')
     }
@@ -323,13 +323,13 @@ export function createChat({ conversation, project, workspace, history, tasks }:
     }
 
     const mixed = files.filter((file) => theirs.has(file))
-    if (mixed.length > 0 && !(await confirm(`These files had changes before xsidian touched them: ${mixed.join(', ')}. Commit them whole?`, false))) {
+    if (mixed.length > 0 && !(await confirm(`These files had changes before xsidian-shell touched them: ${mixed.join(', ')}. Commit them whole?`, false))) {
       return { status: 'left' }
     }
 
     const checkFiles = files.filter((file) => byChecks.has(file))
     const committed = await commitSmall({ history, offer, confirm }, { ...last.outcome, files, checkFiles }, last.request)
-    if (!committed) return not('There is nothing xsidian changed to commit.')
+    if (!committed) return not('There is nothing xsidian-shell changed to commit.')
     if (committed.status === 'committed') {
       for (const file of files) if (!committed.left.includes(file)) pending.delete(file)
       known = undefined

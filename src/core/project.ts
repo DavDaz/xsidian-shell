@@ -1,4 +1,4 @@
-/** Read-only view of the project xsidian works on. Writing is `Workspace`, so a reader cannot edit. */
+/** Read-only view of the project xsidian-shell works on. Writing is `Workspace`, so a reader cannot edit. */
 export interface Project {
   readonly root: string
   list(): Promise<FileListing>
@@ -36,7 +36,7 @@ export interface Replacement {
   newText: string
 }
 
-/** The changes xsidian makes to a project. Only the worker gets one. */
+/** The changes xsidian-shell makes to a project. Only the worker gets one. */
 export interface Workspace {
   /** Files that differ from the commit found on the first call, new files included. */
   changes(): Promise<string[]>

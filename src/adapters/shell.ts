@@ -90,7 +90,7 @@ export function createShell(
     /** A command of the program, such as a check, that runs without a question. */
     onRun = (_command: string) => {},
     onBlocked = (_command: string, _reason: string) => {},
-    /** The whole environment of a command. Unset: the one of xsidian. */
+    /** The whole environment of a command. Unset: the one of xsidian-shell. */
     env = undefined as NodeJS.ProcessEnv | undefined,
     /** A folder no command may name: the real project, when this shell runs in a copy of it. */
     forbidden = undefined as string | undefined,

@@ -69,7 +69,7 @@ export interface FlowResult {
   tokens: Tokens
 }
 
-const ANY_CLARIFICATION: Question = { question: 'What do you want xsidian to do?', options: [] }
+const ANY_CLARIFICATION: Question = { question: 'What do you want xsidian-shell to do?', options: [] }
 
 export async function runFlow(dependencies: FlowDependencies, request: string): Promise<FlowResult> {
   const { project, triager, explorer, limits, writer, ask, saveFindings, onStep, large } = dependencies
@@ -102,10 +102,10 @@ export async function runFlow(dependencies: FlowDependencies, request: string): 
     return true
   }
 
-  /** With other work in the tree, the diff would not show only what xsidian did. */
+  /** With other work in the tree, the diff would not show only what xsidian-shell did. */
   async function dirtyTree(): Promise<string | undefined> {
     if ((await writer.workspace.changes()).length > 0) {
-      return 'There are uncommitted changes. Commit or stash them and run xsidian again.'
+      return 'There are uncommitted changes. Commit or stash them and run xsidian-shell again.'
     }
   }
 
@@ -178,7 +178,7 @@ export async function runFlow(dependencies: FlowDependencies, request: string): 
     } else if (next.name === 'small') {
       // Without a terminal, commands could not be approved.
       if (!writer.interactive) {
-        return { ...result(), blocked: 'There is no terminal to approve commands, so xsidian changes nothing.' }
+        return { ...result(), blocked: 'There is no terminal to approve commands, so xsidian-shell changes nothing.' }
       }
       const { shell, verify, workspace, newCommand, onBaseline } = writer
       let before: Check[] | undefined
@@ -189,7 +189,7 @@ export async function runFlow(dependencies: FlowDependencies, request: string): 
         onBaseline(before)
         // They would be taken for part of the change.
         const left = await workspace.changes()
-        if (left.length > 0) return { ...result(), blocked: `The checks changed these files: ${left.join(', ')}. Remove or ignore them and run xsidian again.` }
+        if (left.length > 0) return { ...result(), blocked: `The checks changed these files: ${left.join(', ')}. Remove or ignore them and run xsidian-shell again.` }
       }
       const outcome = await doSmall(observed, before)
       return { ...result(), work: outcome }

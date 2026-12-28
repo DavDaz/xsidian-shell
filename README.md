@@ -1,16 +1,16 @@
-# xsidian-cli
+# xsidian-shell
 
 A minimal development agent for the terminal. It sizes each request and does what that request needs: answer it, make a small change, or plan a large one.
 
-> **Status: in development (phase 7 done).** Today xsidian sizes a request, asks, explores, answers, makes small and large changes and has a separate agent check the risky ones. See [what works today](#what-works-today) and the [roadmap](#roadmap).
+> **Status: in development (phase 7 done).** Today xsidian-shell sizes a request, asks, explores, answers, makes small and large changes and has a separate agent check the risky ones. See [what works today](#what-works-today) and the [roadmap](#roadmap).
 
 ```bash
-xsidian "add a budgets screen"
+xsidian-shell "add a budgets screen"
 ```
 
 ## Why it exists
 
-Tools like Claude Code or gentle-shell do much more. xsidian is the pocket version: one command, small, easy to carry to any machine, with a flow you can read in a single file.
+Tools like Claude Code or gentle-shell do much more. xsidian-shell is the pocket version: one command, small, easy to carry to any machine, with a flow you can read in a single file.
 
 **The model observes, the code decides.** Routes, permissions, limits and approvals are plain TypeScript.
 
@@ -40,9 +40,9 @@ The sizing follows the ODD workflow of [gentle-shell](https://github.com/Gentlem
 
 ```bash
 git clone <repository-url>
-cd xsidian-cli
+cd xsidian-shell
 bun install
-bun run build     # creates dist/xsidian
+bun run build     # creates dist/xsidian-shell
 ```
 
 The executable needs neither Bun nor Node on the machine where it runs.
@@ -50,21 +50,21 @@ The executable needs neither Bun nor Node on the machine where it runs.
 ## What works today
 
 ```bash
-xsidian                          # opens the screen, to converse
-xsidian "add a budgets screen"   # sizes it, asks or explores if needed, then does it
-xsidian "where is the session checked?"   # answers it
-xsidian resume                   # continues the large change of this branch
-xsidian doctor                   # checks Git, the configuration and the visible files; calls no model
-xsidian add npm:<package>        # installs the skills of a Pi package, see Packages
+xsidian-shell                                   # opens the screen, to converse
+xsidian-shell "add a budgets screen"            # sizes it, asks or explores if needed, then does it
+xsidian-shell "where is the session checked?"   # answers it
+xsidian-shell resume                            # continues the large change of this branch
+xsidian-shell doctor                            # checks Git, the configuration and the visible files; calls no model
+xsidian-shell add npm:<package>                 # installs the skills of a Pi package, see Packages
 ```
 
-Add `.xsidian/` to your project's `.gitignore`, then run xsidian from that project. A request goes in quotes and has at least two words. `--model`, `--region` and `--profile` are optional.
+Add `.xsidian-shell/` to your project's `.gitignore`, then run xsidian-shell from that project. A request goes in quotes and has at least two words. `--model`, `--region` and `--profile` are optional.
 
-xsidian writes to you in the language of your request: answers, questions, exploration findings, the summary of a small change and reviews. What stays in the project is not translated: the feature document of a large change, the summary of each task and the commit messages are in English, and code and documentation follow the language the project already uses. Your request and your decisions are kept in the document word for word. The fixed text around it, such as `Route:` and `Tokens:`, is in English.
+xsidian-shell writes to you in the language of your request: answers, questions, exploration findings, the summary of a small change and reviews. What stays in the project is not translated: the feature document of a large change, the summary of each task and the commit messages are in English, and code and documentation follow the language the project already uses. Your request and your decisions are kept in the document word for word. The fixed text around it, such as `Route:` and `Tokens:`, is in English.
 
-Every run prints the tokens, model turns and time of each step, the route and why it was taken. With the default model it also estimates the cost in dollars, from the AWS price per million tokens; with another model it shows tokens only. Questions are asked in the terminal; without one, xsidian says what is missing and stops.
+Every run prints the tokens, model turns and time of each step, the route and why it was taken. With the default model it also estimates the cost in dollars, from the AWS price per million tokens; with another model it shows tokens only. Questions are asked in the terminal; without one, xsidian-shell says what is missing and stops.
 
-The request, your answers, the file names, the start of `AGENTS.md` (or else `CLAUDE.md` or `README.md`), the names and descriptions of your installed skills and the content the agents read are sent to Amazon Bedrock and spend tokens from your account. When the code needs a closer look, one explorer runs per focus, up to 3 in parallel, and what they found is saved in `.xsidian/tasks/<id>/findings.json`; a cited file that does not exist is marked. The terminal shows only the start of each summary.
+The request, your answers, the file names, the start of `AGENTS.md` (or else `CLAUDE.md` or `README.md`), the names and descriptions of your installed skills and the content the agents read are sent to Amazon Bedrock and spend tokens from your account. When the code needs a closer look, one explorer runs per focus, up to 3 in parallel, and what they found is saved in `.xsidian-shell/tasks/<id>/findings.json`; a cited file that does not exist is marked. The terminal shows only the start of each summary.
 
 To keep the cost down:
 
@@ -74,19 +74,19 @@ To keep the cost down:
 
 ## The screen
 
-`xsidian` with no request opens a screen in the project's folder, where you converse with an agent that remembers. You write, it works, and what it did stays above. Each message calls Bedrock and spends tokens.
+`xsidian-shell` with no request opens a screen in the project's folder, where you converse with an agent that remembers. You write, it works, and what it did stays above. Each message calls Bedrock and spends tokens.
 
 | Command | What it does |
 |---|---|
 | `/help` | Shows the commands and keys |
 | `/new` | Forgets the conversation. The files it changed stay, and `/commit` still knows them |
 | `/compact [focus]` | Summarizes the older messages now, so each later call sends less |
-| `/commit` | Commits what xsidian changed |
+| `/commit` | Commits what xsidian-shell changed |
 | `/doctor` | Checks Git, the configuration and the visible files; calls no model |
 | `/resume [feature]` | Continues a large change |
 | `/exit` | Leaves |
 
-**What the agent can do.** It reads any file that may not hold secrets, ignored or outside the project included; edits and writes files of the project; runs commands under [the same rules](#commands) as the rest of xsidian; keeps a task list; asks you questions, with options or your own answer; and reads the skills of your [packages](#packages-beta). It is given the same project notes as the other agents.
+**What the agent can do.** It reads any file that may not hold secrets, ignored or outside the project included; edits and writes files of the project; runs commands under [the same rules](#commands) as the rest of xsidian-shell; keeps a task list; asks you questions, with options or your own answer; and reads the skills of your [packages](#packages-beta). It is given the same project notes as the other agents.
 
 **A large task.** When the agent finds that a task could not be finished from your message and `git diff` alone (work for several sessions, a wait on something outside, parts you want delivered apart), it looks at the code, asks what only you can decide and, before changing anything, you are asked how to go on. Touching several parts is not enough.
 
@@ -100,28 +100,28 @@ After a plan, or `/resume`, the agent is told what was done and reads the files 
 
 - With `verify` set, its commands also run before your first message, and again when the files changed in between. One that already fails is not tried again.
 - You can converse on a tree with uncommitted changes: each message is judged by what it changed. The review compares with the last commit.
-- `/commit` commits only the files xsidian changed, and asks first about one that already had changes of yours. It refuses while something a review blocks is not fixed, or after a change that did not end well. It offers the same branches as a [small change](#small-changes).
+- `/commit` commits only the files xsidian-shell changed, and asks first about one that already had changes of yours. It refuses while something a review blocks is not fixed, or after a change that did not end well. It offers the same branches as a [small change](#small-changes).
 - **Esc stops** the message, with its command, its checks or its review, and also a plan, a task or `/resume`: nothing more is committed, and `/resume` goes on with it. What was already changed stays in the tree.
 - Enter sends, Alt+Enter or Ctrl-J adds a line, and the up arrow brings back an earlier message. One word is a message too, unless it is the name of a command.
 - Esc cancels a question, which says no or stops. In a question with several answers, space marks and Enter sends.
-- Ctrl-C cancels a question, clears the message, or leaves when there is none. While xsidian works it closes xsidian and stops the command that runs.
+- Ctrl-C cancels a question, clears the message, or leaves when there is none. While xsidian-shell works it closes xsidian-shell and stops the command that runs.
 - What you type while it works is discarded, so it cannot answer a question you have not seen.
 - After each answer you see its tokens and how much of the model's window the conversation takes. Near the end of the window the older messages are summarized. Nothing is saved when you leave.
-- Without a terminal, `xsidian` shows the help.
+- Without a terminal, `xsidian-shell` shows the help.
 
 ## Small changes
 
-A worker makes the change, then commands check it. It needs a terminal and a clean Git tree, so the diff at the end holds only what xsidian did. With uncommitted changes, a request for a change stops right after it is sized, before asking anything.
+A worker makes the change, then commands check it. It needs a terminal and a clean Git tree, so the diff at the end holds only what xsidian-shell did. With uncommitted changes, a request for a change stops right after it is sized, before asking anything.
 
 - Each file the worker reads or edits is shown as it happens, so you can stop a run that is getting nowhere with Ctrl-C.
 - Files are edited without asking, and so are commands run, including the checks and `format`. Each one is shown as it runs. **A delicate command asks first, and a destructive one is blocked**: see [Commands](#commands). The default answer to a question is no.
 - A delicate check or `format` command can be approved for the whole run. That exact check is then not asked about again until the request ends. The approval of `format` covers it with any list of files. A command that names a path outside the project is asked about every time, and the question says so.
 - With `format` set, the files that changed are given to it before the checks, without calling the model. If it fails or you refuse it, the report says so and the change goes on. A file that was not formatted before is formatted whole, so the diff can be larger.
-- **Test first:** when the change alters behavior and your project can test it, the worker writes the test, runs only that one and sees it fail before making the change. xsidian takes it as seen only if that command ran and failed between two edits, and then runs it again with the checks. The report says so, or why it was not shown; that alone does not change the result.
-- The checks are the `verify` commands of the configuration. Without them, the worker proposes up to 3. When one fails, xsidian shows the end of its output and asks before giving it to a new worker, 3 attempts in all. The new worker is given the files that output names, up to 5. A worker that did not finish gets the same offer when a check fails; if it is declined, or no check fails, the change ends as incomplete.
-- With `verify` set, its commands also run **before** the worker. For each one that fails, xsidian shows the output and asks for the command to run instead in this run, as in a large change. One that is kept and fails is not tried again and the worker is told not to chase it; the change then ends as not verified. If those commands leave files in the tree, xsidian stops before writing anything.
+- **Test first:** when the change alters behavior and your project can test it, the worker writes the test, runs only that one and sees it fail before making the change. xsidian-shell takes it as seen only if that command ran and failed between two edits, and then runs it again with the checks. The report says so, or why it was not shown; that alone does not change the result.
+- The checks are the `verify` commands of the configuration. Without them, the worker proposes up to 3. When one fails, xsidian-shell shows the end of its output and asks before giving it to a new worker, 3 attempts in all. The new worker is given the files that output names, up to 5. A worker that did not finish gets the same offer when a check fails; if it is declined, or no check fails, the change ends as incomplete.
+- With `verify` set, its commands also run **before** the worker. For each one that fails, xsidian-shell shows the output and asks for the command to run instead in this run, as in a large change. One that is kept and fails is not tried again and the worker is told not to chase it; the change then ends as not verified. If those commands leave files in the tree, xsidian-shell stops before writing anything.
 - It ends with the diff and one of: verified, not verified, nothing changed, rejected, failed or incomplete. The last three exit with code 1, as does a change that could not start or a commit that failed.
-- When it ends as verified or not verified, xsidian offers to commit it, with a message the worker proposes and you can change. On your default branch you choose: a new branch named after the message, such as `fix/trial-copy`, or the branch you are on. The question starts on “No” when the change was not verified or its review was inconclusive. Files the checks created are asked about apart. **The commit runs no Git hooks**, and nothing is pushed.
+- When it ends as verified or not verified, xsidian-shell offers to commit it, with a message the worker proposes and you can change. On your default branch you choose: a new branch named after the message, such as `fix/trial-copy`, or the branch you are on. The question starts on “No” when the change was not verified or its review was inconclusive. Files the checks created are asked about apart. **The commit runs no Git hooks**, and nothing is pushed.
 - Without a commit, or to drop a change, use Git (`git restore` and, for new files, `git clean`).
 
 The output of a failed check, up to its last 10,000 characters, is sent to Amazon Bedrock with the next attempt.
@@ -147,13 +147,13 @@ A file of secrets can be used without being shown: `docker compose --env-file .e
 
 A large change touches two or more layers, such as a database and an API, or could not be resumed from the request and the diff alone. It also needs a terminal and a clean Git tree.
 
-1. A planner reads a little and writes `odd/tasks/<feature>.md`: specs, tasks and a log, in the format of gentle-shell. Its header names the commands that check the change (`Tests:`): the `verify` commands, or else the ones the planner found in your project, end-to-end tests included. It is given the commands that your `README.md`, `AGENTS.md` and `CONTRIBUTING.md` files, of any folder, run a test file with. On your default branch, xsidian creates `feat/<feature>` first.
+1. A planner reads a little and writes `odd/tasks/<feature>.md`: specs, tasks and a log, in the format of gentle-shell. Its header names the commands that check the change (`Tests:`): the `verify` commands, or else the ones the planner found in your project, end-to-end tests included. It is given the commands that your `README.md`, `AGENTS.md` and `CONTRIBUTING.md` files, of any folder, run a test file with. On your default branch, xsidian-shell creates `feat/<feature>` first.
 2. You approve it, ask for a change, or leave it for later. You can edit the file before approving. Approving commits it.
-3. Before the first task the checks run on the untouched tree. For each one that fails, xsidian shows the output and asks for the command to run instead: give another one, give the same one again after fixing what it needs, or leave the answer empty to keep it. Another command is judged like any other and is written in the header in a commit of its own; a command of `verify` is replaced for that run only, so fix it in the configuration. If a check still fails, xsidian asks whether to start anyway. Each task is done by a new worker, checked like a small change, and committed together with the updated document. Then xsidian asks whether to go on. The worker gets the files the task names with its first message, up to 60,000 characters in all, so it does not have to ask for them one by one. It is not handed them twice, and after 6 turns without trying to edit it can no longer read, except the files that did not fit, for 6 turns more.
+3. Before the first task the checks run on the untouched tree. For each one that fails, xsidian-shell shows the output and asks for the command to run instead: give another one, give the same one again after fixing what it needs, or leave the answer empty to keep it. Another command is judged like any other and is written in the header in a commit of its own; a command of `verify` is replaced for that run only, so fix it in the configuration. If a check still fails, xsidian-shell asks whether to start anyway. Each task is done by a new worker, checked like a small change, and committed together with the updated document. Then xsidian-shell asks whether to go on. The worker gets the files the task names with its first message, up to 60,000 characters in all, so it does not have to ask for them one by one. It is not handed them twice, and after 6 turns without trying to edit it can no longer read, except the files that did not fit, for 6 turns more.
 
 ```bash
-xsidian resume            # the feature with pending tasks on this branch
-xsidian resume budgets    # odd/tasks/budgets.md
+xsidian-shell resume           # the feature with pending tasks on this branch
+xsidian-shell resume budgets   # odd/tasks/budgets.md
 ```
 
 On [the screen](#the-screen) it is `/resume [feature]`, and a large change also starts from the conversation, when the agent finds the task large, whatever it touches.
@@ -164,24 +164,24 @@ On [the screen](#the-screen) it is `/resume [feature]`, and a large change also 
 - A task that was not verified, or changed nothing, is recorded only if you say so.
 - Files that appear while the checks run, such as coverage reports, are committed only if you say so.
 - `resume` does not switch branches. It asks for approval again if the document is not committed as it is.
-- Task statuses are those of gentle-shell. `pending` and `in progress` (or `in_progress`) are done in order, and a `dropped` task never is. At a `blocked` one xsidian shows what it waits for and asks whether that is settled, so it is done now, whether to leave it and go on with the next one, or to stop. xsidian cannot tell which tasks depend on it, so that is yours to judge.
-- Only task lines like the ones xsidian writes are read (`- T1 (S1) … Status: pending.`). A document with its tasks in a table or a checklist is left alone, and `resume` says how many it could not read when it finds nothing to continue.
+- Task statuses are those of gentle-shell. `pending` and `in progress` (or `in_progress`) are done in order, and a `dropped` task never is. At a `blocked` one xsidian-shell shows what it waits for and asks whether that is settled, so it is done now, whether to leave it and go on with the next one, or to stop. xsidian-shell cannot tell which tasks depend on it, so that is yours to judge.
+- Only task lines like the ones xsidian-shell writes are read (`- T1 (S1) … Status: pending.`). A document with its tasks in a table or a checklist is left alone, and `resume` says how many it could not read when it finds nothing to continue.
 - The report ends with the checks of the run that did not pass, if any.
-- **Commits and branches run no Git hooks**, because the worker can edit what they call. xsidian names the hooks it skipped. Put what they check in `verify`, or leave it to CI.
-- xsidian never pushes, deletes a branch or rewrites history.
+- **Commits and branches run no Git hooks**, because the worker can edit what they call. xsidian-shell names the hooks it skipped. Put what they check in `verify`, or leave it to CI.
+- xsidian-shell never pushes, deletes a branch or rewrites history.
 
 ### Changing your mind
 
-Between tasks xsidian asks whether to continue, change something or stop, and `resume` asks the same before it starts. It does not with uncommitted changes, nor when the next task is blocked: those have questions of their own. A finished feature takes a change too: `xsidian resume <feature>`, on its branch, with the document committed and nothing uncommitted.
+Between tasks xsidian-shell asks whether to continue, change something or stop, and `resume` asks the same before it starts. It does not with uncommitted changes, nor when the next task is blocked: those have questions of their own. A finished feature takes a change too: `xsidian-shell resume <feature>`, on its branch, with the document committed and nothing uncommitted.
 
-Say what you want changed. The planner reads a little and answers with only what changes. xsidian puts it in the document, shows the lines, commits it as `docs(odd): change the plan of <feature>` and goes on without asking you to approve it, as gentle-shell does. It spends tokens.
+Say what you want changed. The planner reads a little and answers with only what changes. xsidian-shell puts it in the document, shows the lines, commits it as `docs(odd): change the plan of <feature>` and goes on without asking you to approve it, as gentle-shell does. It spends tokens.
 
 - Only the requirements and tasks affected are rewritten. A done task among them is pending again and becomes a new commit; the rest stays as it was, letter for letter.
 - Every changed requirement gets a task that does it. Only a task not done can be dropped.
 - A rewritten task keeps its risks, so a change cannot skip a review. A reviewed feature with a risk is reviewed again once a task is done after the change.
 - The checks in the header do not change. Add a new command there by hand.
 - The log keeps what you asked for word for word, and what changed.
-- If the change cannot be made, the document is left as it was and xsidian exits with code 1.
+- If the change cannot be made, the document is left as it was and xsidian-shell exits with code 1.
 
 ## Review of risky changes
 
@@ -191,9 +191,9 @@ After the checks, a new agent gets what was asked, the requirements, the risks, 
 
 - **approved:** every requirement met and nothing blocks.
 - **inconclusive:** something could not be checked, the diff was over 60,000 characters, or the reviewer failed. It never counts as approval: a large task is committed only if you say so. A small change shows it and exits as usual.
-- **rejected:** a requirement is not met or a finding blocks. If you agree, a worker gets one correction, the checks run again and only what blocked is reviewed again. If it stands, nothing is committed and xsidian exits with code 1.
+- **rejected:** a requirement is not met or a finding blocks. If you agree, a worker gets one correction, the checks run again and only what blocked is reviewed again. If it stands, nothing is committed and xsidian-shell exits with code 1.
 
-A finding about a file that does not exist does not block. xsidian offers no way to override a rejection: if you disagree, commit the change yourself and mark the task done in the document.
+A finding about a file that does not exist does not block. xsidian-shell offers no way to override a rejection: if you disagree, commit the change yourself and mark the task done in the document.
 
 ### Its tests
 
@@ -217,33 +217,33 @@ The program makes it, in a temporary folder, and removes it afterwards: `work` h
 When no task is left, a feature with a risk, in its header or on a task, is reviewed once more: everything changed since the commit before its document, against every spec, up to 150,000 characters of diff. The reviewer gets the document without the log entries of the tasks. Specs that only `dropped` tasks cover are not asked for.
 
 - **approved:** the log gets a `final review` entry, committed as `docs(odd): review <feature>`.
-- **inconclusive:** xsidian asks whether to close the feature anyway.
-- **rejected:** if you agree, a worker gets one correction, the checks run and only what blocked is reviewed again. When it holds, it is committed with the log entry; one that was not verified is committed only if you say so. When it stands, the changes stay in the tree, the document is untouched and xsidian exits with code 1.
+- **inconclusive:** xsidian-shell asks whether to close the feature anyway.
+- **rejected:** if you agree, a worker gets one correction, the checks run and only what blocked is reviewed again. When it holds, it is committed with the log entry; one that was not verified is committed only if you say so. When it stands, the changes stay in the tree, the document is untouched and xsidian-shell exits with code 1.
 
 It needs a clean tree. A review not made, because you stopped or it failed, is made by the next `resume`, on the branch the document names; `resume <feature>` also takes one by name.
 
 ## Packages (beta)
 
-[Pi packages](https://pi.dev/packages) can bring skills: guides for one kind of work, such as a way of writing code or what to do about web forms. xsidian installs them and uses them.
+[Pi packages](https://pi.dev/packages) can bring skills: guides for one kind of work, such as a way of writing code or what to do about web forms. xsidian-shell installs them and uses them.
 
 ```bash
-xsidian add npm:@dietrichgebert/ponytail   # or npm:name@version
-xsidian packages                           # what is installed, and what each skill is for
-xsidian remove @dietrichgebert/ponytail
+xsidian-shell add npm:@dietrichgebert/ponytail   # or npm:name@version
+xsidian-shell packages                           # what is installed, and what each skill is for
+xsidian-shell remove @dietrichgebert/ponytail
 ```
 
-- They are yours, not the project's: they are kept in `~/.xsidian/packages/`, so every project gets them and cloning a repository brings none. Neither Pi nor npm is needed.
+- They are yours, not the project's: they are kept in `~/.xsidian-shell/packages/`, so every project gets them and cloning a repository brings none. Neither Pi nor npm is needed.
 - The agent of [the screen](#the-screen), the planner and the worker are told the name and the description of each skill, and read one, or one of its documents, when it fits. It is shown as `· read_skill ponytail`. The model decides which. The other agents, the reviewer included, do not get them.
 - A run reads what is installed as it starts, and says it in a line: `Skills: ponytail`. A package added while the screen is open counts from the next time you open it.
 - **Only documents are saved** (`.md`, `.txt`, `.json`, `.yaml`). No code of a package reaches your disk and no script of it runs. The download is checked against the hash npm announces.
 - Not used yet: extensions, prompts and themes. A skill that depends on them, or on scripts of its own, will not work as written. A package with no skills is not installed.
 - A skill is text from a third party that a model reads and may follow. It grants no permission, but it can steer what the worker writes and runs: read a package before you add it. With skills installed, [downloading a program and running it asks first](#commands).
 - The list of skills goes on every turn of those agents, so it costs tokens. It has at most 8,000 characters, and `packages` says what was left out.
-- Without packages, xsidian works and costs the same as before.
+- Without packages, xsidian-shell works and costs the same as before.
 
 ## Configuration
 
-`xsidian.config.json`, at the root of your project, is optional. So is every field. Unknown fields are rejected.
+`xsidian-shell.config.json`, at the root of your project, is optional. So is every field. Unknown fields are rejected. A project that still has `xsidian.config.json`, the name before, stops until the file is renamed.
 
 ```json
 {
@@ -270,7 +270,7 @@ xsidian remove @dietrichgebert/ponytail
 | `models` | Bedrock model ID for each step; `chat` is the agent of the screen | `global.amazon.ergo-1.0` |
 | `verify` | Commands that check a change. They run without asking, unless one is delicate | None: the worker proposes them on a small change, the planner on a large one |
 | `format` | A command that takes file names, run on the changed files before the checks | None: nothing is formatted |
-| `exclude` | Folders or files xsidian never reads. A name matches at any depth; a value with `/` is a path from the root. It replaces the default list | `.agents`, `.claude`, `.engram`, `.codegraph` |
+| `exclude` | Folders or files xsidian-shell never reads. A name matches at any depth; a value with `/` is a path from the root. It replaces the default list | `.agents`, `.claude`, `.engram`, `.codegraph` |
 | `contextWindow` | Tokens an agent keeps in mind. Near that size its older messages are summarized. Each call sends all of it again, so a smaller one costs less | The window of the model, about a million for Ergo |
 | `limits` | Maximum model turns per agent | `triageTurns` 4, `exploreTurns` 15, `planTurns` 8, `workTurns` 40, `verifyTurns` 12 (a review that only reads), `probeTurns` 20 (a review that runs things in its copy), `chatTurns` 100 (each message of the screen) |
 
@@ -282,13 +282,13 @@ A terminal option wins over this file, which wins over the default. Never put cr
 - **The agent of the screen reads any file that may not hold secrets**, ignored or outside the project included, so a private file with an ordinary name can be sent to Amazon Bedrock. `exclude` is respected.
 - A command is less strict than reading a file: `cat` of some credential files, or `env`, is not stopped, and what it prints is sent to Amazon Bedrock.
 - Files that may hold secrets (`.env*`, private keys, `.npmrc`, credential files) are never listed, searched or read, even when tracked. The rule goes by file name: it does not detect a secret written inside a source file.
-- **The code the agents read is sent to Amazon Bedrock.** Do not use xsidian on repositories where that is not allowed.
-- A change edits files without asking, only on a clean Git tree. It cannot write outside the project, through links, in `.git/`, or in files that are sensitive, excluded, ignored by Git or `xsidian.config.json`.
+- **The code the agents read is sent to Amazon Bedrock.** Do not use xsidian-shell on repositories where that is not allowed.
+- A change edits files without asking, only on a clean Git tree. It cannot write outside the project, through links, in `.git/`, or in files that are sensitive, excluded, ignored by Git or `xsidian-shell.config.json`.
 - **The skills of your packages are text a model reads in every project.** Only what you `add` is used, and only its documents. See [Packages](#packages-beta).
 - **Most commands run without asking**, with your permissions, and can do anything you can, including reading your credentials or writing outside the project. Only what is listed in [Commands](#commands) asks or is blocked. The worker can edit the scripts and tests a check runs, and they run what was edited.
-- **The `verify` and `format` commands of a project run as soon as you ask for a change.** Do not use xsidian on a repository you do not trust.
+- **The `verify` and `format` commands of a project run as soon as you ask for a change.** Do not use xsidian-shell on a repository you do not trust.
 - A review of a risky change runs the project's code and commands the model writes, in a copy that is [not a sandbox](#the-copy-where-a-review-runs-things).
-- A large change commits on a branch other than the default one, without running Git hooks. xsidian never pushes.
+- A large change commits on a branch other than the default one, without running Git hooks. xsidian-shell never pushes.
 
 ## Roadmap
 
@@ -303,7 +303,7 @@ A terminal option wins over this file, which wins over the default. Never put cr
 - [x] **Probes:** the verifier runs its own cases in a temporary copy, and the project keeps its tests. In its trial, a review of a large feature used 19 of its 20 turns.
 - [ ] **Packages (beta):** the skills of Pi packages. The model read the skill that fitted on some changes and not on others, and no benefit was seen yet. The code of packages is a later step.
 
-Details in [PLAN-CLI.md](PLAN-CLI.md).
+Details in [PLAN.md](PLAN.md).
 
 ## Development
 

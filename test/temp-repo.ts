@@ -11,7 +11,7 @@ afterEach(() => {
 })
 
 export function tempDirectory(): string {
-  const directory = realpathSync(mkdtempSync(join(tmpdir(), 'xsidian-')))
+  const directory = realpathSync(mkdtempSync(join(tmpdir(), 'xsidian-shell-')))
   created.push(directory)
   return directory
 }

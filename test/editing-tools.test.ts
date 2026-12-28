@@ -114,10 +114,10 @@ describe('what is not written', () => {
     ['auth.json', 'secrets'],
     ['config/secrets/key.txt', 'secrets'],
     ['.git/config', '.git'],
-    ['.xsidian/notes', 'xsidian'],
+    ['.xsidian-shell/notes', 'xsidian-shell'],
     ['private/a.ts', 'excluded'],
     ['dist/out.js', 'ignores'],
-    ['~/xsidian-test-file', 'outside'],
+    ['~/xsidian-shell-test-file', 'outside'],
     ['../escape.ts', 'outside'],
   ]
 

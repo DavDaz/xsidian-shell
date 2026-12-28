@@ -103,7 +103,7 @@ export interface LargeResult {
   tokens: Tokens
 }
 
-const NO_TERMINAL = 'There is no terminal to approve the plan and the commands, so xsidian changes nothing.'
+const NO_TERMINAL = 'There is no terminal to approve the plan and the commands, so xsidian-shell changes nothing.'
 
 type End = Pick<LargeResult, 'status' | 'reason'>
 
@@ -263,7 +263,7 @@ class Run {
     const blocker = await history.blocker()
     if (blocker) return blocked(blocker)
     const current = await history.branch()
-    if (!current) return blocked('No branch is checked out. Switch to the branch of the feature and run xsidian again.')
+    if (!current) return blocked('No branch is checked out. Switch to the branch of the feature and run xsidian-shell again.')
 
     const names = await documents.list()
     if (wanted && !names.includes(wanted)) return blocked(`There is no ${documents.path(wanted)}.`)
@@ -277,7 +277,7 @@ class Run {
     if (!nextTask(document) && !awaitsReview(document)) return this.finished(name, current, wanted !== undefined)
     if (document.branch && document.branch !== current) return blocked(`Run \`git switch ${document.branch}\` first.`)
     if (!document.branch && (await history.isDefault(current))) {
-      return blocked('The document names no branch. Switch to the branch of the feature and run xsidian again.')
+      return blocked('The document names no branch. Switch to the branch of the feature and run xsidian-shell again.')
     }
 
     // With no task left, only the review is, which looks at the tree itself.
@@ -388,13 +388,13 @@ class Run {
     if (here.length === 1) return { name: here[0]! }
     if (here.length > 1) {
       const waiting = withTasks.length > 0 ? 'has pending tasks' : 'waits for its final review'
-      return { reason: `More than one feature ${waiting} here: ${here.join(', ')}. Name one: xsidian resume <feature>` }
+      return { reason: `More than one feature ${waiting} here: ${here.join(', ')}. Name one: xsidian-shell resume <feature>` }
     }
     const elsewhere = pending.flatMap(({ name, branch }) => (branch ? [`${name} (git switch ${branch})`] : []))
     const reason = elsewhere.length > 0 ? `No pending feature belongs to this branch. Elsewhere: ${elsewhere.join(', ')}` : 'There is nothing to resume.'
     if (unreadable === 0) return { reason }
     const count = unreadable === 1 ? '1 document' : `${unreadable} documents`
-    return { reason: `${reason}\n${count} in odd/tasks could not be read: \`xsidian resume <feature>\` shows the line it does not understand.` }
+    return { reason: `${reason}\n${count} in odd/tasks could not be read: \`xsidian-shell resume <feature>\` shows the line it does not understand.` }
   }
 
   /** The configured commands, or else the ones approved with the document. */

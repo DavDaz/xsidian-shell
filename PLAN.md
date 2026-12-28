@@ -1,9 +1,11 @@
-# xsidian: development plan
+# xsidian-shell: development plan
+
+> Until 2026-12-28 the project was xsidian-cli and its command `xsidian`. The parts that record past work keep those names.
 
 ## Instructions for the coding agent
 
 1. Work **one phase at a time**. Wait for approval before starting each one.
-2. xsidian works on any project. Assume no language, framework or layout.
+2. xsidian-shell works on any project. Assume no language, framework or layout.
 3. At the end of each phase, stop and show how to test it.
 4. If the Strands API does not match this document, the installed types in `node_modules/@strands-agents` win. Report the difference.
 5. Do not add anything from the "Out of scope" list.
@@ -15,7 +17,7 @@
 One command that understands a request, does the least that request needs and leaves everything in sight. It asks only when it has to, finishes and exits. Run with no request, it opens a screen where the person converses with an agent that remembers (see "The screen").
 
 ```
-xsidian "add a budgets screen"
+xsidian-shell "add a budgets screen"
 ```
 
 It is a small executable that can be carried to any machine. The way it sizes work follows the ODD workflow of gentle-shell. gentle-shell is the reference for the screen.
@@ -40,7 +42,7 @@ request
 `core/route.ts` is a pure function from the triage data to a route. It takes the first line above that applies. Every branch has a test.
 
 - After the open decisions are answered, triage runs again.
-- The clarification is asked once. If the request is still unclear, xsidian says what is missing and stops.
+- The clarification is asked once. If the request is still unclear, xsidian-shell says what is missing and stops.
 - Exploring happens once. After it, the route follows the other fields.
 - Every run prints the route, why it was taken and the tokens of each step.
 
@@ -92,7 +94,7 @@ A doubtful case counts only when a short look cannot tell whether one of 1 to 5 
 
 ### Small
 
-- It starts only on a clean Git tree, so the diff holds only what xsidian did.
+- It starts only on a clean Git tree, so the diff holds only what xsidian-shell did.
 - It edits files without asking. **Commands run without asking; a delicate one asks and a destructive one is blocked** (see “Which commands ask”).
 - The `verify` commands come from the repository and run like any other. One that fails before the change can be given another command, for that run only. On failure the output goes back to the worker, 3 attempts at most, also when it did not finish: the failing check says what is left.
 - It ends with the diff and a `Risk:` line. It commits only if the person says so (see “Finishing a small change”).
@@ -104,7 +106,7 @@ A doubtful case counts only when a short look cannot tell whether one of 1 to 5 
 - The person approves the document before the first task.
 - The header names the checks: the `verify` commands, or else those of the planner. They run before the first task, so an old failure is known before the worker spends anything.
 - One task at a time, each with a new agent that receives the document and its task. After its checks pass, one commit per task. It never pushes.
-- `xsidian resume [feature]` continues with the next pending task.
+- `xsidian-shell resume [feature]` continues with the next pending task.
 
 ### Delegation
 
@@ -112,7 +114,7 @@ Agents are delegated only to explore (in parallel) and to verify. There is never
 
 ## Project context
 
-xsidian reads `AGENTS.md` at the root, or else `CLAUDE.md` or `README.md`, cut to size, so agents know the conventions. It is project data: it cannot change a route, a permission or a limit. A project needs a Git repository, even an empty one.
+xsidian-shell reads `AGENTS.md` at the root, or else `CLAUDE.md` or `README.md`, cut to size, so agents know the conventions. It is project data: it cannot change a route, a permission or a limit. A project needs a Git repository, even an empty one.
 
 ## Phases
 
@@ -749,6 +751,15 @@ Found in the trial of the packages: on the screen, a change of who may delete, a
 - The added sentence said that an earlier change without risks says nothing of this one, and that being small, asked for or tested does not take away items 1, 2, 4 or 5. It had to reach 4 of 5 to stay, so it was removed. The high-risk list was not touched.
 - **Still open:** the screen misses the review of some permission changes. Not known: the cause, whether the earlier messages have to do with it, and whether triage does better on the same change. What could close it is an agent that names the risk from the diff: one more call for each change and a difference with gentle-shell, so David decides it.
 
+### The name: xsidian-shell (2026-12-28, branch `feat/xsidian-shell`)
+
+David renamed the project, the command and the GitHub repository from xsidian-cli and `xsidian` to `xsidian-shell`. With it: `xsidian-shell.config.json`, `.xsidian-shell/` in a project, `~/.xsidian-shell/packages/` in the home, and `PLAN-CLI.md` became `PLAN.md`.
+
+- A project with `xsidian.config.json` and no file of the new name stops, asking to rename it: left out in silence, its `verify` commands would not run and what its `exclude` names would be read. Agents can write neither name.
+- Nothing else is looked for under the old names: an old `.xsidian/` can be deleted, and packages are added again.
+- Kept on purpose: `XsidianError`, which only the code sees; what the sections above say; and the trial folders `~/Work/xsidian-compare*`.
+- The memory of Engram stays under the project name `xsidian-cli`, set in `.engram/config.json`.
+
 ## Pending: gaps against gentle-shell
 
 Reviewed on 2026-12-26 and 2026-12-27 against gentle-shell 5.4.0, installed in `~/.local/lib/node_modules/gentle-pi/`. The aim is to follow its way of working; a difference needs a reason David agreed to. Done: which commands ask, test first, statuses (A), the risk list (B), the final review (C) and the probes (D).
@@ -757,12 +768,12 @@ Reviewed on 2026-12-26 and 2026-12-27 against gentle-shell 5.4.0, installed in `
 
 ### Smaller differences, not scheduled
 
-- A second correction: gentle-shell allows it when the same blocker is still there. xsidian allows exactly one.
+- A second correction: gentle-shell allows it when the same blocker is still there. xsidian-shell allows exactly one.
 - Test first: gentle-shell also asks for other cases and a refactor step.
 
 ### Trials
 
-The trial project is a finance manager; copies live in `~/Work/xsidian-compare/`, hidden tests and scoring in `~/Work/xsidian-compare-eval/`. For a new run: `git clone question-xsidian <name>` there (base commit 7f680ba), remove its remote, and copy `api/node_modules` and `frontend/node_modules` from `small-xsidian`. Run `dist/xsidian` from the copy in a new herdr tab, with `env -u AWS_BEARER_TOKEN_BEDROCK AWS_PROFILE=default AWS_REGION=us-east-2`. If the AWS session expired, David runs `aws login --remote`. The small request and its requirements are in "Comparison"; on 2026-12-27 it cost about 0.03 to 0.06 USD.
+The trial project is a finance manager; copies live in `~/Work/xsidian-compare/`, hidden tests and scoring in `~/Work/xsidian-compare-eval/`. For a new run: `git clone question-xsidian <name>` there (base commit 7f680ba), remove its remote, and copy `api/node_modules` and `frontend/node_modules` from `small-xsidian`. Run `dist/xsidian-shell` from the copy in a new herdr tab, with `env -u AWS_BEARER_TOKEN_BEDROCK AWS_PROFILE=default AWS_REGION=us-east-2`. If the AWS session expired, David runs `aws login --remote`. The small request and its requirements are in "Comparison"; on 2026-12-27 it cost about 0.03 to 0.06 USD.
 
 ## The screen (2026-12-27, branch `feat/tui`)
 
@@ -812,7 +823,7 @@ Saving a conversation, parallel writers, an HTML canvas for screens, a terminal 
 ```
 src/
   cli.ts              reads arguments, creates the adapters and connects them
-  core/               the rules of xsidian
+  core/               the rules of xsidian-shell
     project.ts        Project interface: list, search, read
     chat.ts           the conversation of the screen: each message checked like any change
     doctor.ts         diagnostics
@@ -838,13 +849,13 @@ src/
     shell.ts          the only module that runs commands
     scratch.ts        the temporary copy where a review runs things
     probe.ts          what a reviewer is given to work on that copy
-    config.ts         reads and validates xsidian.config.json
+    config.ts         reads and validates xsidian-shell.config.json
     packages.ts       the only module that downloads Pi packages; keeps their skill documents
     skills.ts         reads a skill and writes the list an agent is given
     arguments.ts      reads the command line
     report.ts         formats the output
     pricing.ts        estimates the cost of a run
-    task-store.ts     writes .xsidian/
+    task-store.ts     writes .xsidian-shell/
     terminal.ts       questions and approvals
     tui/              the screen: screen.ts, prompts.ts, choice.ts, session.ts
 test/
@@ -854,7 +865,7 @@ test/
 
 ### SOLID
 
-| Principle | In xsidian |
+| Principle | In xsidian-shell |
 |---|---|
 | Single responsibility | One file per step; `cli.ts` only wires things |
 | Open/closed | A new route is a new case in `route.ts` and its file |
@@ -899,9 +910,9 @@ The limits are starting values, to adjust with real runs.
 ## Files in each project
 
 ```
-xsidian.config.json          committed to Git
+xsidian-shell.config.json          committed to Git
 odd/tasks/<feature>.md       large work only, committed
-.xsidian/tasks/<id>/         not committed
+.xsidian-shell/tasks/<id>/         not committed
   findings.json              what the explorers found
 ```
 
@@ -915,12 +926,12 @@ odd/tasks/<feature>.md       large work only, committed
 - Writing (phase 5) refuses paths outside the project, inside `.git/`, sensitive files and links that lead out.
 - File contents can steer a model, so no permission depends on what a model says.
 - Only a command `command-policy.ts` finds delicate or destructive is stopped. It reads text, so it is not a sandbox. The question of a delicate command that names a path outside the project says so.
-- A commit would run the project's Git hooks, and the worker can edit files they call, so xsidian runs no hook.
+- A commit would run the project's Git hooks, and the worker can edit files they call, so xsidian-shell runs no hook.
 - Only `adapters/git-history.ts` creates branches and commits. The worker has no tool for it.
 
 ## Strands and Bun notes
 
-- **Without configured approvals, every tool runs.** xsidian does not use `HumanInTheLoop`: `adapters/shell.ts` is the only way to run a command, and it judges each one first. A question must show the full command, because an approved command can leave the project.
+- **Without configured approvals, every tool runs.** xsidian-shell does not use `HumanInTheLoop`: `adapters/shell.ts` is the only way to run a command, and it judges each one first. A question must show the full command, because an approved command can leave the project.
 - Strands runs the tools of a turn in parallel by default. The worker runs them in sequence.
 - The whole conversation is sent again on each turn, so reading is bounded per agent, and the last 2 turns are kept for the answer.
 - Reaching a limit without an answer counts as a failure, and its tokens are still counted.
@@ -930,10 +941,10 @@ odd/tasks/<feature>.md       large work only, committed
 - Without `archive: false` a `ContextManager` adds a tool of its own, to read back what it summarized. One serves only one agent.
 - Refusing a tool and asking for the answer is not enough: in the reserved turns an `InvokeModelStage.Input` middleware sets `toolChoice` to `strands_structured_output`, and `structuredOutputSchema` so that a model without forced tool choice is asked in another way.
 - Some models report cached tokens outside `inputTokens`, so input is the total minus the output.
-- Ergo caches on its own and rejects explicit cache points (`cachePoint`), so xsidian sets no `cacheConfig` (tried 2026-12-23). The `cached` count of a run is that automatic cache.
+- Ergo caches on its own and rejects explicit cache points (`cachePoint`), so xsidian-shell sets no `cacheConfig` (tried 2026-12-23). The `cached` count of a run is that automatic cache.
 - A correct structured response may end with `stopReason: 'toolUse'`. Check `structuredOutput`, not `endTurn`.
 - If `AWS_BEARER_TOKEN_BEDROCK` is set, the SDK uses it instead of the AWS profile.
 - The Bedrock client uses HTTP/2.
-- Build with `--no-compile-autoload-dotenv` and `--no-compile-autoload-bunfig`, so files of the project where xsidian runs are not loaded.
+- Build with `--no-compile-autoload-dotenv` and `--no-compile-autoload-bunfig`, so files of the project where xsidian-shell runs are not loaded.
 - Run Git with `execFile` and separate arguments, never a shell string. Disable `core.fsmonitor`, a repository setting that runs commands.
 - Creating a file: `realpath` fails for a path that does not exist, so validate the nearest existing folder.

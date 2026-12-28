@@ -63,7 +63,7 @@ export function formatError(error: unknown): string {
 export function formatHeader(version: string, root: string, home: string, models: string[]): string {
   const where = root === home || root.startsWith(`${home}/`) ? `~${root.slice(home.length)}` : root
   const used = [...new Set(models)].map(clean).join(', ')
-  return `xsidian ${version} · ${clean(where)} · ${used}\nIt remembers the conversation, and /new forgets it. /help shows the commands.`
+  return `xsidian-shell ${version} · ${clean(where)} · ${used}\nIt remembers the conversation, and /new forgets it. /help shows the commands.`
 }
 
 /** The files of a call that edits several places. */
@@ -289,7 +289,7 @@ export function formatLarge({ status, reason, feature, path, tasks, unpassed, sk
 
   const list = tasks.map((task) => `- ${task.id} ${task.status}${task.note ? ` (${clean(task.note)})` : ''}: ${clean(task.title)}`)
   const all = tasks.some((task) => task.status === 'dropped') ? 'All tasks are done or dropped.' : 'All tasks are done.'
-  const resume = `\`${onScreen ? '/resume' : 'xsidian resume'} ${clean(feature)}\``
+  const resume = `\`${onScreen ? '/resume' : 'xsidian-shell resume'} ${clean(feature)}\``
   const next = status === 'finished' ? `${all} To change something, run ${resume} on this branch.` : `Run ${resume} to continue.`
 
   return [
@@ -317,7 +317,7 @@ function ending({ route, triage, answers, unanswered, work, blocked, large }: Fl
   const decisions = answers.map(({ question, answer }) => `- ${clean(question)} ${clean(answer)}`)
   const decided = decisions.length > 0 ? [['Decisions:', ...decisions].join('\n')] : []
 
-  if (unanswered) return [...decided, `No answer to: ${asked(unanswered)}\nRun xsidian again with that in the request.`]
+  if (unanswered) return [...decided, `No answer to: ${asked(unanswered)}\nRun xsidian-shell again with that in the request.`]
   if (route.name === 'stop') {
     const missing = triage.openQuestions.map(asked)
     return [...decided, `Missing: ${missing.join('; ') || cleanLines(triage.summary)}`]
@@ -343,9 +343,9 @@ export function formatInstalled({ name, version, skills, unused, unsaved, unread
   return [
     `Installed ${clean(name)} ${clean(version)}`,
     `Skills:  ${skills.map(clean).join(', ')}`,
-    unused.length > 0 && `Not used: ${unused.join(', ')}. xsidian does not run the code of a package or use its prompts and themes yet`,
+    unused.length > 0 && `Not used: ${unused.join(', ')}. xsidian-shell does not run the code of a package or use its prompts and themes yet`,
     unsaved > 0 && `Not saved: ${unsaved} files of the skills that are not documents. A skill that runs them will not work as written`,
-    unread.length > 0 && `Not a skill xsidian can read: ${unread.map(clean).join(', ')}`,
+    unread.length > 0 && `Not a skill xsidian-shell can read: ${unread.map(clean).join(', ')}`,
   ]
     .filter(Boolean)
     .join('\n')
@@ -356,14 +356,14 @@ const MAX_PURPOSE = 100
 
 export function formatPackages({ packages, broken }: { packages: InstalledPackage[]; broken: string[] }): string {
   const unreadable = broken.map((name) => `${clean(name)} cannot be read: add it again or remove it`)
-  if (packages.length === 0) return [...unreadable, 'No packages installed. Add one with: xsidian add npm:<package>'].join('\n')
+  if (packages.length === 0) return [...unreadable, 'No packages installed. Add one with: xsidian-shell add npm:<package>'].join('\n')
 
   const { offered: chosen } = offered(packages.flatMap((one) => one.skills))
   const { left } = catalog(chosen)
 
   /** What is said of a skill: what it is for, or why a model is not told of it. */
   const purpose = (skill: Skill) => {
-    if (skill.hidden) return 'not offered, it asks to be called by name, which xsidian cannot do yet'
+    if (skill.hidden) return 'not offered, it asks to be called by name, which xsidian-shell cannot do yet'
     const winner = chosen.find((one) => one.name === skill.name)!
     if (winner !== skill) return `not offered, ${clean(winner.package)} has one of that name`
     if (left.includes(skill)) return 'not offered, the list of skills is full'

@@ -18,7 +18,7 @@ function open(exclude: string[] = ['private']) {
   write(root, 'dist/out.js', 'built needle\n')
   write(root, '.env', 'TOKEN=needle\n')
   write(root, 'new.ts', 'untracked needle\n')
-  write(root, '.xsidian/tasks/1/findings.json', 'needle')
+  write(root, '.xsidian-shell/tasks/1/findings.json', 'needle')
   symlinkSync(join(root, '.env'), join(root, 'src/link.txt'))
 
   const outside = tempDirectory()
@@ -62,7 +62,7 @@ describe('read', () => {
     expect(await call('read', { path: 'one.txt' })).toBe('[Line 1 is 58.6KB, exceeds 50.0KB limit. Use bash: sed -n \'1p\' one.txt | head -c 51200]')
   })
 
-  test.each(['.env', 'src/link.txt', 'private/d.ts', '.xsidian/tasks/1/findings.json'])('refuses %s', async (path) => {
+  test.each(['.env', 'src/link.txt', 'private/d.ts', '.xsidian-shell/tasks/1/findings.json'])('refuses %s', async (path) => {
     const { call } = open()
 
     await expect(call('read', { path })).rejects.toThrow('Cannot read')
@@ -92,7 +92,7 @@ describe('ls', () => {
   test('shows everything on disk, folders marked, without what is excluded', async () => {
     const { call } = open()
 
-    expect(await call('ls', {})).toBe(['.env', '.git/', '.gitignore', '.xsidian/', 'dist/', 'docs/', 'new.ts', 'src/'].join('\n'))
+    expect(await call('ls', {})).toBe(['.env', '.git/', '.gitignore', '.xsidian-shell/', 'dist/', 'docs/', 'new.ts', 'src/'].join('\n'))
     expect(await call('ls', { path: 'dist' })).toBe('out.js')
   })
 

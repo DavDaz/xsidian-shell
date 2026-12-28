@@ -85,7 +85,7 @@ export function createOpenFiles(root: string, loadExclusions: (root: string) => 
     // A project is judged by the names inside it, wherever it is.
     if (isSecret(name ?? full, folder)) return 'it may hold secrets'
     if (name === undefined) return undefined
-    if (name.toLowerCase().split(sep)[0] === DATA_FOLDER) return `${DATA_FOLDER} belongs to xsidian`
+    if (name.toLowerCase().split(sep)[0] === DATA_FOLDER) return `${DATA_FOLDER} belongs to xsidian-shell`
     if (name && isExcluded(name, exclusions)) return 'it is excluded'
     return undefined
   }

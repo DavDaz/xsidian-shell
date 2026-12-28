@@ -29,17 +29,17 @@ import type { Project, Shell } from './core/project.ts'
 import { resumeLarge, startLarge, type LargeResult } from './core/large.ts'
 import pkg from '../package.json'
 
-const HELP = `xsidian ${pkg.version}
+const HELP = `xsidian-shell ${pkg.version}
 
 Usage:
-  xsidian [--model <id>] [--region <region>] [--profile <profile>]
-  xsidian "<request>" [--model <id>] [--region <region>] [--profile <profile>]
-  xsidian resume [feature] [--model <id>] [--region <region>] [--profile <profile>]
-  xsidian add npm:<package>[@version]
-  xsidian packages
-  xsidian remove <package>
-  xsidian doctor
-  xsidian --version
+  xsidian-shell [--model <id>] [--region <region>] [--profile <profile>]
+  xsidian-shell "<request>" [--model <id>] [--region <region>] [--profile <profile>]
+  xsidian-shell resume [feature] [--model <id>] [--region <region>] [--profile <profile>]
+  xsidian-shell add npm:<package>[@version]
+  xsidian-shell packages
+  xsidian-shell remove <package>
+  xsidian-shell doctor
+  xsidian-shell --version
 
 With no request it opens a screen with an agent that remembers the conversation: it
 reads any file that holds no secrets, edits the project and runs commands. What it
@@ -47,11 +47,11 @@ changes is checked, and committed only when you write /commit. A task it could n
 finish from your message and the diff alone is offered as a plan in tasks, as a
 large change below. Esc stops it.
 doctor checks Git, the configuration and the visible files. It does not call a model.
-A request calls Bedrock: xsidian sizes it, asks what only you can decide, explores
-the code when needed and answers questions. Changes need a clean Git tree: files
-are edited without asking. Commands run without asking too, but one that deletes a
-folder or data, or publishes, asks first, and a destructive one, a Git command that
-changes the repository or one that shows a file of secrets is blocked.
+A request calls Bedrock: xsidian-shell sizes it, asks what only you can decide,
+explores the code when needed and answers questions. Changes need a clean Git tree:
+files are edited without asking. Commands run without asking too, but one that
+deletes a folder or data, or publishes, asks first, and a destructive one, a Git
+command that changes the repository or one that shows a file of secrets is blocked.
 A small change is made directly and committed only if you say so, on a new branch
 if you choose one. A large one is planned in
 odd/tasks/<feature>.md, which you approve, then done task by task with one commit
@@ -61,18 +61,18 @@ changed against every requirement, and what it blocks gets one correction, if yo
 agree, in a commit of its own.
 A change with a high risk is also checked by a separate agent, which runs its own
 probes in a temporary copy of the project. What it blocks gets one correction, if
-you agree; a change still blocked is never committed by xsidian. The tests it wrote
-are added to the project by the worker.
+you agree; a change still blocked is never committed by xsidian-shell. The tests it
+wrote are added to the project by the worker.
 resume continues the feature of the current branch, and can take the changes a
 task left uncommitted. Between tasks and on resume you can change something: the
 plan is rewritten and only the tasks it affects are done again. resume <feature>
-also takes a change to a finished feature, on its branch. xsidian never pushes.
-What it explored is saved in .xsidian/.
-add installs the skills of a Pi package (pi.dev/packages) for all your projects,
-in ~/.xsidian/packages: guides the agent of the screen, the planner and the worker
-read when one fits; a screen already open does not see them. No code of a package
-is saved or run. With skills installed, a command that would download a program
-and run it asks first.
+also takes a change to a finished feature, on its branch. xsidian-shell never pushes.
+What it explored is saved in .xsidian-shell/.
+add installs the skills of a Pi package (pi.dev/packages) for all your projects, in
+~/.xsidian-shell/packages: guides the agent of the screen, the planner and the
+worker read when one fits; a screen already open does not see them. No code of a
+package is saved or run. With skills installed, a command that would download a
+program and run it asks first.
 It sends data to your AWS account and spends its tokens.`
 
 const loadExclusions = async (root: string) => (await loadConfig(root)).config.exclude
@@ -375,7 +375,7 @@ async function main() {
     return
   }
 
-  console.error(`Unknown command: ${command.input}\nA request goes in quotes: xsidian "add a budgets screen"\n\n${HELP}`)
+  console.error(`Unknown command: ${command.input}\nA request goes in quotes: xsidian-shell "add a budgets screen"\n\n${HELP}`)
   process.exitCode = 1
 }
 

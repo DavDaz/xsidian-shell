@@ -66,7 +66,7 @@ test('a paused feature lists its tasks and how to continue', () => {
   expect(large()).toBe(
     [
       'Feature: odd/tasks/budgets.md\n- T1 done: Add the table\n- T2 pending: Add the screen',
-      'Run `xsidian resume budgets` to continue. Nothing was pushed.',
+      'Run `xsidian-shell resume budgets` to continue. Nothing was pushed.',
     ].join('\n\n'),
   )
 })
@@ -74,7 +74,7 @@ test('a paused feature lists its tasks and how to continue', () => {
 test('a finished one says so, with the skipped hooks', () => {
   const report = large({ status: 'finished', risk: 'item 1 (new table).', skippedHooks: ['pre-commit'] })
 
-  expect(report).toContain('All tasks are done. To change something, run `xsidian resume budgets` on this branch. Nothing was pushed.')
+  expect(report).toContain('All tasks are done. To change something, run `xsidian-shell resume budgets` on this branch. Nothing was pushed.')
   expect(report).toContain('Commit hooks not run: pre-commit.')
   expect(report).not.toContain('Nobody')
   expect(report).not.toContain('to continue')
@@ -85,7 +85,7 @@ test('says what a task waits for, and does not call a dropped one done', () => {
   const blocked = { ...task, id: 'T2', title: 'Pay', status: 'blocked' as const, note: 'no \u001b[2Jkey' }
 
   expect(large({ tasks: [dropped, blocked] })).toContain('- T1 dropped (L3): Old\n- T2 blocked (no [2Jkey): Pay')
-  expect(large({ status: 'finished', tasks: [dropped] })).toContain('All tasks are done or dropped. To change something, run `xsidian resume budgets` on this branch. Nothing was pushed.')
+  expect(large({ status: 'finished', tasks: [dropped] })).toContain('All tasks are done or dropped. To change something, run `xsidian-shell resume budgets` on this branch. Nothing was pushed.')
 })
 
 test('one that could not start says only why', () => {
@@ -96,7 +96,7 @@ test('one that could not start says only why', () => {
 
 test('a stopped one gives the reason before the next step', () => {
   expect(large({ status: 'failed', reason: 'T2 still fails its checks.' })).toContain(
-    'T2 still fails its checks.\nRun `xsidian resume budgets` to continue.',
+    'T2 still fails its checks.\nRun `xsidian-shell resume budgets` to continue.',
   )
 })
 
@@ -478,7 +478,7 @@ test('any other error names itself', () => {
 
 test('the screen says where it is and with which models', () => {
   expect(formatHeader('1.0.0', '/home/ana/work/app', '/home/ana', ['a', 'a', 'b'])).toBe(
-    'xsidian 1.0.0 · ~/work/app · a, b\nIt remembers the conversation, and /new forgets it. /help shows the commands.',
+    'xsidian-shell 1.0.0 · ~/work/app · a, b\nIt remembers the conversation, and /new forgets it. /help shows the commands.',
   )
   // Only the home folder is shortened, not one that starts with its name.
   expect(formatHeader('1.0.0', '/home/anabel/app', '/home/ana', ['a'])).toContain('· /home/anabel/app ·')
@@ -635,7 +635,7 @@ test('lists the packages with their skills, and why one is not offered', () => {
 })
 
 test('says how to add a package when there is none', () => {
-  expect(formatPackages({ packages: [], broken: [] })).toContain('xsidian add npm:')
+  expect(formatPackages({ packages: [], broken: [] })).toContain('xsidian-shell add npm:')
 })
 
 test('names the skills a run is given, and the ones that did not fit', () => {

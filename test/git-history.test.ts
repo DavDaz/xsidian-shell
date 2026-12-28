@@ -60,11 +60,11 @@ test('says whether a branch exists', async () => {
 })
 
 test('commits only the given files, with new and deleted ones, under literal names', async () => {
-  const root = repo({ 'a.ts': 'a\n', 'gone.ts': 'g\n', '.gitignore': '.xsidian/\n' })
+  const root = repo({ 'a.ts': 'a\n', 'gone.ts': 'g\n', '.gitignore': '.xsidian-shell/\n' })
   write(root, '[id].ts', 'new\n')
   write(root, 'a.ts', 'changed\n')
   write(root, 'other.ts', 'not mine\n')
-  write(root, '.xsidian/tasks/1/findings.json', '{}')
+  write(root, '.xsidian-shell/tasks/1/findings.json', '{}')
   rmSync(`${root}/gone.ts`)
 
   await new GitHistory(root).commit(['[id].ts', 'gone.ts', 'never-existed.ts'], 'feat: x', 'Task: T1 of odd/tasks/x.md')

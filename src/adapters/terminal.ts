@@ -177,7 +177,7 @@ export function createPlanOffer(prompts: Pick<ReviewPrompts, 'select' | 'isCance
     const blocked = uncommitted.length > 0
     print(`\n${cleanLines(reply)}`)
     if (blocked) {
-      print(`\nThere are uncommitted changes (${uncommitted.map(clean).join(', ')}), so no plan can start. For one, commit them (/commit for what xsidian changed) or discard them, and ask again.`)
+      print(`\nThere are uncommitted changes (${uncommitted.map(clean).join(', ')}), so no plan can start. For one, commit them (/commit for what xsidian-shell changed) or discard them, and ask again.`)
     }
 
     const choice = await prompts.select<PlanChoice>({

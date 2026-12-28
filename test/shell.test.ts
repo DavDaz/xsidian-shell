@@ -176,11 +176,11 @@ test('a path under the home folder is fine when the project holds it', () => {
 })
 
 test('a given environment is all the command sees', async () => {
-  process.env.XSIDIAN_SECRET = 'leak'
+  process.env.XSIDIAN_SHELL_SECRET = 'leak'
   const shell = createShell(tempDirectory(), yes, { env: { PATH: process.env.PATH, ONLY: 'this' } })
 
-  expect(await shell.run('echo "[$XSIDIAN_SECRET] $ONLY"')).toMatchObject({ output: '[] this\n' })
-  delete process.env.XSIDIAN_SECRET
+  expect(await shell.run('echo "[$XSIDIAN_SHELL_SECRET] $ONLY"')).toMatchObject({ output: '[] this\n' })
+  delete process.env.XSIDIAN_SHELL_SECRET
 })
 
 test('a command that names the forbidden folder is blocked', async () => {

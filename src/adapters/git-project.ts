@@ -185,7 +185,7 @@ export class GitProject implements Project {
   /** Tracked and untracked files that Git does not ignore. */
   private async gitFiles(): Promise<Set<string>> {
     const output = await this.git(['ls-files', '-z', '--cached', '--others', '--exclude-standard'])
-    // xsidian never reads back what it wrote, even if Git does not ignore it.
+    // xsidian-shell never reads back what it wrote, even if Git does not ignore it.
     return new Set(output.split('\0').filter((path) => path && !path.startsWith(`${DATA_FOLDER}/`)))
   }
 

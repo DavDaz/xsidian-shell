@@ -75,9 +75,10 @@ describe('writing', () => {
     'certs/a.pem',
     '.claude/settings.json',
     '.Claude/settings.json',
-    '.xsidian/x.json',
+    '.xsidian-shell/x.json',
+    'xsidian-shell.config.json',
+    'XSIDIAN-SHELL.config.json',
     'xsidian.config.json',
-    'XSIDIAN.config.json',
     'ignored/a.ts',
   ])('refuses %s', async (path) => {
     const { workspace } = await open({ '.gitignore': 'ignored/\n' }, ['.claude'])
@@ -109,9 +110,9 @@ describe('writing', () => {
 })
 
 describe('changes and diff', () => {
-  test('is clean after a commit, ignoring what xsidian saved', async () => {
+  test('is clean after a commit, ignoring what xsidian-shell saved', async () => {
     const { root, workspace } = await open({ 'a.ts': 'a\n' })
-    write(root, '.xsidian/tasks/1/findings.json', '{}')
+    write(root, '.xsidian-shell/tasks/1/findings.json', '{}')
 
     expect(await workspace.changes()).toEqual([])
     expect(await workspace.diff()).toBe('')

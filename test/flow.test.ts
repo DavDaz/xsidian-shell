@@ -52,7 +52,7 @@ function setup(triages: unknown[], answer: (question: Question) => string | unde
     },
     saveFindings: async (findings) => {
       saved.push(findings)
-      return '/repo/.xsidian/tasks/1/findings.json'
+      return '/repo/.xsidian-shell/tasks/1/findings.json'
     },
     onStep: (step) => steps.push(`${step.name} ${step.turns.join('+')}`),
     large: async (input) => {
@@ -89,7 +89,7 @@ test('explores each focus, saves the findings and triages again with them', asyn
   expect(explorer.requests[0]?.prompt).toContain('uses tabs')
   expect(triager.requests[1]?.prompt).toContain('One router')
   expect(saved).toEqual([{ request: 'add a screen', triage: first, explorations: result.explorations }])
-  expect(result.findingsPath).toBe('/repo/.xsidian/tasks/1/findings.json')
+  expect(result.findingsPath).toBe('/repo/.xsidian-shell/tasks/1/findings.json')
   expect(steps).toEqual(['triage 3', 'explore 3+3', 'triage 3', 'work 3'])
   expect(result.tokens.total).toBe(FAKE_TOKENS.total * 5)
 })
