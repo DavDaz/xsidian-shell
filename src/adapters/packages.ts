@@ -1,5 +1,5 @@
-// The only module that downloads Pi packages. It keeps the documents of their skills, in the home of the person,
-// and nothing that runs: no code of a package ever reaches the disk, and no script of it is run.
+// The only module that downloads Pi packages. It keeps them in the home of the person: only the documents of their
+// skills, unless the person accepts the code of one that brings extensions. No installation script is ever run.
 import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -21,6 +21,9 @@ const MAX_KEPT = 20 * 1024 * 1024
 /** What xsidian-shell writes in each package folder, and what says it installed it. */
 const INDEX = 'xsidian-shell.json'
 const DOCUMENT = /\.(md|txt|json|ya?ml)$/i
+/** At the top of a package, what would tell the installation of its dependencies what to do. */
+const INSTALL_SETTINGS = /^(\.env(\..*)?|\.npmrc|bunfig\.toml|bun\.lockb?|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml)$/i
+const INSTALL_TIMEOUT_MS = 10 * 60_000
 /** What a package can bring besides skills. */
 const UNUSED = ['extensions', 'prompts', 'themes'] as const
 const NAME = String.raw`(?:@[a-z0-9~-][a-z0-9._~-]*\/)?[a-z0-9~-][a-z0-9._~-]*`
@@ -40,18 +43,30 @@ export interface Installation {
   unsaved: number
   /** Files where a skill was expected that do not say what they are for. */
   unread: string[]
+  /** Its code was accepted and saved. */
+  extensions?: true
+}
+
+/** What it takes to keep the code of a package. */
+export interface Code {
+  /** Asked before any of it is saved. */
+  accept(found: { name: string; version: string }): Promise<boolean>
+  /** Installs what it needs, in its folder. */
+  dependencies(folder: string): Promise<void>
 }
 
 export interface InstalledPackage {
   name: string
   version: string
   skills: Skill[]
+  /** It keeps code. */
+  extensions?: true
 }
 
 export const packagesFolder = (home: string = homedir()) => join(home, DATA_FOLDER, 'packages')
 
 const Release = z.object({ name: z.string(), version: z.string(), dist: z.object({ tarball: z.string(), integrity: z.string() }) })
-const Index = z.object({ name: z.string(), version: z.string(), skills: z.array(z.string()) })
+const Index = z.object({ name: z.string(), version: z.string(), skills: z.array(z.string()), extensions: z.literal(true).optional() })
 
 async function download(fetch: Fetch, url: string, what: string): Promise<Uint8Array> {
   try {
@@ -169,7 +184,13 @@ function skillFiles(paths: string[], manifest: Manifest | undefined): string[] {
 }
 
 /** Writes the package aside and then moves it into place, so none is left half written. */
-async function save(home: string, name: string, files: Map<string, Blob>, index: z.infer<typeof Index>): Promise<void> {
+async function save(
+  home: string,
+  name: string,
+  files: Map<string, Blob>,
+  index: z.infer<typeof Index>,
+  prepare?: (folder: string) => Promise<void>,
+): Promise<void> {
   const root = await folder(join(await folder(join(home, DATA_FOLDER)), 'packages'))
   const target = join(root, name)
   if (name.includes('/')) await folder(dirname(target))
@@ -183,6 +204,7 @@ async function save(home: string, name: string, files: Map<string, Blob>, index:
       await mkdir(dirname(join(temporary, path)), { recursive: true })
       await writeFile(join(temporary, path), await file.bytes(), { flag: 'wx' })
     }
+    await prepare?.(temporary)
     await writeFile(join(temporary, INDEX), `${JSON.stringify(index, null, 2)}\n`)
 
     const old = present ? `${temporary}-old` : undefined
@@ -195,8 +217,27 @@ async function save(home: string, name: string, files: Map<string, Blob>, index:
   }
 }
 
-/** Installs `npm:name` or `npm:name@version`. */
-export async function installPackage(home: string, source: string, fetch: Fetch = globalThis.fetch): Promise<Installation> {
+/**
+ * Installs what the code in `folder` needs, with the Bun this program is made of, so neither Bun nor npm is needed.
+ * No script of the package nor of its dependencies runs, and Pi, which is a peer of an extension, is not installed.
+ */
+export async function installDependencies(folder: string): Promise<void> {
+  const install = Bun.spawn([process.execPath, 'install', '--production', '--ignore-scripts', '--omit=peer'], {
+    cwd: folder,
+    env: { ...process.env, BUN_BE_BUN: '1' },
+    stdin: 'ignore',
+    stdout: 'ignore',
+    stderr: 'pipe',
+    timeout: INSTALL_TIMEOUT_MS,
+  })
+  const errors = await new Response(install.stderr).text()
+  if ((await install.exited) !== 0) {
+    throw new XsidianError(`Cannot install its dependencies: ${visible(errors.trim().split('\n').slice(-3).join(' '))}`)
+  }
+}
+
+/** Installs `npm:name` or `npm:name@version`. Without `code`, only the documents of its skills are kept. */
+export async function installPackage(home: string, source: string, fetch: Fetch = globalThis.fetch, code?: Code): Promise<Installation> {
   const [, asked, wanted = 'latest'] = SOURCE.exec(source) ?? []
   if (!asked) throw new XsidianError(`xsidian-shell only installs packages from npm, written as npm:name or npm:name@version, not ${visible(source)}`)
 
@@ -245,17 +286,37 @@ export async function installPackage(home: string, source: string, fetch: Fetch 
     }
   }
 
-  const unused = UNUSED.filter((field) => (manifest ? (manifest[field]?.length ?? 0) > 0 : paths.some((path) => path.startsWith(`${field}/`))))
-  if (skills.length === 0) {
+  const brings = UNUSED.filter((field) => (manifest ? (manifest[field]?.length ?? 0) > 0 : paths.some((path) => path.startsWith(`${field}/`))))
+  const runs = brings.includes('extensions') && code !== undefined && (await code.accept({ name: asked, version }))
+  const unused = runs ? brings.filter((field) => field !== 'extensions') : brings
+
+  if (skills.length === 0 && !runs) {
+    if (brings.includes('extensions') && code) {
+      throw new XsidianError(`${what} has no skills, and its code was not accepted: nothing was installed. Run add in a terminal to accept it`)
+    }
     const ships = unused.length > 0 ? `: it ships ${unused.join(', ')}, which xsidian-shell does not run or use yet` : ''
     throw new XsidianError(`${what} has no skills xsidian-shell can use${ships}`)
   }
-  if ([...kept.values()].reduce((sum, file) => sum + file.size, 0) > MAX_KEPT) throw new XsidianError(`${what} is too large to install`)
 
-  if (files.has('package.json')) kept.set('package.json', files.get('package.json')!)
-  await save(home, asked, kept, { name: asked, version, skills: found })
+  const index = { name: asked, version, skills: found, ...(runs ? { extensions: true as const } : {}) }
+  if (runs) {
+    const own = new Map([...files].filter(([path]) => path !== INDEX && !INSTALL_SETTINGS.test(path)))
+    await save(home, asked, own, index, code.dependencies)
+  } else {
+    if ([...kept.values()].reduce((sum, file) => sum + file.size, 0) > MAX_KEPT) throw new XsidianError(`${what} is too large to install`)
+    if (files.has('package.json')) kept.set('package.json', files.get('package.json')!)
+    await save(home, asked, kept, index)
+  }
 
-  return { name: asked, version, skills: skills.sort(), unused, unsaved: unsaved.size, unread }
+  return {
+    name: asked,
+    version,
+    skills: skills.sort(),
+    unused,
+    unsaved: runs ? 0 : unsaved.size,
+    unread,
+    ...(runs ? { extensions: true as const } : {}),
+  }
 }
 
 /** The names of the folders of installed packages, scoped ones as `@scope/name`. */
@@ -286,7 +347,7 @@ async function readSkill(root: string, name: string, path: string): Promise<Skil
         // A link is not a file, so it is not listed.
         .filter((entry) => entry.isFile())
         .map((entry) => join(entry.parentPath, entry.name).slice(join(root, inside).length + 1))
-        .filter((file) => file !== 'SKILL.md' && file !== INDEX && !isSensitive(file))
+        .filter((file) => file !== 'SKILL.md' && file !== INDEX && DOCUMENT.test(file) && !isSensitive(file) && !isHidden(file))
         .sort()
     : []
 
@@ -317,7 +378,12 @@ export async function listPackages(home: string): Promise<{ packages: InstalledP
         const skill = await readSkill(own, name, path).catch(() => undefined)
         if (skill) skills.push(skill)
       }
-      packages.push({ name, version: index.version, skills: skills.sort((a, b) => a.name.localeCompare(b.name)) })
+      packages.push({
+        name,
+        version: index.version,
+        skills: skills.sort((a, b) => a.name.localeCompare(b.name)),
+        ...(index.extensions ? { extensions: index.extensions } : {}),
+      })
     } catch {
       broken.push(name)
     }

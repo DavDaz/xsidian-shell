@@ -236,8 +236,9 @@ xsidian-shell remove @dietrichgebert/ponytail
 - They are yours, not the project's: they are kept in `~/.xsidian-shell/packages/`, so every project gets them and cloning a repository brings none. Neither Pi nor npm is needed.
 - The agent of [the screen](#the-screen), the planner and the worker are told the name and the description of each skill, and read one, or one of its documents, when it fits. It is shown as `· read_skill ponytail`. The model decides which. The other agents, the reviewer included, do not get them.
 - A run reads what is installed as it starts, and says it in a line: `Skills: ponytail`. A package added while the screen is open counts from the next time you open it.
-- **Only documents are saved** (`.md`, `.txt`, `.json`, `.yaml`). No code of a package reaches your disk and no script of it runs. The download is checked against the hash npm announces.
-- Not used yet: extensions, prompts and themes. A skill that depends on them, or on scripts of its own, will not work as written. A package with no skills is not installed.
+- **Of a package without extensions only documents are saved** (`.md`, `.txt`, `.json`, `.yaml`). The download is checked against the hash npm announces.
+- **Extensions are code, and `add` asks first.** If you accept, the whole package and its dependencies are saved (some are large). No installation script of the package or of its dependencies runs. If you do not, or there is no terminal to ask, only the skills are saved. **xsidian-shell does not run extensions yet.** Once it does, they will run with all your permissions, past its checks: read a package before you accept it.
+- Not used yet: extensions, prompts and themes. A skill that depends on them, or on scripts of its own, will not work as written. A package with neither skills nor extensions is not installed.
 - A skill is text from a third party that a model reads and may follow. It grants no permission, but it can steer what the worker writes and runs: read a package before you add it. With skills installed, [downloading a program and running it asks first](#commands).
 - The list of skills goes on every turn of those agents, so it costs tokens. It has at most 8,000 characters, and `packages` says what was left out.
 - Without packages, xsidian-shell works and costs the same as before.

@@ -340,16 +340,22 @@ export function formatReport(result: FlowResult): string {
   return [`Route: ${route.name}. ${route.reason}`, ...explored(explorations), ...ending(result)].join('\n\n')
 }
 
-export function formatInstalled({ name, version, skills, unused, unsaved, unread }: Installation): string {
+export function formatInstalled({ name, version, skills, unused, unsaved, unread, extensions }: Installation): string {
   return [
     `Installed ${clean(name)} ${clean(version)}`,
-    `Skills:  ${skills.map(clean).join(', ')}`,
+    skills.length > 0 && `Skills:  ${skills.map(clean).join(', ')}`,
+    extensions && 'Extensions: saved with their dependencies. xsidian-shell does not run them yet',
     unused.length > 0 && `Not used: ${unused.join(', ')}. xsidian-shell does not run the code of a package or use its prompts and themes yet`,
     unsaved > 0 && `Not saved: ${unsaved} files of the skills that are not documents. A skill that runs them will not work as written`,
     unread.length > 0 && `Not a skill xsidian-shell can read: ${unread.map(clean).join(', ')}`,
   ]
     .filter(Boolean)
     .join('\n')
+}
+
+/** Said before the code of a package is saved. */
+export function formatCodeWarning({ name, version }: { name: string; version: string }): string {
+  return `${clean(name)} ${clean(version)} brings extensions: code that runs with all your permissions, past the checks of xsidian-shell. It is saved with its dependencies.`
 }
 
 /** Enough to tell what a skill is for. */
@@ -372,8 +378,9 @@ export function formatPackages({ packages, broken }: { packages: InstalledPackag
     return text.length <= MAX_PURPOSE ? text : `${text.slice(0, MAX_PURPOSE - 1)}…`
   }
 
-  const listed = packages.flatMap(({ name, version, skills }) => [
+  const listed = packages.flatMap(({ name, version, skills, extensions }) => [
     `${clean(name)} ${clean(version)}`,
+    ...(extensions ? ['  extensions: code saved, not run yet'] : []),
     ...skills.map((skill) => `  ${clean(skill.name)}: ${purpose(skill)}`),
   ])
   return [...listed, ...unreadable].join('\n')

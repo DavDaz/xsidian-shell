@@ -7,9 +7,9 @@ import { GitHistory } from './adapters/git-history.ts'
 import { GitProject } from './adapters/git-project.ts'
 import { GitWorkspace } from './adapters/git-workspace.ts'
 import { createOpenFiles } from './adapters/open-files.ts'
-import { installPackage, listPackages, removePackage } from './adapters/packages.ts'
+import { installDependencies, installPackage, listPackages, removePackage, type Code } from './adapters/packages.ts'
 import { createMeter, estimateCost } from './adapters/pricing.ts'
-import { clean, cleanLines, formatBaseline, formatCall, formatChange, formatCommit, formatContext, formatError, formatFinal, formatHeader, formatInstalled, formatLarge, formatOffered, formatPackages, formatReply, formatReport, formatStep, formatTask, formatTokens, outputTail, visible } from './adapters/report.ts'
+import { clean, cleanLines, formatBaseline, formatCall, formatChange, formatCodeWarning, formatCommit, formatContext, formatError, formatFinal, formatHeader, formatInstalled, formatLarge, formatOffered, formatPackages, formatReply, formatReport, formatStep, formatTask, formatTokens, outputTail, visible } from './adapters/report.ts'
 import { openProbe } from './adapters/probe.ts'
 import { createStrandsConversation, createStrandsRunner, logWarningsTo } from './adapters/strands/agent.ts'
 import { createCodingTools } from './adapters/strands/coding-tools/index.ts'
@@ -71,9 +71,11 @@ also takes a change to a finished feature, on its branch. xsidian-shell never pu
 What it explored is saved in .xsidian-shell/.
 add installs the skills of a Pi package (pi.dev/packages) for all your projects, in
 ~/.xsidian-shell/packages: guides the agent of the screen, the planner and the
-worker read when one fits; a screen already open does not see them. No code of a
-package is saved or run. With skills installed, a command that would download a
-program and run it asks first.
+worker read when one fits; a screen already open does not see them. When a package
+brings extensions, add asks before it saves its code and dependencies; no script of
+theirs is run to install them, and xsidian-shell does not run the extensions yet.
+With skills installed, a command that would download a program and run it asks
+first.
 It sends data to your AWS account and spends its tokens.`
 
 const loadExclusions = async (root: string) => (await loadConfig(root)).config.exclude
@@ -243,8 +245,19 @@ async function resume(feature: string | undefined, flags: ModelFlags, front: Fro
 }
 
 /** The commands about packages. They need no project and call no model. */
-async function packagesCommand(command: Extract<Command, { name: 'add' | 'packages' | 'remove' }>, { print }: Front) {
-  if (command.name === 'add') print(formatInstalled(await installPackage(homedir(), command.source)))
+async function packagesCommand(command: Extract<Command, { name: 'add' | 'packages' | 'remove' }>, { print, prompts, interactive }: Front) {
+  const code: Code = {
+    accept: async (found) => {
+      print(formatCodeWarning(found))
+      return createConfirm(interactive, prompts)('Save its code?', false)
+    },
+    dependencies: async (folder) => {
+      print('Installing its dependencies…')
+      await installDependencies(folder)
+    },
+  }
+
+  if (command.name === 'add') print(formatInstalled(await installPackage(homedir(), command.source, fetch, code)))
   else if (command.name === 'remove') print(`Removed ${await removePackage(homedir(), command.source)}`)
   else print(formatPackages(await listPackages(homedir())))
 }

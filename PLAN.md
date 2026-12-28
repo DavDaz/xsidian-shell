@@ -736,6 +736,16 @@ The branch was rebased on the screen work and the agent that converses was given
 
 Later: prompts as `/name` and `/skill:name` on the screen.
 
+### Packages of Pi: extensions (2026-12-28, branch `feat/pi-extensions`)
+
+David wants any package of pi.dev to work, such as `pi-claude-bridge`. Of the 98 most popular ones looked at, 73 declare extensions and 21 skills. Writing the API of Pi ourselves (some 40 events, sessions, models and screen) is not worth it.
+
+- Approved by David: Pi as a library (`@earendil-works/pi-coding-agent`), its session behind our `Conversation`, for the screen only and only when a package with extensions is installed. Our tools stay the ones the model has. The reviewer gets none of it.
+- Phases, each with approval: **1** install the code (done), **2** the engine, **3** commands and screen parts of the extensions.
+- Accepted with it: the code of an extension runs with all the permissions of the person, past our checks, as in Pi. So `add` asks, and no installation script runs.
+- **Spike (not in the repository), with 1.12.0 and Bun 1.5.0.** A compiled binary loads an extension from disk, its own tools win over an extension's of the same name, and `pi-claude-bridge` registers its models. It needs `--compile-autoload-package-json`, to be added with phase 2: without it the bridge loads and fails on first use. The binary grows about 13 MB, and the bridge takes 359 MB installed.
+- Phase 1 saves the whole package and lets Pi decide later which files are extensions, so its rules are not copied. Dependencies are installed by the binary itself (`BUN_BE_BUN=1`), without the settings and lockfiles a package may carry.
+
 ### The risk of a message on the screen (2026-12-28, branch `fix/screen-risk`)
 
 Found in the trial of the packages: on the screen, a change of who may delete, as third change of a conversation, ended as verified with no review, because the agent named no risk. On the screen the review depends on the risks the agent names for its own change; the command line takes them from triage. gentle-shell also lets the agent that made the change name the risk.

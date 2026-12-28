@@ -638,6 +638,18 @@ test('says what a package brought and what is not used', () => {
   expect(text).toContain('skills/b/SKILL.md')
 })
 
+test('says the code of a package was saved and is not run yet', () => {
+  const text = formatInstalled({ name: 'demo', version: '1.0.0', skills: [], unused: [], unsaved: 0, unread: [], extensions: true })
+
+  expect(text).toBe('Installed demo 1.0.0\nExtensions: saved with their dependencies. xsidian-shell does not run them yet')
+})
+
+test('says which packages bring code', () => {
+  const text = formatPackages({ packages: [{ name: 'demo', version: '1.0.0', skills: [], extensions: true }], broken: [] })
+
+  expect(text).toBe('demo 1.0.0\n  extensions: code saved, not run yet')
+})
+
 test('lists the packages with their skills, and why one is not offered', () => {
   const packages = [
     { name: 'demo', version: '1.0.0', skills: [made('a', 'demo', { description: 'x'.repeat(300) }), made('b', 'demo', { hidden: true })] },
