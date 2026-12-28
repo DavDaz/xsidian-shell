@@ -794,6 +794,26 @@ xsidian-shell allowed one correction of what a review blocks. gentle-shell allow
 - Limits: an edit of the person made while a command runs is undone; a program left running can change the file later.
 - Not tried with a real model: what it does is all code, and its tests run real commands.
 
+### Which tests, and tidying after them (2026-12-28, branch `feat/test-cases`)
+
+The last difference of "Test first". The note said gentle-shell also asks for other cases and a refactor step, but 5.4.0 no longer asks for other cases: a quota of edge cases produced padding, so it derives each test from the request or from what the change touches (its `tests/test-strength-contract.test.ts`).
+
+- The worker and the agent of the screen are asked, in `TEST_CASES` of `core/phases/work.ts`: one test per rule asked, with the cases it names, seen from outside; one per existing behavior that uses the changed code; no other cases; then tidy what they wrote and run the same tests again.
+- So they run the command in `red` again after the change, which they were told not to. The code already accepted it, and the program still runs it last, after the tidying.
+- The comparison of old and new behavior of gentle-shell is asked of the reviewer, in `PROBING`, not of the writer, which has no copy of the project as it was. Decided by David.
+- The tests of existing behavior are written before the change when they can be, not after as in gentle-shell: they are seen to pass on the old code and save a run. Decided by David.
+
+Limits: the program cannot tell whether a test is missing or the code was tidied; a change with no risk is not reviewed, so nothing compares old and new.
+
+Trial (2026-12-28, Ergo, the `small` request of the Comparison, one run on a clean copy of 7f680ba, `~/Work/xsidian-compare/test-cases-small`): one case added to the tests, seen to fail between two edits and to pass after, 7 turns of 40, about 0.057 USD. The hidden tests pass (S1 to S3), and the changelog entry is there. No test of existing behavior was added, since the old ones already cover it, and nothing was tidied. It ended `failed` on a `lint` the worker proposed, which already fails on the base. With no risk there was no review.
+
+Trial of the comparison (2026-12-28, Ergo, a toy project where `add` and `limit` share a parser, asked to accept a comma in `add`):
+
+- Small route (`~/Work/xsidian-compare/shared-code`, about 0.103 USD): the worker changed only `add`, and the reviewer still ran `limit 12,50` before and after. Approved.
+- Planted fault, the change made in the shared parser, only reviewed (`shared-code-fault`, `resume`, about 0.186 USD with the correction and the final review): the reviewer ran both, blocked because `limit` had started accepting a comma, and the correction gave `add` a parser of its own, which repeats the validation.
+
+One run of each and none without the new instruction, so it is not shown that the instruction is what made the reviewer compare.
+
 ## Pending: gaps against gentle-shell
 
 Reviewed on 2026-12-26 and 2026-12-27 against gentle-shell 5.4.0, installed in `~/.local/lib/node_modules/gentle-pi/`. The aim is to follow its way of working; a difference needs a reason David agreed to. Done: which commands ask, test first, statuses (A), the risk list (B), the final review (C) and the probes (D).
@@ -802,7 +822,8 @@ Reviewed on 2026-12-26 and 2026-12-27 against gentle-shell 5.4.0, installed in `
 
 ### Smaller differences, not scheduled
 
-- Test first: gentle-shell also asks for other cases and a refactor step.
+- gentle-shell also asks its writer to update the help and the docs that describe a command, option or message it changes.
+- The tests a reviewer leaves overlap: the trial of the comparison, a change of one line with one correction, ended with four test files that repeat each other. Seen, not looked into.
 
 ### Trials
 

@@ -127,6 +127,10 @@ test('a question is answered and nothing is checked or reviewed', async () => {
   expect(requests[0]?.instructions).toContain('Use tabs.')
   expect(requests[0]?.instructions).toContain('Use read to examine files')
   expect(requests[0]?.instructions).toContain('language of their request')
+  expect(requests[0]?.instructions).toContain('see the new ones fail')
+  expect(requests[0]?.instructions).toContain('one test for each rule that was asked')
+  expect(requests[0]?.instructions).toContain('Add no other cases')
+  expect(requests[0]?.instructions).not.toContain('do not run it again')
   // Before the first message only.
   expect(commands).toEqual(['test -f a.ts'])
   expect(reviews).toEqual([])

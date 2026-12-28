@@ -912,8 +912,30 @@ test('the worker is asked to see its test fail first', async () => {
 
   await run()
 
-  expect(requests[0]?.instructions).toContain('see it fail')
-  expect(requests[0]?.instructions).toContain('Apart from that one test')
+  expect(requests[0]?.instructions).toContain('see the new ones fail')
+  expect(requests[0]?.instructions).toContain('Apart from the command in red')
+})
+
+test('the worker is asked which cases to test, and to tidy its code afterwards', async () => {
+  const { run, requests } = setup()
+
+  await run()
+
+  const instructions = requests[0]?.instructions
+  expect(instructions).toContain('one test for each rule that was asked')
+  expect(instructions).toContain('one test that it still works as before')
+  expect(instructions).toContain('Add no other cases')
+  expect(instructions).toContain('make what you wrote clearer')
+  expect(instructions).toContain('to see them pass')
+  expect(instructions).not.toContain('do not run it again')
+})
+
+test('a test run again after it passed, and after the code was tidied, was still seen to fail', async () => {
+  const green = { ...red, exitCode: 0, edits: 2 }
+  const tidied = { ...red, exitCode: 0, edits: 3 }
+  const { run } = setup({ worker: acting({ reply: { red: 'bun test a' }, commands: [red, green, tidied], edits: 3 }) })
+
+  expect((await run()).testFirst).toEqual({ command: 'bun test a' })
 })
 
 test('a small change is reported in the language of the request, and committed in English', async () => {

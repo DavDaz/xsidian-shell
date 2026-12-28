@@ -8,7 +8,7 @@ import type { LargeInput, LargeResult } from './large.ts'
 import { baseline, settle, type Check, type NewCommand } from './phases/checks.ts'
 import type { Answer } from './phases/triage.ts'
 import { differences, snapshot } from './phases/verify.ts'
-import { problems, work, type Author, type Outcome, type WorkDependencies } from './phases/work.ts'
+import { problems, TEST_CASES, work, type Author, type Outcome, type WorkDependencies } from './phases/work.ts'
 import type { History, Project, Shell, Workspace } from './project.ts'
 import { ChatTurn, DOUBTFUL_RISK, HIGH_RISKS, REPLY_LANGUAGE, type Triage } from './schemas.ts'
 import { stoppableShell, stoppableVerifier } from './stoppable.ts'
@@ -23,8 +23,9 @@ function instructions(maxTurns: number, formatted: boolean): string {
 - Change only what was asked, in the style of the project. What the project notes ask of every change, such as a changelog entry, is part of it. A question or a greeting changes nothing.
 - When only the person can decide something that matters, ask with ask_user_question.
 - A task is large only when someone could not finish it from what the person asked and \`git diff\` alone: work for several sessions, a wait on something outside, parts the person wants delivered apart (never just several features asked at once), or requirements that a summary of this conversation could lose. The number of files, parts, commands, tests or fixes never decides it. For a large one, look at the code and ask what only the person can decide, change nothing, and give large: the program asks them whether to plan it in tasks. When they already said to do it here, do it.
-- Test first: when a change alters behavior and the project has a way to test it, write only the test, run only that test with bash and see it fail for the reason you expect, and then make the change. Give that command in red, exactly as you ran it, and do not run it again: the program does. When a test does not apply, say why in noRed.
-- After your answer the program runs the checks and, for a risky change, a reviewer. Apart from that one test, do not run the checks unless the person asks. List in checks the commands that would show your change works, at most 3, such as the tests or the type check of this project. A command about formatting or whitespace is not a check.
+- Test first: when a change alters behavior and the project has a way to test it, write only the tests, run only them with bash, in one command, and see the new ones fail for the reason you expect, and then make the change. Give that command in red, exactly as you ran it, and after the change run that same command to see them pass. When a test does not apply, say why in noRed.
+- ${TEST_CASES}
+- After your answer the program runs the checks and, for a risky change, a reviewer. Apart from the command in red, do not run the checks unless the person asks. List in checks the commands that would show your change works, at most 3, such as the tests or the type check of this project. A command about formatting or whitespace is not a check.
 ${formatted ? '- Do not format files: the program does.\n' : ''}- The program commits when the person asks with /commit. Do not commit, push or switch branches.
 - risks: the items of the high-risk list that apply to what you changed for this message. Empty when you changed nothing or none applies. ${DOUBTFUL_RISK}
 - Be concise. Show file paths clearly.

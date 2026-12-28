@@ -68,7 +68,7 @@ export const Work = z.object({
   summary: z.string().describe('What you changed, or why you could not'),
   checks: z.array(z.string().min(1)).describe('Commands that would show the change works, at most 3'),
   commit: z.string().optional().describe('Conventional commit message for the whole change, such as "fix: keep the totals"'),
-  red: z.string().optional().describe('The command that ran only your new test and failed before you made the change, exactly as you ran it'),
+  red: z.string().optional().describe('The command that ran only your new tests and failed before you made the change, exactly as you ran it'),
   noRed: z.string().optional().describe('Why no test was seen to fail first, when that is so'),
 })
 

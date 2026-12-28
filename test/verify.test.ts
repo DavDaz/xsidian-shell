@@ -49,6 +49,8 @@ test('the reviewer is told that the risk list does not limit what it reports', a
   expect(instructions).toContain('optional field')
   expect(instructions).toContain('it does not limit what you report')
   expect(instructions).not.toContain('short look')
+  // Without a copy there is nothing to compare by running.
+  expect(instructions).not.toContain('in both folders')
 })
 
 test.each([
@@ -247,6 +249,7 @@ test('in a copy the reviewer may run commands, and is told where the project was
   expect(request?.instructions).toContain('nothing outside this folder')
   expect(request?.instructions).toContain('sets no variables')
   expect(request?.instructions).toContain('a file of its own')
+  expect(request?.instructions).toContain('in both folders')
   expect(request?.instructions).toContain('Do not delete your temporary folders')
   expect(request?.prompt).toContain('/tmp/probe/baseline')
   expect(request?.instructions).toContain('temporary copy')
