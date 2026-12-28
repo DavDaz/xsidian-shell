@@ -87,6 +87,8 @@ To keep the cost down:
 | `/resume [feature]` | Continues a large change |
 | `/exit` | Leaves |
 
+The [extensions](#extensions) of your packages can add commands of their own, which `/help` lists.
+
 **What the agent can do.** It reads any file that may not hold secrets, ignored or outside the project included; edits and writes files of the project; runs commands under [the same rules](#commands) as the rest of xsidian-shell; keeps a task list; asks you questions, with options or your own answer; and reads the skills of your [packages](#packages-beta). It is given the same project notes as the other agents.
 
 **A large task.** When the agent finds that a task could not be finished from your message and `git diff` alone (work for several sessions, a wait on something outside, parts you want delivered apart), it looks at the code, asks what only you can decide and, before changing anything, you are asked how to go on. Touching several parts is not enough.
@@ -260,8 +262,10 @@ xsidian-shell remove @dietrichgebert/ponytail
 
 With a package that has extensions, [the screen](#the-screen) runs its conversation on [Pi](https://pi.dev), which is what they are written for, and says so as it opens: `Extensions: pi-claude-bridge`. Without one, nothing changes. Outside the conversation they run only when [you choose a model that one adds](#choosing-the-model): every agent of that model loads that extension, in requests and `resume` too.
 
-- **Works:** the tools an extension adds, its handlers of the events of a conversation, the models it adds, and its questions and notices on the screen.
-- **Not yet:** the commands and shortcuts of an extension, and anything that draws its own panel or window. It says so when one tries.
+- **Works:** the tools an extension adds, its handlers of the events of a conversation, the models it adds, its commands, and its questions and notices on the screen.
+- **Commands:** `/help` lists them and `/name text` runs one. A command of the screen wins over one with its name. A command is code of the extension, run with all your permissions, past the checks. Esc stops waiting for it, but it may go on by itself.
+- **Messages an extension sends** to the agent are shown as `[extension] >` and go the way of yours: checks, review of a risk, and a commit only with `/commit`. The agent and the reviewer are told an extension sent them. They spend tokens without you writing anything; Esc stops the one in course and drops those waiting. What an extension says to correct a turn in course stays in that turn.
+- **Not yet:** the shortcuts of an extension, and anything that draws its own panel or window. It says so when one tries. What would start or change a saved session is answered as cancelled.
 - **Not promised:** extensions that build on the screen or the saved sessions of Pi.
 - The model keeps the tools of xsidian-shell, with the same [rules](#commands); Pi's own are off. An extension's tool with the name of one of them is left out, and the agents other than the conversation get none of an extension's tools. What an extension does in its own code is not checked.
 - To use a model an extension adds, choose it with [`/model`](#choosing-the-model), for every step, or name it as `provider/model` in `models`, for the steps you want. Extensions keep their settings in `~/.xsidian-shell/pi/`; nothing of a Pi of yours is read.
@@ -332,7 +336,7 @@ A terminal option wins over this file, which wins over what was chosen with `/mo
 - [x] **Phase 6:** large work: task document, commits and `resume`. Tried on a real project; gentle-shell can resume the document too.
 - [x] **Phase 7:** a separate verifier for high-risk changes. It caught a permission check removed on purpose, with the tests passing.
 - [x] **Probes:** the verifier runs its own cases in a temporary copy, and the project keeps its tests. In its trial, a review of a large feature used 19 of its 20 turns.
-- [ ] **Packages (beta):** the skills of Pi packages. The model read the skill that fitted on some changes and not on others, and no benefit was seen yet. Their extensions run on the screen; their commands and panels are a later step.
+- [ ] **Packages (beta):** the skills of Pi packages. The model read the skill that fitted on some changes and not on others, and no benefit was seen yet. Their extensions and commands run on the screen; their panels, windows and shortcuts are a later step.
 
 Details in [PLAN.md](PLAN.md).
 

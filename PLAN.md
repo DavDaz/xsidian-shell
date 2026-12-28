@@ -741,7 +741,7 @@ Later: prompts as `/name` and `/skill:name` on the screen.
 David wants any package of pi.dev to work, such as `pi-claude-bridge`. Of the 98 most popular ones looked at, 73 declare extensions and 21 skills. Writing the API of Pi ourselves (some 40 events, sessions, models and screen) is not worth it.
 
 - Approved by David: Pi as a library (`@earendil-works/pi-coding-agent`), its session behind our `Conversation`, for the screen only and only when a package with extensions is installed. Our tools stay the ones the model has. The reviewer gets none of it (changed for the models an extension adds: see "Choosing the model").
-- Phases, each with approval: **1** install the code (done), **2** the engine (done), **3** commands and screen parts of the extensions.
+- Phases, each with approval: **1** install the code (done), **2** the engine (done), **3** commands (done) and then screen parts of the extensions: see below.
 - Accepted with it: the code of an extension runs with all the permissions of the person, past our checks, as in Pi. So `add` asks, and no installation script runs.
 - **Spike (not in the repository), with 1.12.0 and Bun 1.5.0.** A compiled binary loads an extension from disk, its own tools win over an extension's of the same name, and `pi-claude-bridge` registers its models. It needs `--compile-autoload-package-json`: without it the bridge loads and fails on first use. The binary grows about 13 MB, and the bridge takes 359 MB installed.
 - Phase 1 saves the whole package and lets Pi decide later which files are extensions, so its rules are not copied. Dependencies are installed by the binary itself (`BUN_BE_BUN=1`), without the settings and lockfiles a package may carry.
@@ -767,6 +767,17 @@ The built binary through a pseudo-terminal, on a toy project: a question, a smal
 - **Claude Sonnet through the bridge** did the same with only our tools, and `git stash` and `git reset --hard` were blocked. It wrote the files with `bash` instead of `edit`, in one command with the test run, so the line said `Test first: not shown`.
 - `/compact` worked on both, and the facts read before it were still known.
 - Not tried: other extensions, Esc and automatic summarizing on a real model.
+
+#### Commands (phase 3, part 1, 2026-12-28, branch `feat/pi-extension-commands`)
+
+Of the 79 examples Pi ships, 34 add commands, 15 open a window of their own and 13 ask whether there is a full screen. Part 1 is the commands; part 2, windows, panels and shortcuts, needs its own approval.
+
+- `/name` of an extension is read only when that extension adds it, so a path stays a message. The commands of the screen win.
+- **What an extension sends to the agent would have gone to the model with no check.** `sendUserMessage`, and `sendMessage` that starts a turn, are taken from the session (`handOut` in `adapters/pi/session.ts`) and given to the screen, which sends them as a message of the conversation, marked `[Sent by an extension]`. What steers the turn in course stays in it, as it is checked with it. Other agents than the conversation are left as they were.
+- What starts or changes a saved session of Pi is answered as cancelled: left alone, Pi says it was done when nothing was.
+- A question that came while a message was being written left the screen without it. It goes back now.
+- Limits: Esc cannot stop the code of a command. A command that waits for the answer to what it sent goes on before it is answered. Two questions at once are still shown one over the other (part 2).
+- Trial (the built binary through a pseudo-terminal, a toy project, Ergo, about 0.02 USD): `/help` listed both commands of a test extension, one asked with a list and answered, and the message the other sent ran the checks and left the change uncommitted.
 
 ### The risk of a message on the screen (2026-12-28, branch `fix/screen-risk`)
 

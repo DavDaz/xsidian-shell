@@ -1,6 +1,6 @@
 // The loop of the screen: read a message, do what it asks, show what came of it, and again.
 import { parseInput, SCREEN_COMMANDS, type Input } from '../arguments.ts'
-import { formatError } from '../report.ts'
+import { clean, formatError } from '../report.ts'
 import type { Screen } from './screen.ts'
 
 /** What a message can set off. Each one shows its own result. */
@@ -17,7 +17,14 @@ export interface Actions {
   model(query: string | undefined): Promise<unknown>
   resume(feature: string | undefined): Promise<unknown>
   doctor(): Promise<unknown>
+  /** The commands that extensions add. */
+  commands(): { name: string; description?: string }[]
+  /** Runs one of them. */
+  command(name: string, args: string): Promise<unknown>
 }
+
+/** Said before a message an extension sends, so it is not taken for something the person wrote. */
+const SENT_BY_EXTENSION = '[Sent by an extension]'
 
 const HELP = `
 /help             shows this
@@ -35,6 +42,13 @@ Anything else is a message: it calls Bedrock and spends tokens. It is remembered
 Esc stops it, or cancels a question. Ctrl-C clears the text, leaves when there is none,
 and quits while xsidian-shell works.`
 
+function help(added: ReturnType<Actions['commands']>): string {
+  const names = added.map((command) => `/${command.name}`)
+  const width = Math.max(0, ...names.map((name) => name.length))
+  const lines = added.map(({ description }, index) => `${clean(names[index]!).padEnd(width)}  ${clean(description ?? '')}`.trimEnd())
+  return lines.length > 0 ? `${HELP}\n\nAdded by extensions:\n${lines.join('\n')}` : HELP
+}
+
 /** One word that names a command is more likely a forgotten slash than a message. */
 async function oneWord(word: string, print: Screen['print'], actions: Actions): Promise<void> {
   const name = word.toLowerCase()
@@ -48,12 +62,13 @@ async function answer(input: Input, print: Screen['print'], actions: Actions): P
   else if (input.name === 'commit') await actions.commit()
   else if (input.name === 'compact') await actions.compact(input.focus)
   else if (input.name === 'model') await actions.model(input.query)
+  else if (input.name === 'extension') await actions.command(input.command, input.args)
   else if (input.name === 'new') {
     actions.reset()
     print('The conversation is forgotten.')
   } else if (input.name === 'resume') await actions.resume(input.feature)
   else if (input.name === 'doctor') await actions.doctor()
-  else if (input.name === 'help') print(HELP)
+  else if (input.name === 'help') print(help(actions.commands()))
   else if (input.name === 'unknown') print(`Unknown command: ${input.input}. /help shows the commands.`)
 }
 
@@ -62,13 +77,16 @@ export async function runSession({ read, print }: Pick<Screen, 'read' | 'print'>
   for (;;) {
     const message = await read()
     if (message === undefined) return
-    const input = parseInput(message)
-    if (input.name === 'exit') return
-    if (input.name === 'empty') continue
+    const sent = typeof message === 'object' ? message.sent : undefined
+    // What an extension sends is a message for the agent, never a command of the screen.
+    const input = typeof message === 'string' ? parseInput(message, actions.commands().map((command) => command.name)) : undefined
+    if (input?.name === 'exit') return
+    if (input?.name === 'empty') continue
 
-    print(`\n> ${message.trim()}`)
+    print(sent === undefined ? `\n> ${(message as string).trim()}` : `\n[extension] > ${sent.trim()}`)
     try {
-      await answer(input, print, actions)
+      if (input) await answer(input, print, actions)
+      else await actions.say(`${SENT_BY_EXTENSION}\n${sent}`)
     } catch (error) {
       print(`\n${formatError(error)}`)
     }

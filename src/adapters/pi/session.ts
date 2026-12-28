@@ -19,7 +19,7 @@ import { z } from 'zod'
 import { addTokens, toolTurns, writingRule, type AgentRequest, type AgentResponse, type ContextUse, type Tokens, type ToolCall } from '../../core/agent-runner.ts'
 import { AgentError, XsidianError } from '../../core/errors.ts'
 import type { ModelEntry } from '../catalog.ts'
-import { clean, visible } from '../report.ts'
+import { clean, cleanLines, visible } from '../report.ts'
 import { bedrockRegion, type ModelOptions } from '../strands/agent.ts'
 import { DATA_FOLDER, folder } from '../task-store.ts'
 import type { Front } from '../terminal.ts'
@@ -42,6 +42,11 @@ export interface PiSessionOptions extends ModelOptions {
   onlyOurTools?: boolean
   ui: Front
   onToolCall?: (call: ToolCall) => void
+  /**
+   * Given what an extension sends to the agent on its own, which then does not reach the model: the program sends it
+   * as a message, so what it changes is checked. Without it, it reaches the model as in Pi.
+   */
+  onSend?: (text: string) => void
 }
 
 export type PiRequest<T extends z.ZodType> = Pick<AgentRequest<T>, 'instructions' | 'prompt' | 'schema' | 'maxTurns' | 'writeBy' | 'unread' | 'signal'>
@@ -59,6 +64,10 @@ export interface PiSession {
   use(options: ModelOptions): Promise<void>
   /** The models that the extensions add. */
   offered(): Promise<ModelEntry[]>
+  /** The commands that the extensions add. */
+  commands(): { name: string; description?: string }[]
+  /** Runs one of them. Its code runs with all the permissions of the person. */
+  runCommand(name: string, args: string): Promise<void>
   /** Tells the extensions that it ends, so what they started is closed. */
   close(): Promise<void>
 }
@@ -133,8 +142,35 @@ interface Run {
 
 const idle = (): Run => ({ instructions: '', turn: 0, maxTurns: 1, writing: writingRule({}), refusals: new Map(), tokens: NO_TOKENS, tools: {} })
 
+type AgentSession = Awaited<ReturnType<typeof createAgentSession>>['session']
+
+const textOf = (content: string | { type: string; text?: string }[] | undefined) =>
+  typeof content === 'string' ? content : (content ?? []).map((part) => part.text ?? '').join('\n')
+
+/**
+ * Takes what an extension would send to the model on its own, outside any check, and gives it to `onSend`. What it says
+ * to correct the turn in course stays with the turn, which is checked.
+ */
+function handOut(session: AgentSession, ui: Front, onSend: (text: string) => void): void {
+  const sendUser = session.sendUserMessage.bind(session)
+  const sendCustom = session.sendCustomMessage.bind(session)
+  const corrects = (deliverAs: string | undefined) => session.isStreaming && deliverAs === 'steer'
+
+  session.sendUserMessage = async (content, options) => {
+    if (corrects(options?.deliverAs)) return sendUser(content, options)
+    onSend(textOf(content))
+  }
+  session.sendCustomMessage = async (message, options) => {
+    const text = textOf(message.content)
+    // Without a way to be delivered, one said during a turn corrects it.
+    if (options?.triggerTurn && options.deliverAs !== 'nextTurn' && !corrects(options.deliverAs ?? 'steer')) return onSend(text)
+    if (message.display && text) ui.print(`\n${cleanLines(text)}`)
+    return sendCustom(message, options)
+  }
+}
+
 export async function openPiSession(options: PiSessionOptions): Promise<PiSession> {
-  const { root, home, extensions, onlyOurTools, ui, onToolCall } = options
+  const { root, home, extensions, onlyOurTools, ui, onToolCall, onSend } = options
   const agentDir = await folder(join(await folder(join(home, DATA_FOLDER)), 'pi'))
   // Where extensions keep their settings, so none of them reads or writes those of a Pi of the person.
   process.env.PI_CODING_AGENT_DIR = agentDir
@@ -209,13 +245,29 @@ export async function openPiSession(options: PiSessionOptions): Promise<PiSessio
     noTools: 'builtin',
     customTools: options.tools.map(toPiTool),
   })
+  let closed = false
+  if (onSend) handOut(session, ui, (text) => void (closed || onSend(text)))
+  let toldOfSessions = false
+  /** There is one conversation, so what would start or change one is answered as cancelled. */
+  async function notThere(): Promise<{ cancelled: true }> {
+    if (!toldOfSessions) ui.print('\nAn extension wants to change the saved sessions of Pi, which xsidian-shell does not have.')
+    toldOfSessions = true
+    return { cancelled: true }
+  }
   await session.bindExtensions({
     mode: 'rpc',
     uiContext: createUi(ui),
+    commandContextActions: {
+      waitForIdle: () => session.waitForIdle(),
+      newSession: notThere,
+      fork: notThere,
+      navigateTree: notThere,
+      switchSession: notThere,
+      reload: async () => void (await notThere()),
+    },
     onError: ({ extensionPath, error }) => ui.print(`\nExtension ${visible(basename(extensionPath))}: ${clean(error).slice(0, MAX_REASON)}`),
   })
 
-  let closed = false
   async function close(): Promise<void> {
     if (closed) return
     closed = true
@@ -347,6 +399,17 @@ export async function openPiSession(options: PiSessionOptions): Promise<PiSessio
       }
     },
     use,
+    commands: () => session.extensionRunner.getRegisteredCommands().map(({ invocationName: name, description }) => ({ name, ...(description ? { description } : {}) })),
+    async runCommand(name, args) {
+      const runner = session.extensionRunner
+      const command = runner.getCommand(name)
+      if (!command) throw new XsidianError(`No extension has the command /${visible(name)}`)
+      try {
+        await command.handler(args, runner.createCommandContext())
+      } catch (error) {
+        runner.emitError({ extensionPath: `command:${name}`, event: 'command', error: error instanceof Error ? error.message : String(error) })
+      }
+    },
     async offered() {
       // Bedrock is registered again here, for its credentials: it is not one of an extension.
       const added = new Set(modelRuntime.getRegisteredProviderIds().filter((id) => id !== BEDROCK))

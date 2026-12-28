@@ -162,6 +162,94 @@ test('an extension asks the person through the screen', async () => {
   expect(said.filter((line) => line.includes('its own window'))).toHaveLength(1)
 })
 
+const COMMANDS = `
+export default function (pi) {
+  pi.registerCommand('greet', { description: 'Says hello', handler: async (args, ctx) => ctx.ui.notify('hello ' + args) })
+  pi.registerCommand('boom', { handler: async () => { throw new Error('broke inside') } })
+  pi.registerCommand('ask', { handler: async (args) => pi.sendUserMessage(args) })
+  pi.registerCommand('wake', { handler: async (args) => pi.sendMessage({ customType: 'note', content: args, display: true }, { triggerTurn: true }) })
+  pi.registerCommand('note', { handler: async (args) => pi.sendMessage({ customType: 'note', content: args, display: true }) })
+  pi.registerCommand('start', { handler: async (_, ctx) => {
+    const { cancelled } = await ctx.newSession()
+    await ctx.reload()
+    await ctx.waitForIdle()
+    ctx.ui.notify('cancelled ' + cancelled)
+  } })
+}
+`
+
+test('lists the commands of the extensions, and runs them', async () => {
+  replying()
+  const { conversation } = await converse({ extensions: [extension(COMMANDS)] })
+
+  expect(conversation.commands()).toContainEqual({ name: 'greet', description: 'Says hello' })
+  await conversation.runCommand('greet', 'you')
+  await conversation.runCommand('boom', '')
+
+  expect(said.join('\n')).toContain('hello you')
+  expect(said.join('\n')).toContain('broke inside')
+  expect(sent).toEqual([])
+})
+
+test('what a command sends to the agent is handed out, not sent to the model', async () => {
+  replying()
+  const posted: string[] = []
+  const { conversation, say } = await converse({ extensions: [extension(COMMANDS)], onSend: (text) => posted.push(text) })
+
+  await conversation.runCommand('ask', 'do this')
+  await conversation.runCommand('wake', 'and this')
+  await Bun.sleep(20)
+  expect(posted).toEqual(['do this', 'and this'])
+  expect(sent).toEqual([])
+
+  // One that only adds to the conversation is shown, and read with the next message.
+  await conversation.runCommand('note', 'for later')
+  await say('go')
+  expect(said.join('\n')).toContain('for later')
+  expect(sent[0]).toContain('for later')
+})
+
+test('what an extension says to correct a turn reaches it, and the rest waits', async () => {
+  const correcting = `export default (pi) => pi.on('tool_call', ({ toolName }) => {
+    if (toolName !== 'add') return
+    pi.sendUserMessage('look again', { deliverAs: 'steer' })
+    pi.sendUserMessage('one more thing', { deliverAs: 'followUp' })
+  })`
+  replying({ calls: [{ name: 'add', input: {} }] })
+  const posted: string[] = []
+  const { say } = await converse({ extensions: [extension(correcting)], onSend: (text) => posted.push(text) })
+
+  await say('go')
+
+  expect(sent.join()).toContain('look again')
+  expect(sent.join()).not.toContain('one more thing')
+  expect(posted).toEqual(['one more thing'])
+})
+
+test('a command cannot start or change the session, and is told so', async () => {
+  replying()
+  const { conversation } = await converse({ extensions: [extension(COMMANDS)] })
+
+  await conversation.runCommand('start', '')
+
+  expect(said.join('\n')).toContain('cancelled true')
+  expect(said.filter((line) => line.includes('saved sessions'))).toHaveLength(1)
+})
+
+test('has the commands after the conversation is forgotten', async () => {
+  replying()
+  const posted: string[] = []
+  const { conversation, say } = await converse({ extensions: [extension(COMMANDS)], onSend: (text) => posted.push(text) })
+  await say('go')
+
+  conversation.reset()
+  expect(conversation.commands().map((command) => command.name)).toContain('greet')
+  await conversation.runCommand('ask', 'again')
+
+  await Bun.sleep(20)
+  expect(posted).toEqual(['again'])
+})
+
 test('asks for the answer when the model ends without it', async () => {
   replying({ text: 'All done.' })
   const { say } = await converse()

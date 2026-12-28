@@ -382,3 +382,65 @@ test('a search that matches nothing picks nothing', async () => {
   await terminal.press(ESC)
   expect(screen.prompts.isCancel(await picked)).toBe(true)
 })
+
+test('a message sent to it is read at once, and what was being written stays', async () => {
+  const { terminal, screen } = open()
+  const first = screen.read()
+  await terminal.type('half')
+
+  screen.send('from outside')
+  expect(await first).toEqual({ sent: 'from outside' })
+
+  const second = screen.read()
+  await terminal.type(' written')
+  await terminal.press(ENTER)
+  expect(await second).toBe('half written')
+})
+
+test('what is sent while it works is read after, in order, unless it is dropped', async () => {
+  const { terminal, screen } = open()
+  screen.send('one')
+  screen.send('two')
+  expect(await screen.read()).toEqual({ sent: 'one' })
+  expect(await screen.read()).toEqual({ sent: 'two' })
+
+  screen.send('three')
+  screen.drop()
+  const next = screen.read()
+  await terminal.type('mine')
+  await terminal.press(ENTER)
+  expect(await next).toBe('mine')
+})
+
+test('Esc drops what was sent, and what is still sent while it stops', async () => {
+  const { terminal, screen } = open()
+  const done = screen.interruptible(async (signal) => {
+    screen.send('before')
+    await new Promise((resolve) => signal.addEventListener('abort', resolve))
+    screen.send('after')
+  })
+  await terminal.press(ESC)
+  await done
+
+  const next = screen.read()
+  await terminal.type('mine')
+  await terminal.press(ENTER)
+  expect(await next).toBe('mine')
+})
+
+test('a question that comes while a message is written goes back to it', async () => {
+  const { terminal, screen } = open()
+  const message = screen.read()
+  await terminal.type('half')
+
+  const sure = screen.prompts.confirm({ message: 'Sure?' })
+  screen.send('meanwhile')
+  await terminal.press(ENTER)
+  expect(await sure).toBe(true)
+
+  expect(await message).toEqual({ sent: 'meanwhile' })
+  const next = screen.read()
+  await terminal.type(' written')
+  await terminal.press(ENTER)
+  expect(await next).toBe('half written')
+})

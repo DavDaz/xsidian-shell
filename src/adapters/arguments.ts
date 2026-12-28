@@ -40,6 +40,8 @@ export type Input =
   | { name: 'model'; query?: string }
   | { name: 'resume'; feature?: string }
   | { name: 'request'; request: string }
+  /** A command that an extension adds. */
+  | { name: 'extension'; command: string; args: string }
   /** A command there is not. */
   | { name: 'unknown'; input: string }
   /** One word, which may be a command written without its slash. */
@@ -51,9 +53,17 @@ export const SCREEN_COMMANDS = ['help', 'exit', 'doctor', 'new', 'commit', 'comp
 /** A slash and letters alone. A path, such as /api/users, is part of a request. */
 const SLASH_COMMAND = /^\/[a-z]*(?=\s|$)/i
 
-export function parseInput(message: string): Input {
+/** `extensionCommands`: the names of the commands that extensions add, which ours win over. */
+export function parseInput(message: string, extensionCommands: string[] = []): Input {
   const text = message.trim()
   if (!text) return { name: 'empty' }
+
+  // Their names may hold digits, dashes and colons, so they are looked up as they are.
+  const word = text.split(/\s/, 1)[0]!
+  const added = word.slice(1)
+  if (word.startsWith('/') && extensionCommands.includes(added) && !(SCREEN_COMMANDS as readonly string[]).includes(added.toLowerCase())) {
+    return { name: 'extension', command: added, args: text.slice(word.length).trim() }
+  }
 
   const command = SLASH_COMMAND.exec(text)?.[0]
   if (command === undefined) return /\s/.test(text) ? { name: 'request', request: text } : { name: 'short', input: text }

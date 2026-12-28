@@ -15,6 +15,7 @@ import { openProbe } from './adapters/probe.ts'
 import { createStrandsConversation, createStrandsRunner, logWarningsTo, type SwitchableConversation } from './adapters/strands/agent.ts'
 import type { Writer } from './adapters/strands/tools.ts'
 import type { ModelEntry } from './adapters/catalog.ts'
+import type { PiConversation } from './adapters/pi/conversation.ts'
 import { createCodingTools } from './adapters/strands/coding-tools/index.ts'
 import { createTodoList } from './adapters/strands/coding-tools/todo.ts'
 import { createShell } from './adapters/shell.ts'
@@ -344,6 +345,7 @@ async function openConversation(project: GitProject, config: Config, flags: Mode
   let conversation: SwitchableConversation
   let close = async () => {}
   let offered = async (): Promise<ModelEntry[]> => []
+  let added: Pick<PiConversation, 'commands' | 'runCommand'> = { commands: () => [], runCommand: async () => {} }
   if (extensions.length === 0) conversation = createStrandsConversation(options, tools, undefined, onToolCall, skills)
   else {
     // Loaded only when there is an extension, as it is large.
@@ -356,12 +358,14 @@ async function openConversation(project: GitProject, config: Config, flags: Mode
       tools,
       ui: front,
       onToolCall,
+      onSend: (text) => front.send(text),
       skills,
     })
     print(formatExtensions(extensions.map((one) => one.name), pi.problems))
     conversation = pi
     close = () => pi.close()
     offered = () => pi.offered()
+    added = pi
   }
   const goToSaved = async () => {
     const saved = resolveModel(config, flags, 'chat')
@@ -376,10 +380,23 @@ async function openConversation(project: GitProject, config: Config, flags: Mode
   })
   const chat = createChat({ conversation, project, workspace, history: new GitHistory(project.root), tasks: () => todo.open() })
 
-  return { chat, conversation, packages, offered, close }
+  return { chat, conversation, packages, offered, added, close }
 }
 
 type Open = Awaited<ReturnType<typeof openConversation>>
+
+/** A command of an extension. Esc stops waiting for it: nothing can stop its code. */
+async function runExtensionCommand(added: Open['added'], name: string, args: string, front: Screen): Promise<void> {
+  await front.interruptible((signal) => {
+    const stopped = new Promise<void>((resolve) => {
+      signal.addEventListener('abort', () => {
+        front.print(`\nNo longer waiting for /${clean(name)}, which may go on by itself.`)
+        resolve()
+      })
+    })
+    return Promise.race([added.runCommand(name, args), stopped])
+  })
+}
 
 /** `/model`: chooses one, moves the conversation to it and saves it for next time. */
 async function changeModel(query: string | undefined, { conversation, offered }: Open, config: Config, flags: ModelFlags, { print, prompts }: Screen) {
@@ -481,10 +498,15 @@ async function screen(flags: ModelFlags) {
         const cost = estimateCost(spent, resolveModel(config, flags, 'chat').model)
         print(`\nSummarized.\nTokens:   ${formatTokens(spent, cost)}\n${formatContext(conversation.context())}`)
       },
-      reset: () => chat.reset(),
+      reset: () => {
+        chat.reset()
+        front.drop()
+      },
       model: (query) => changeModel(query, open, config, flags, front),
       resume: (feature) => chat.large(() => front.interruptible((signal) => resume(feature, flags, front, signal, open.packages))),
       doctor: () => doctor(front),
+      commands: () => open.added.commands(),
+      command: (name, args) => runExtensionCommand(open.added, name, args, front),
     })
   } finally {
     await close()

@@ -25,13 +25,18 @@ export interface Screen extends Front {
   prompts: ScreenPrompts
   /** Runs something Esc can stop. */
   interruptible<T>(run: (signal: AbortSignal) => Promise<T>): Promise<T>
-  /** The next message of the person. Undefined when they leave. */
-  read(): Promise<string | undefined>
+  /** The next message of the person, or one that was sent to the screen. Undefined when they leave. */
+  read(): Promise<string | { sent: string } | undefined>
+  /** A message from somewhere else, such as an extension: read at once, or after what is being done. */
+  send(text: string): void
+  /** Forgets what was sent and not read. */
+  drop(): void
   /** Gives the terminal back. */
   close(): Promise<void>
 }
 
-type Mode = { name: 'working' } | { name: 'reading'; leave(): void } | { name: 'asking'; cancel(): void }
+type Reading = { name: 'reading'; leave(): void; take(): void }
+type Mode = { name: 'working' } | Reading | { name: 'asking'; cancel(): void }
 
 const WORKING = 'Working… (Ctrl-C quits)'
 const STOPPABLE = 'Working… (Esc stops, Ctrl-C quits)'
@@ -65,6 +70,8 @@ export function createScreen(
   let stopped = false
   /** What Esc stops, when what runs can be stopped. */
   let running: AbortController | undefined
+  /** The messages sent to the screen and not read yet. */
+  let waiting: string[] = []
 
   function show(parts: Component[], focus: Component | null): void {
     if (!parts.includes(spinner)) spinner.stop()
@@ -85,11 +92,21 @@ export function createScreen(
     tui.requestRender()
   }
 
+  /** Shows the message being written, with whatever it had, unless one that was sent is waiting. */
+  function reading(mine: Reading): void {
+    mode = mine
+    show([editor], editor)
+    if (waiting.length > 0) mine.take()
+  }
+
   const hold: Hold = <T>(message: string, open: (answer: (value: T, shown: string) => void) => Open) =>
     new Promise<T | typeof CANCEL_SYMBOL>((resolve) => {
+      // An extension can ask while a message is being written, which is gone back to.
+      const interrupted = mode.name === 'reading' ? mode : undefined
       const finish = (value: T | typeof CANCEL_SYMBOL, shown: string) => {
         print(`\n${message}\n> ${shown}`)
-        work()
+        if (interrupted) reading(interrupted)
+        else work()
         resolve(value)
       }
       const { parts, focus } = open(finish)
@@ -120,6 +137,8 @@ export function createScreen(
         interrupt()
       } else if (running && matchesKey(data, 'escape')) {
         running.abort()
+        // So an extension that keeps sending messages can be stopped.
+        waiting = []
         spinner.setMessage('Stopping…')
       }
     } else if (mode.name === 'asking') {
@@ -144,20 +163,25 @@ export function createScreen(
     prompts: createPrompts(tui, THEME, hold),
     read: () =>
       new Promise((resolve) => {
-        const done = (message: string | undefined) => {
+        const done = (message: string | { sent: string } | undefined) => {
           if (message === undefined) {
             mode = { name: 'working' }
             show([], null)
           } else work()
           resolve(message)
         }
-        mode = { name: 'reading', leave: () => done(undefined) }
         editor.onSubmit = (message) => {
           editor.addToHistory(message)
           done(message)
         }
-        show([editor], editor)
+        reading({ name: 'reading', leave: () => done(undefined), take: () => done({ sent: waiting.shift()! }) })
       }),
+    send(text) {
+      if (running?.signal.aborted) return
+      waiting.push(text)
+      if (mode.name === 'reading') mode.take()
+    },
+    drop: () => void (waiting = []),
     async interruptible<T>(run: (signal: AbortSignal) => Promise<T>): Promise<T> {
       const controller = new AbortController()
       running = controller

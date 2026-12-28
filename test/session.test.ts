@@ -18,6 +18,8 @@ function fakeActions(overrides: Partial<Actions> = {}) {
     resume: async (feature) => void done.push(`resume ${feature ?? ''}`.trim()),
     model: async (query) => void done.push(`model ${query ?? ''}`.trim()),
     doctor: async () => void done.push('doctor'),
+    commands: () => [],
+    command: async (name, args) => void done.push(`command ${name} ${args}`.trim()),
     ...overrides,
   }
   return { done, actions }
@@ -104,4 +106,28 @@ test('the help says that a large task is offered as a plan', async () => {
   await runSession(screen, fakeActions().actions)
 
   expect(screen.printed.join('\n')).toContain('plan in tasks')
+})
+
+const added = [{ name: 'gentle:status', description: 'Shows the status' }]
+
+test('a command of an extension is run with what was written after it, and /help lists them', async () => {
+  const screen = fakeScreen('/gentle:status all of it', '/help')
+  const { done, actions } = fakeActions({ commands: () => added })
+
+  await runSession(screen, actions)
+
+  expect(done).toEqual(['command gentle:status all of it'])
+  expect(screen.printed.join('\n')).toContain('/gentle:status  Shows the status')
+})
+
+test('a message an extension sends is shown as its own, and said to be one', async () => {
+  const sent: (string | { sent: string })[] = [{ sent: '/commit' }]
+  const printed: string[] = []
+  const { done, actions } = fakeActions()
+
+  await runSession({ print: (text) => void printed.push(text), read: async () => sent.shift() }, actions)
+
+  // Never taken for a command of ours.
+  expect(done).toEqual(['say [Sent by an extension]\n/commit'])
+  expect(printed).toContain('\n[extension] > /commit')
 })

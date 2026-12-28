@@ -20,6 +20,10 @@ export interface PiConversation extends SwitchableConversation {
   readonly problems: string[]
   /** The models that the extensions add. */
   offered(): Promise<ModelEntry[]>
+  /** The commands that the extensions add. */
+  commands(): ReturnType<PiSession['commands']>
+  /** Runs one of them. */
+  runCommand(name: string, args: string): Promise<void>
   /** Tells the extensions that it ends, so what they started is closed. */
   close(): Promise<void>
 }
@@ -72,6 +76,9 @@ export async function createPiConversation(options: PiOptions): Promise<PiConver
       wanted = next
     },
     offered: async () => (await session()).offered(),
+    // The same extensions add the same ones, so those of a session forgotten still stand.
+    commands: () => current.commands(),
+    runCommand: async (name, args) => (await session()).runCommand(name, args),
     reset: forget,
     async close() {
       forget()
