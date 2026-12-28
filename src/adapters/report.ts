@@ -10,6 +10,8 @@ import type { Check } from '../core/phases/checks.ts'
 import type { Outcome } from '../core/phases/work.ts'
 import { recommended, type Question, type Triage } from '../core/schemas.ts'
 import type { Task } from '../core/task-document.ts'
+import type { Installation, InstalledPackage } from './packages.ts'
+import { catalog, offered, type Skill } from './skills.ts'
 
 /** Model text on one line, without control characters that could rewrite the terminal. */
 export function clean(text: string): string {
@@ -79,14 +81,14 @@ function headers(questions: unknown): string | undefined {
 
 /** What a tool was asked for, without the text it writes. */
 export function formatCall({ name, input, refused }: ToolCall): string {
-  const { path, directory, text, pattern, action, questions, command, from, offset, edits } = (input ?? {}) as Record<string, unknown>
+  const { skill, path, directory, text, pattern, action, questions, command, from, offset, edits } = (input ?? {}) as Record<string, unknown>
   // A command is shown in full, hidden characters included, as it may run without a question.
   const what =
     typeof command === 'string'
       ? visible(command).replace(/\s+/g, ' ')
       : clean([text, pattern, action, headers(questions)].find((value) => typeof value === 'string') ?? '')
   const value = path ?? directory
-  const where = typeof value === 'string' ? clean(value) : ''
+  const where = [skill, value].filter((part) => typeof part === 'string').map((part) => clean(part as string)).join(' ')
   const start = from ?? offset
   const line = typeof start === 'number' ? ` from ${start}` : ''
   const target = [what, where].filter(Boolean).join(' in ') || edited(edits)
@@ -333,4 +335,57 @@ function ending({ route, triage, answers, unanswered, work, blocked, large }: Fl
 export function formatReport(result: FlowResult): string {
   const { route, explorations } = result
   return [`Route: ${route.name}. ${route.reason}`, ...explored(explorations), ...ending(result)].join('\n\n')
+}
+
+export function formatInstalled({ name, version, skills, unused, unsaved, unread }: Installation): string {
+  return [
+    `Installed ${clean(name)} ${clean(version)}`,
+    `Skills:  ${skills.map(clean).join(', ')}`,
+    unused.length > 0 && `Not used: ${unused.join(', ')}. xsidian does not run the code of a package or use its prompts and themes yet`,
+    unsaved > 0 && `Not saved: ${unsaved} files of the skills that are not documents. A skill that runs them will not work as written`,
+    unread.length > 0 && `Not a skill xsidian can read: ${unread.map(clean).join(', ')}`,
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
+
+/** Enough to tell what a skill is for. */
+const MAX_PURPOSE = 100
+
+export function formatPackages({ packages, broken }: { packages: InstalledPackage[]; broken: string[] }): string {
+  const unreadable = broken.map((name) => `${clean(name)} cannot be read: add it again or remove it`)
+  if (packages.length === 0) return [...unreadable, 'No packages installed. Add one with: xsidian add npm:<package>'].join('\n')
+
+  const { offered: chosen } = offered(packages.flatMap((one) => one.skills))
+  const { left } = catalog(chosen)
+
+  /** What is said of a skill: what it is for, or why a model is not told of it. */
+  const purpose = (skill: Skill) => {
+    if (skill.hidden) return 'not offered, it asks to be called by name, which xsidian cannot do yet'
+    const winner = chosen.find((one) => one.name === skill.name)!
+    if (winner !== skill) return `not offered, ${clean(winner.package)} has one of that name`
+    if (left.includes(skill)) return 'not offered, the list of skills is full'
+    const text = clean(skill.description)
+    return text.length <= MAX_PURPOSE ? text : `${text.slice(0, MAX_PURPOSE - 1)}…`
+  }
+
+  const listed = packages.flatMap(({ name, version, skills }) => [
+    `${clean(name)} ${clean(version)}`,
+    ...skills.map((skill) => `  ${clean(skill.name)}: ${purpose(skill)}`),
+  ])
+  return [...listed, ...unreadable].join('\n')
+}
+
+/** Said as a run starts: what its agents are given from packages. */
+export function formatOffered(skills: Skill[], broken: string[]): string {
+  const { left } = catalog(skills)
+  const names = (list: Skill[]) => list.map((skill) => clean(skill.name)).join(', ')
+
+  return [
+    skills.length > 0 && `Skills: ${names(skills.filter((skill) => !left.includes(skill)))}`,
+    left.length > 0 && `Too many to list them all, so these are left out: ${names(left)}`,
+    broken.length > 0 && `A package cannot be read: ${broken.map(clean).join(', ')}`,
+  ]
+    .filter(Boolean)
+    .join('\n')
 }

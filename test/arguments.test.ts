@@ -46,3 +46,16 @@ test.each(['/', '/resum', '/exit now', '/resume a b'])('does not take %p as a co
 test.each(['exit', 'help', 'hola', '/tmp/a.txt'])('does not send the single word %p', (text) => {
   expect(parseInput(text)).toEqual({ name: 'short', input: text })
 })
+
+test.each([
+  [['add', 'npm:demo'], { name: 'add', source: 'npm:demo' }],
+  [['packages'], { name: 'packages' }],
+  [['remove', '@me/demo'], { name: 'remove', source: '@me/demo' }],
+  [['add a screen to remove packages'], { name: 'request', request: 'add a screen to remove packages' }],
+])('reads the commands about packages: %p', (positionals, command) => {
+  expect(parseCommand(positionals)).toEqual(command as never)
+})
+
+test.each([[['add']], [['remove']], [['add', 'npm:a', 'npm:b']], [['packages', 'demo']]])('does not take %p', (positionals) => {
+  expect(parseCommand(positionals).name).toBe('unknown')
+})

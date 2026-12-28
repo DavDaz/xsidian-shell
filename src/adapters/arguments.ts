@@ -3,6 +3,9 @@ export type Command =
   | { name: 'doctor' }
   | { name: 'resume'; feature?: string }
   | { name: 'request'; request: string }
+  | { name: 'add'; source: string }
+  | { name: 'packages' }
+  | { name: 'remove'; source: string }
   | { name: 'unknown'; input: string }
 
 /**
@@ -14,8 +17,10 @@ export function parseCommand(positionals: string[]): Command {
   if (first === undefined) return { name: 'screen' }
   if (first === 'resume' && rest.length <= 1) return { name: 'resume', ...(rest[0] ? { feature: rest[0] } : {}) }
 
+  if ((first === 'add' || first === 'remove') && rest.length === 1) return { name: first, source: rest[0]! }
+
   if (rest.length === 0) {
-    if (first === 'doctor') return { name: first }
+    if (first === 'doctor' || first === 'packages') return { name: first }
     const request = first.trim()
     if (/\s/.test(request)) return { name: 'request', request }
   }

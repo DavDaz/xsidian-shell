@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
-import { formatBaseline, formatCall, formatChange, formatCommit, formatContext, formatError, formatFinal, formatHeader, formatLarge, formatReply, formatReport, formatSpent, formatStep, formatTask, formatTokens } from '../src/adapters/report.ts'
+import { formatBaseline, formatCall, formatChange, formatCommit, formatContext, formatError, formatFinal, formatHeader, formatInstalled, formatLarge, formatOffered, formatPackages, formatReply, formatReport, formatSpent, formatStep, formatTask, formatTokens } from '../src/adapters/report.ts'
+import type { Skill } from '../src/adapters/skills.ts'
 import { AgentError, XsidianError } from '../src/core/errors.ts'
 import type { FlowResult } from '../src/core/flow.ts'
 import { FAKE_TOKENS } from './fake-runner.ts'
@@ -574,4 +575,57 @@ test('the reason an attempt was not finished ends in one full stop', () => {
   const report = formatReply({ status: 'incomplete', summary: '', checks: [], files: ['a.ts'], diff: '', error: 'limitTurns.' })
 
   expect(report).toContain('did not finish: limitTurns. Review')
+})
+
+test.each([
+  [{ name: 'read_skill', input: { skill: 'tidy' } }, '  · read_skill tidy'],
+  [{ name: 'read_skill', input: { skill: 'tidy', path: 'guides/a.md', from: 401 } }, '  · read_skill tidy guides/a.md from 401'],
+])('says which skill a call reads: %o', (call, line) => {
+  expect(formatCall(call)).toBe(line)
+})
+
+const made = (name: string, pkg = 'demo', extra: Partial<Skill> = {}): Skill => ({
+  name,
+  description: `Does ${name}.`,
+  hidden: false,
+  package: pkg,
+  documents: [],
+  read: async () => '',
+  ...extra,
+})
+
+test('says what a package brought and what is not used', () => {
+  expect(formatInstalled({ name: 'demo', version: '1.0.0', skills: ['a', 'b'], unused: [], unsaved: 0, unread: [] })).toBe('Installed demo 1.0.0\nSkills:  a, b')
+
+  const text = formatInstalled({ name: 'demo', version: '1.0.0', skills: ['a'], unused: ['extensions', 'prompts'], unsaved: 3, unread: ['skills/b/SKILL.md'] })
+
+  expect(text).toContain('Not used: extensions, prompts')
+  expect(text).toContain('Not saved: 3 files of the skills that are not documents')
+  expect(text).toContain('skills/b/SKILL.md')
+})
+
+test('lists the packages with their skills, and why one is not offered', () => {
+  const packages = [
+    { name: 'demo', version: '1.0.0', skills: [made('a', 'demo', { description: 'x'.repeat(300) }), made('b', 'demo', { hidden: true })] },
+    { name: 'other', version: '2.0.0', skills: [made('a', 'other')] },
+  ]
+
+  const text = formatPackages({ packages, broken: ['odd'] })
+
+  expect(text).toContain('demo 1.0.0\n  a: xxx')
+  expect(text).not.toContain('x'.repeat(200))
+  expect(text).toContain('b: not offered, it asks to be called by name')
+  expect(text).toContain('other 2.0.0\n  a: not offered, demo has one of that name')
+  expect(text).toContain('odd cannot be read')
+})
+
+test('says how to add a package when there is none', () => {
+  expect(formatPackages({ packages: [], broken: [] })).toContain('xsidian add npm:')
+})
+
+test('names the skills a run is given, and the ones that did not fit', () => {
+  expect(formatOffered([made('a'), made('b')], [])).toBe('Skills: a, b')
+
+  const long = [made('a', 'demo', { description: 'x'.repeat(5000) }), made('b', 'demo', { description: 'y'.repeat(5000) })]
+  expect(formatOffered(long, ['odd'])).toBe('Skills: a\nToo many to list them all, so these are left out: b\nA package cannot be read: odd')
 })

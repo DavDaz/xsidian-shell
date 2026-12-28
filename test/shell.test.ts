@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { createShell, outsidePaths } from '../src/adapters/shell.ts'
-import { tempDirectory } from './temp-repo.ts'
+import { tempDirectory, write } from './temp-repo.ts'
 
 const yes = async () => 'once' as const
 
@@ -217,4 +217,31 @@ test('a command of the program can be stopped', async () => {
   const result = await shell.run('sleep 5', { signal: stop.signal })
 
   expect(result).toMatchObject({ approved: true, exitCode: 130, stopped: 'cancelled' })
+})
+
+test('with downloads asked about, a program the project has runs without a question', async () => {
+  const root = tempDirectory()
+  write(root, 'node_modules/.bin/vitest', '')
+  write(root, 'node_modules/@angular/cli/package.json', '{}')
+  write(root, 'web/node_modules/.bin/vite', '')
+  const asked: string[] = []
+  const shell = createShell(root, async (command) => (asked.push(command), 'no'), { askDownloads: true })
+
+  // `true ||` judges the command without running npx.
+  await shell.run('true || npx vitest')
+  await shell.run('true || npx @angular/cli build')
+  await shell.run('true || (cd web && npx vite build)')
+  expect(asked).toEqual([])
+
+  await shell.run('true || npx vite')
+  await shell.run('true || npx ../../vitest')
+  expect(asked).toEqual(['true || npx vite', 'true || npx ../../vitest'])
+})
+
+test('without asking about downloads, npx runs as before', async () => {
+  const asked: string[] = []
+  const shell = createShell(tempDirectory(), async (command) => (asked.push(command), 'no'))
+
+  expect(await shell.run('true || npx -y cowsay')).toMatchObject({ approved: true })
+  expect(asked).toEqual([])
 })

@@ -1,0 +1,341 @@
+// The only module that downloads Pi packages. It keeps the documents of their skills, in the home of the person,
+// and nothing that runs: no code of a package ever reaches the disk, and no script of it is run.
+import { createHash } from 'node:crypto'
+import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { dirname, join, sep } from 'node:path'
+import { gunzipSync } from 'node:zlib'
+import { z } from 'zod'
+import { XsidianError } from '../core/errors.ts'
+import { isSensitive } from './git-project.ts'
+import { visible } from './report.ts'
+import { parseSkill, type Skill } from './skills.ts'
+import { folder } from './task-store.ts'
+
+const REGISTRY = 'https://registry.npmjs.org/'
+const TIMEOUT_MS = 60_000
+const MAX_DOWNLOAD = 30 * 1024 * 1024
+const MAX_UNPACKED = 100 * 1024 * 1024
+/** Of all the documents of one package. */
+const MAX_KEPT = 20 * 1024 * 1024
+/** What xsidian writes in each package folder, and what says it installed it. */
+const INDEX = 'xsidian.json'
+const DOCUMENT = /\.(md|txt|json|ya?ml)$/i
+/** What a package can bring besides skills. */
+const UNUSED = ['extensions', 'prompts', 'themes'] as const
+const NAME = String.raw`(?:@[a-z0-9~-][a-z0-9._~-]*\/)?[a-z0-9~-][a-z0-9._~-]*`
+const SOURCE = new RegExp(`^npm:(${NAME})(?:@([a-z0-9][a-z0-9._+-]*))?$`, 'i')
+const REMOVED = new RegExp(`^(?:npm:)?(${NAME})(?:@[a-z0-9][a-z0-9._+-]*)?$`, 'i')
+
+export type Fetch = (url: string, init?: { signal?: AbortSignal; redirect?: 'error' }) => Promise<Response>
+
+export interface Installation {
+  name: string
+  version: string
+  /** The names of its skills. */
+  skills: string[]
+  /** What else it brings, which xsidian does not use. */
+  unused: string[]
+  /** Files of the skills that are not documents, so they were not saved. */
+  unsaved: number
+  /** Files where a skill was expected that do not say what they are for. */
+  unread: string[]
+}
+
+export interface InstalledPackage {
+  name: string
+  version: string
+  skills: Skill[]
+}
+
+export const packagesFolder = (home: string = homedir()) => join(home, '.xsidian', 'packages')
+
+const Release = z.object({ name: z.string(), version: z.string(), dist: z.object({ tarball: z.string(), integrity: z.string() }) })
+const Index = z.object({ name: z.string(), version: z.string(), skills: z.array(z.string()) })
+
+async function download(fetch: Fetch, url: string, what: string): Promise<Uint8Array> {
+  try {
+    const response = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS), redirect: 'error' })
+    if (!response.ok) {
+      if (response.status === 404) throw new XsidianError(`npm has no ${what}`)
+      throw new XsidianError(`npm answered ${response.status} for ${what}`)
+    }
+
+    const chunks: Uint8Array[] = []
+    let size = 0
+    for await (const chunk of response.body ?? []) {
+      size += chunk.length
+      if (size > MAX_DOWNLOAD) throw new XsidianError(`${what} is too large to install`)
+      chunks.push(chunk)
+    }
+    return Buffer.concat(chunks)
+  } catch (error) {
+    if (error instanceof XsidianError) throw error
+    throw new XsidianError(`Cannot download ${what}: ${(error as Error).message}`)
+  }
+}
+
+/** The files of a tarball, by path from the folder that holds everything. */
+async function unpack(bytes: Uint8Array, what: string): Promise<Map<string, Blob>> {
+  let entries: Map<string, Blob>
+  try {
+    entries = await new Bun.Archive(gunzipSync(bytes, { maxOutputLength: MAX_UNPACKED })).files()
+  } catch (error) {
+    throw new XsidianError(`Cannot unpack ${what}: ${(error as Error).message}`)
+  }
+
+  const files = new Map<string, Blob>()
+  for (const [path, file] of entries) {
+    const parts = path.split('/').filter((part) => part !== '.' && part !== '')
+    if (path.startsWith('/') || path.includes('\\') || parts.includes('..')) {
+      throw new XsidianError(`${what} holds the path ${visible(path)}, which leads outside it: nothing was installed`)
+    }
+    if (parts.length > 1) files.set(parts.slice(1).join('/'), file)
+  }
+  return files
+}
+
+type Manifest = Partial<Record<'skills' | (typeof UNUSED)[number], string[]>>
+
+async function manifestOf(files: Map<string, Blob>): Promise<Manifest | undefined> {
+  let pi: unknown
+  try {
+    pi = JSON.parse((await files.get('package.json')?.text()) ?? '{}').pi
+  } catch {
+    return undefined
+  }
+  if (typeof pi !== 'object' || pi === null) return undefined
+
+  const fields = (['skills', ...UNUSED] as const).flatMap((field) => {
+    const value = (pi as Record<string, unknown>)[field]
+    return Array.isArray(value) && value.every((entry) => typeof entry === 'string') ? [[field, value as string[]] as const] : []
+  })
+  return fields.length > 0 ? Object.fromEntries(fields) : undefined
+}
+
+const plain = (entry: string) => entry.replace(/^(\.\/)+/, '').replace(/\/+$/, '')
+const isOverride = (entry: string) => /^[!+-]/.test(entry)
+const isHidden = (path: string) => path.split('/').some((part) => part.startsWith('.') || part === 'node_modules')
+const folderOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')))
+const isSkillFile = (path: string) => path === 'SKILL.md' || path.endsWith('/SKILL.md')
+
+/** The skill files in a folder, or the file itself, as Pi looks for them. */
+function collect(paths: string[], target: string): string[] {
+  if (paths.includes(target)) return [target]
+
+  const prefix = target === '' || target === '.' ? '' : `${target}/`
+  const inside = paths.filter((path) => path.startsWith(prefix) && !isHidden(path.slice(prefix.length)))
+  const folders = new Set(inside.filter(isSkillFile).map(folderOf))
+  const base = prefix.slice(0, -1)
+  if (folders.has(base)) return [`${prefix}SKILL.md`]
+
+  return inside.filter((path) => {
+    const rest = path.slice(prefix.length)
+    // A single file is a skill only at the top of the folder.
+    if (!rest.includes('/')) return path.endsWith('.md')
+    if (!isSkillFile(path)) return false
+    // A skill holds no other skill.
+    for (let above = folderOf(folderOf(path)); above.length > base.length; above = folderOf(above)) {
+      if (folders.has(above)) return false
+    }
+    return true
+  })
+}
+
+/** Where the skills of a package are: what its manifest declares, or else its `skills` folder. */
+function skillFiles(paths: string[], manifest: Manifest | undefined): string[] {
+  const entries = manifest ? (manifest.skills ?? []) : ['skills']
+  const folders = [...new Set(paths.flatMap((path) => path.split('/').map((_, index, parts) => parts.slice(0, index + 1).join('/'))))]
+
+  const targets = entries.filter((entry) => !isOverride(entry)).flatMap((entry) => {
+    if (!/[*?]/.test(entry)) return [plain(entry)]
+    const glob = new Bun.Glob(plain(entry))
+    return folders.filter((path) => !isHidden(path) && glob.match(path))
+  })
+  const all = [...new Set(targets.flatMap((target) => collect(paths, target)))].sort()
+
+  /** A skill is named by its file or, when it is a folder, by it too. */
+  const names = (path: string) => (isSkillFile(path) ? [path, folderOf(path)] : [path])
+  const marked = (mark: string) => entries.filter((entry) => entry.startsWith(mark)).map((entry) => plain(entry.slice(1)))
+  const excluded = marked('!').map((pattern) => new Bun.Glob(pattern))
+  const [added, removed] = [marked('+'), marked('-')]
+
+  return all.filter((path) => {
+    if (names(path).some((name) => removed.includes(name))) return false
+    if (names(path).some((name) => added.includes(name))) return true
+    const candidates = names(path).flatMap((name) => [name, name.slice(name.lastIndexOf('/') + 1)])
+    return !excluded.some((glob) => candidates.some((candidate) => glob.match(candidate)))
+  })
+}
+
+/** Writes the package aside and then moves it into place, so none is left half written. */
+async function save(home: string, name: string, files: Map<string, Blob>, index: z.infer<typeof Index>): Promise<void> {
+  const root = await folder(join(await folder(join(home, '.xsidian')), 'packages'))
+  const target = join(root, name)
+  if (name.includes('/')) await folder(dirname(target))
+
+  const present = await readdir(target).catch(() => undefined)
+  if (present && !present.includes(INDEX)) throw new XsidianError(`${target} was not installed by xsidian, so it is left as it is`)
+
+  const temporary = await mkdtemp(join(root, '.new-'))
+  try {
+    for (const [path, file] of files) {
+      await mkdir(dirname(join(temporary, path)), { recursive: true })
+      await writeFile(join(temporary, path), await file.bytes(), { flag: 'wx' })
+    }
+    await writeFile(join(temporary, INDEX), `${JSON.stringify(index, null, 2)}\n`)
+
+    const old = present ? `${temporary}-old` : undefined
+    if (old) await rename(target, old)
+    await rename(temporary, target)
+    if (old) await rm(old, { recursive: true, force: true })
+  } catch (error) {
+    await rm(temporary, { recursive: true, force: true })
+    throw error
+  }
+}
+
+/** Installs `npm:name` or `npm:name@version`. */
+export async function installPackage(home: string, source: string, fetch: Fetch = globalThis.fetch): Promise<Installation> {
+  const [, asked, wanted = 'latest'] = SOURCE.exec(source) ?? []
+  if (!asked) throw new XsidianError(`xsidian only installs packages from npm, written as npm:name or npm:name@version, not ${visible(source)}`)
+
+  const what = `${asked}@${wanted}`
+  const answer = await download(fetch, `${REGISTRY}${asked}/${wanted}`, what)
+  let release: z.infer<typeof Release>
+  try {
+    release = Release.parse(JSON.parse(Buffer.from(answer).toString()))
+  } catch {
+    throw new XsidianError(`What npm says of ${what} cannot be read`)
+  }
+  const { version, dist } = release
+  if (release.name !== asked) throw new XsidianError(`npm answered with another package for ${what}`)
+  if (!dist.tarball.startsWith(REGISTRY)) throw new XsidianError(`${what} is not stored in registry.npmjs.org, so it is not installed`)
+
+  const tarball = await download(fetch, dist.tarball, what)
+  const hashes = dist.integrity.split(/\s+/)
+  if (!hashes.includes(`sha512-${createHash('sha512').update(tarball).digest('base64')}`)) {
+    throw new XsidianError(`The integrity of ${what} does not match what npm announced: nothing was installed`)
+  }
+
+  const files = await unpack(tarball, what)
+  const manifest = await manifestOf(files)
+  const paths = [...files.keys()]
+  const kept = new Map<string, Blob>()
+  const skills: string[] = []
+  const found: string[] = []
+  const unread: string[] = []
+  const unsaved = new Set<string>()
+
+  for (const path of skillFiles(paths, manifest)) {
+    const header = parseSkill(await files.get(path)!.text(), path)
+    if (!header) {
+      // A README among single files is expected.
+      if (isSkillFile(path)) unread.push(path)
+      continue
+    }
+    skills.push(header.name)
+    found.push(path)
+
+    const inside = folderOf(path)
+    const own = isSkillFile(path) ? paths.filter((other) => !inside || other.startsWith(`${inside}/`)) : [path]
+    for (const file of own) {
+      if (file !== INDEX && DOCUMENT.test(file) && !isSensitive(file) && !isHidden(file)) kept.set(file, files.get(file)!)
+      else unsaved.add(file)
+    }
+  }
+
+  const unused = UNUSED.filter((field) => (manifest ? (manifest[field]?.length ?? 0) > 0 : paths.some((path) => path.startsWith(`${field}/`))))
+  if (skills.length === 0) {
+    const ships = unused.length > 0 ? `: it ships ${unused.join(', ')}, which xsidian does not run or use yet` : ''
+    throw new XsidianError(`${what} has no skills xsidian can use${ships}`)
+  }
+  if ([...kept.values()].reduce((sum, file) => sum + file.size, 0) > MAX_KEPT) throw new XsidianError(`${what} is too large to install`)
+
+  if (files.has('package.json')) kept.set('package.json', files.get('package.json')!)
+  await save(home, asked, kept, { name: asked, version, skills: found })
+
+  return { name: asked, version, skills: skills.sort(), unused, unsaved: unsaved.size, unread }
+}
+
+/** The names of the folders of installed packages, scoped ones as `@scope/name`. */
+async function installedNames(root: string): Promise<string[]> {
+  const inside = async (path: string) =>
+    (await readdir(path, { withFileTypes: true }).catch(() => [])).filter((entry) => entry.isDirectory() && !entry.name.startsWith('.')).map((entry) => entry.name)
+
+  const names = await Promise.all(
+    (await inside(root)).map(async (name) => (name.startsWith('@') ? (await inside(join(root, name))).map((one) => `${name}/${one}`) : [name])),
+  )
+  return names.flat().sort()
+}
+
+/** Reads a file of a package, and only of it: not through a link nor a path that leaves it. */
+async function readWithin(root: string, path: string): Promise<string> {
+  const target = await realpath(join(root, path))
+  if (!target.startsWith(`${await realpath(root)}${sep}`)) throw new XsidianError(`${path} is outside its package`)
+  return readFile(target, 'utf8')
+}
+
+async function readSkill(root: string, name: string, path: string): Promise<Skill | undefined> {
+  const header = parseSkill(await readWithin(root, path), path)
+  if (!header) return undefined
+
+  const inside = folderOf(path)
+  const documents = isSkillFile(path)
+    ? (await readdir(join(root, inside), { recursive: true, withFileTypes: true }))
+        // A link is not a file, so it is not listed.
+        .filter((entry) => entry.isFile())
+        .map((entry) => join(entry.parentPath, entry.name).slice(join(root, inside).length + 1))
+        .filter((file) => file !== 'SKILL.md' && file !== INDEX && !isSensitive(file))
+        .sort()
+    : []
+
+  return {
+    ...header,
+    package: name,
+    documents,
+    read: async (document) => {
+      if (document === undefined) return readWithin(root, path)
+      if (!documents.includes(document)) throw new XsidianError(`${header.name} has no document ${visible(document)}`)
+      return readWithin(root, join(inside, document))
+    },
+  }
+}
+
+/** `broken`: package folders that cannot be read. */
+export async function listPackages(home: string): Promise<{ packages: InstalledPackage[]; broken: string[] }> {
+  const root = packagesFolder(home)
+  const packages: InstalledPackage[] = []
+  const broken: string[] = []
+
+  for (const name of await installedNames(root)) {
+    const own = join(root, name)
+    try {
+      const index = Index.parse(JSON.parse(await readFile(join(own, INDEX), 'utf8')))
+      const skills: Skill[] = []
+      for (const path of index.skills) {
+        const skill = await readSkill(own, name, path).catch(() => undefined)
+        if (skill) skills.push(skill)
+      }
+      packages.push({ name, version: index.version, skills: skills.sort((a, b) => a.name.localeCompare(b.name)) })
+    } catch {
+      broken.push(name)
+    }
+  }
+
+  return { packages, broken }
+}
+
+export async function removePackage(home: string, source: string): Promise<string> {
+  const [, name] = REMOVED.exec(source) ?? []
+  const root = packagesFolder(home)
+  if (!name || !(await installedNames(root)).includes(name)) throw new XsidianError(`${visible(source)} is not installed`)
+
+  const target = join(root, name)
+  if (!(await readdir(target)).includes(INDEX)) throw new XsidianError(`${target} was not installed by xsidian, so it is left as it is`)
+
+  await rm(target, { recursive: true, force: true })
+  // The folder of a scope, once it is empty.
+  if (name.includes('/')) await rmdir(dirname(target)).catch(() => {})
+  return name
+}

@@ -258,7 +258,63 @@ function git(args: string[]): CommandVerdict {
 interface Seen {
   names: Set<string>
   words: string[]
+  /** Whether the project has a program. Set when downloading one has to be asked about. */
+  installed?: Installed
 }
+
+type Installed = (program: string) => boolean
+
+const DOWNLOADERS = new Set(['curl', 'wget'])
+const INTERPRETERS = new Set(['python', 'python3', 'node', 'ruby', 'perl'])
+
+/** A shell or an interpreter that takes its program from what a download sends it. */
+function runsDownloaded(name: string, args: string[], segment: Segment): boolean {
+  let from = segment.piped
+  while (from && !DOWNLOADERS.has(base(head(from.words)[0] ?? ''))) from = from.piped
+  if (!from) return false
+
+  const operands = args.filter((arg) => !arg.startsWith('-'))
+  if (SHELLS.has(name)) return args.includes('-s') || operands.length === 0
+  return INTERPRETERS.has(name) && operands.length === 0 && !args.some((arg) => /^-[cem]/.test(arg))
+}
+
+/** Whether `npx`, `bunx` or `npm exec` with these arguments have to download what they run. */
+function fetches(args: string[], installed: Installed): boolean {
+  const packages: string[] = []
+  let index = 0
+  for (; args[index]?.startsWith('-'); index++) {
+    const flag = args[index]!
+    if (flag === '--') {
+      index++
+      break
+    }
+    if (flag === '--no' || flag === '--no-install') return false
+    if (flag === '-y' || flag === '--yes') return true
+    if (flag === '-p' || flag === '--package') packages.push(args[++index] ?? '')
+    else if (flag.startsWith('--package=')) packages.push(flag.slice('--package='.length))
+  }
+  const named = packages.length > 0 ? packages : args.slice(index, index + 1)
+  // A version asks for that one, whatever the project has.
+  return named.some((program) => program.lastIndexOf('@') > 0 || !installed(program))
+}
+
+/** Whether a command downloads a program and runs it. */
+function downloads(name: string, args: string[], installed: Installed): boolean {
+  if (name === 'npx' || name === 'bunx') return fetches(args, installed)
+  if (name === 'pnpx' || name === 'uvx') return args.length > 0
+  if (name === 'pipx') return args[0] === 'run'
+  if (!PACKAGE_MANAGERS.has(name)) return false
+
+  const at = args.findIndex((arg) => !arg.startsWith('-'))
+  const action = args[at]
+  const rest = args.slice(at + 1)
+  if (action === 'dlx' || action === 'create') return true
+  if (name === 'npm' && action === 'init') return rest.some((arg) => !arg.startsWith('-'))
+  const executes = (name === 'npm' && (action === 'exec' || action === 'x')) || (name === 'bun' && action === 'x')
+  return executes && fetches(rest, installed)
+}
+
+const DOWNLOAD = 'it downloads a program and runs it'
 
 /** One command of the line. */
 function judgeWords(words: string[], segment: Segment, depth: number, seen: Seen): CommandVerdict {
@@ -269,9 +325,11 @@ function judgeWords(words: string[], segment: Segment, depth: number, seen: Seen
   if (SHELLS.has(name)) {
     const flag = args.findIndex((arg) => /^-[a-z]*c[a-z]*$/.test(arg))
     const script = flag >= 0 ? args[flag + 1] : segment.heredoc
-    return script ? walk(script, depth + 1, seen) : RUN
+    if (script) return walk(script, depth + 1, seen)
   }
   if (name === 'eval') return walk(args.join(' '), depth + 1, seen)
+  if (seen.installed && (runsDownloaded(name, args, segment) || downloads(name, args, seen.installed))) return ask(DOWNLOAD)
+  if (SHELLS.has(name)) return RUN
 
   if (name === 'rm' && args.some((arg) => /^-[^-]*[rR]/.test(arg) || arg === '--recursive')) {
     return args.some((arg) => WIDE_TARGET.test(arg)) ? block('a recursive delete of the root, the home folder or the current folder') : ask('recursive delete')
@@ -384,8 +442,9 @@ function walk(command: string, depth: number, seen: Seen): CommandVerdict {
   return strictest([...verdicts, ...nested.map((text) => walk(text, depth + 1, seen))])
 }
 
-export function judgeCommand(command: string): CommandVerdict {
-  const seen: Seen = { names: new Set(), words: [] }
+/** `installed`: given, a program the project does not have is asked about before it is downloaded and run. */
+export function judgeCommand(command: string, installed?: Installed): CommandVerdict {
+  const seen: Seen = { names: new Set(), words: [], installed }
   const verdict = walk(command, 0, seen)
 
   // Loading an `.env` file shows nothing, so `.` and `source` may.

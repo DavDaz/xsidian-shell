@@ -682,6 +682,45 @@ Last of the four steps. A task the agent of the screen finds large can become a 
 - **Known limits.** The request of a plan includes earlier questions that changed nothing. A change the agent leaves half done is not offered as a plan. Tests of a reviewer that run in its copy are not stopped, as before.
 - Trial (2026-12-28, Ergo, about 0.13 USD, a toy repository): a request for two deliveries was found large with nothing changed; a plan of 2 tasks was approved; Esc during the first left it pending and uncommitted; `/resume` did both, a commit each; a follow-up question was answered from the files; after `/new`, with an uncommitted file, two questions with options were asked and no plan was offered. Fixed from it: the notice of uncommitted changes named `/commit`, which does not commit a file of the person, and a stopped attempt ended in two full stops.
 
+### Packages of Pi: skills (2026-12-28, branch `feat/pi-packages`)
+
+David wants to use the packages of pi.dev in xsidian, as a beta: it stays if it integrates well. A package brings skills and prompts (text), extensions (code) and themes.
+
+- Decided by David: **skills first**, and prompts later; extensions with a plan of their own. xsidian installs them, so the target machine needs neither Pi nor npm.
+- Why not extensions yet: most of the popular ones build on the screen and the session of Pi (12 looked at), and their code would run with all your permissions, past the checks of xsidian.
+- `xsidian add npm:…`, `packages`, `remove`. `adapters/packages.ts` checks the integrity, rejects a path that leads out (`Bun.Archive` keeps `..` in names) and saves only the documents of the skills. Which folders hold skills follows Pi: the manifest (paths, globs, `!`, `+`, `-`) or `skills/`.
+- Packages live in `~/.xsidian/packages/`, never in a project, so a repository cannot bring one.
+- The planner and the worker get the list in their instructions and `read_skill`, which takes from the same reading budget as files. The reviewer does not, so no package has a say in its judgment. Triage and explorers do not either.
+- **Downloading and running asks first, only with skills installed.** `modern-web-guidance` tells the model to run `npx -y …@latest`, which ran without a question. A rule on `-y` and versions was not enough: without a terminal `npx` also downloads with neither (`libnpmexec` of npm 11.19.1 only warns), so it asks unless the program is in `node_modules`. As the rest of the command rules, it reads text and is not a sandbox.
+- Without packages nothing changes: same instructions, same tools, same questions.
+- The limit of 8,000 characters for the list and of 10,000 for the names of the documents of a skill are starting values.
+- Tried without the model: `ponytail` 5.4.0 and `modern-web-guidance` 1.0.5 installed with the built binary (3.2 MB on disk, no code).
+
+#### Trial with Bedrock (2026-12-28)
+
+The `small` request of the Comparison, on two clean copies of the trial project (7f680ba), with the built binary of this branch and the default models. One run each, launched and scored by Claude Code through herdr, with David's approval. Both were offered to fix a lint failure that was there before; the answer was no.
+
+| | Without packages | With `ponytail` |
+|---|---|---|
+| Requirements met | 7 of 7 | 7 of 7 |
+| `read_skill` calls | not available | **0** |
+| Turns of the worker | 10 | 6 |
+| Tokens | 298,490 | 121,488 |
+| Cost (USD) | 0.098 | 0.060 |
+
+- **The model did not read the skill**, although its description says to use it on any coding task. So the package added nothing: the lower cost is the difference between two runs, not the skill.
+- Open: what makes a fitting skill get read. A stronger notice (`INTRO` in `adapters/skills.ts`), or the person naming it (`/skill:name`). Try before deciding whether the beta stays.
+- Copies: `~/Work/xsidian-compare/pi-*`; logs: `~/Work/xsidian-compare-eval/logs/pi-*.log`.
+
+#### To integrate (David, 2026-12-28: once the screen work of `feat/context-window` is finished)
+
+1. Bring `main` into this branch.
+2. Expected conflicts: `adapters/strands/agent.ts` (rewritten there: keep that version and add the `skills` parameter and `withSkills` again), `cli.ts`, `report.ts`, `shell.ts`, `arguments.ts`, `README.md`, `CLAUDE.md` and this file.
+3. The conversation of the screen has tools of its own (`adapters/strands/coding-tools/` in its plan), so give it `read_skill`, the list in its instructions, `askDownloads` on its shell and the line of offered skills.
+4. Still true afterwards: without packages nothing changes, and the reviewer gets no skills.
+
+Later: prompts as `/name` and `/skill:name` on the screen.
+
 ## Pending: gaps against gentle-shell
 
 Reviewed on 2026-12-26 and 2026-12-27 against gentle-shell 5.4.0, installed in `~/.local/lib/node_modules/gentle-pi/`. The aim is to follow its way of working; a difference needs a reason David agreed to. Done: which commands ask, test first, statuses (A), the risk list (B), the final review (C) and the probes (D).
@@ -729,7 +768,7 @@ Then ask: `Resume the feature in odd/tasks/<feature>.md`. It spends tokens.
 
 ## Out of scope for now
 
-Saving a conversation, parallel writers, an HTML canvas for screens, a terminal UI beyond the simple screen, memory across sessions, MCP, skills, and AWS deployment.
+Saving a conversation, parallel writers, an HTML canvas for screens, a terminal UI beyond the simple screen, memory across sessions, MCP, the code of packages (extensions and themes), and AWS deployment.
 
 ## Technical decisions
 
@@ -772,6 +811,8 @@ src/
     scratch.ts        the temporary copy where a review runs things
     probe.ts          what a reviewer is given to work on that copy
     config.ts         reads and validates xsidian.config.json
+    packages.ts       the only module that downloads Pi packages; keeps their skill documents
+    skills.ts         reads a skill and writes the list an agent is given
     arguments.ts      reads the command line
     report.ts         formats the output
     pricing.ts        estimates the cost of a run

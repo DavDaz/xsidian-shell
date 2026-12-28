@@ -2,7 +2,9 @@
 import { tool, type InvokableTool } from '@strands-agents/sdk'
 import { z } from 'zod'
 import type { Access, Actions } from '../../core/agent-runner.ts'
+import { outline } from '../../core/context.ts'
 import type { Project, Shell, Workspace } from '../../core/project.ts'
+import type { Skill } from '../skills.ts'
 
 const CUT = '\n(cut: there is more)'
 const SPENT = 'Nothing left to read: report now.'
@@ -14,6 +16,8 @@ const MAX_RESULT = 20_000
 const MAX_READ = 80_000
 /** Less room than this would only give fragments. */
 const MIN_READ = 1_000
+/** The names of the documents of a skill, as many characters as an explorer gets of file names. */
+const MAX_NAMES = 10_000
 
 /** The first whole lines that fit. A single line longer than the room is cut. */
 function fit(lines: string[], room: number): { text: string; count: number } {
@@ -95,6 +99,19 @@ function editingTools(workspace: Workspace, edited: (path?: string) => void) {
   return [createFile, editFiles]
 }
 
+/** The guide of a skill with the names of its documents, one of them, or the names in one of its folders. */
+async function skillText(skill: Skill, path = ''): Promise<string> {
+  const name = path.replace(/^(\.\/)+/, '').replace(/\/+$/, '')
+  if (!name || name === 'SKILL.md') {
+    const guide = await skill.read()
+    if (skill.documents.length === 0) return guide
+    return `${guide}\n\nDocuments of this skill, read one with path:\n${outline(skill.documents, MAX_NAMES)}`
+  }
+
+  const inside = skill.documents.filter((document) => document.startsWith(`${name}/`))
+  return inside.length > 0 ? outline(inside, MAX_NAMES) : skill.read(name)
+}
+
 export function createTools(
   access: Access,
   project: Project,
@@ -103,6 +120,7 @@ export function createTools(
   given: string[] = [],
   /** Filled with what the writing tools do. */
   actions: Actions = { edits: 0, commands: [] },
+  skills: Skill[] = [],
 ): InvokableTool<never, string>[] {
   if (access === 'none') return []
 
@@ -131,6 +149,18 @@ export function createTools(
     return (text || empty) + (truncated || count < lines.length ? CUT : '')
   }
 
+  /** Some lines of a text, out of the allowance. `end` follows the last of them. */
+  function page(text: string, from: number, end = ''): string {
+    const lines = text.split('\n')
+    const taken = take(lines.slice(from - 1, from - 1 + MAX_LINES))
+
+    const next = from + taken.count
+    if (next <= lines.length) return `${taken.text}\n(cut: read again with from: ${next})`
+    return taken.text + end
+  }
+
+  const from = z.number().int().positive().optional().describe('First line to read, 1 by default')
+
   const listFiles = tool({
     name: 'list_files',
     description: 'Lists the files of the project, or of one directory.',
@@ -158,21 +188,25 @@ export function createTools(
   const readFile = tool({
     name: 'read_file',
     description: `Reads one file of the project, ${MAX_LINES} lines at a time.`,
-    inputSchema: z.object({
-      path: z.string().describe('Path from the project root'),
-      from: z.number().int().positive().optional().describe('First line to read, 1 by default'),
-    }),
+    inputSchema: z.object({ path: z.string().describe('Path from the project root'), from }),
     callback: async ({ path, from = 1 }) => {
       if (unchanged.has(plain(path))) return 'You were given this file above.'
       if (left < MIN_READ) return SPENT
       const { text, truncated } = await project.read(path)
-      const lines = text.split('\n')
-      const rest = lines.slice(from - 1, from - 1 + MAX_LINES)
-      const taken = take(rest)
+      return page(text, from, truncated ? UNREADABLE : '')
+    },
+  })
 
-      const next = from + taken.count
-      if (next <= lines.length) return `${taken.text}\n(cut: read again with from: ${next})`
-      return taken.text + (truncated ? UNREADABLE : '')
+  const readSkill = tool({
+    name: 'read_skill',
+    description:
+      'Reads a skill: without path, its guide and the names of its documents. With path, one of those documents, or the names in one of its folders.',
+    inputSchema: z.object({ skill: z.string(), path: z.string().optional().describe('Path from the folder of the skill'), from }),
+    callback: async ({ skill, path, from = 1 }) => {
+      const found = skills.find((one) => one.name === skill)
+      if (!found) throw new Error(`There is no skill ${skill}. There are: ${skills.map((one) => one.name).join(', ')}`)
+      if (left < MIN_READ) return SPENT
+      return page(await skillText(found, path), from)
     },
   })
 
@@ -181,5 +215,6 @@ export function createTools(
     acting.push(...editingTools(writer.workspace, edited), commandTool(writer.shell, RUN, edited, ran))
   }
   if (access === 'probe' && writer) acting.push(commandTool(writer.shell, RUN_IN_COPY, edited, ran))
-  return [listFiles, searchCode, readFile, ...acting] as InvokableTool<never, string>[]
+  const guides = skills.length > 0 ? [readSkill] : []
+  return [listFiles, searchCode, readFile, ...guides, ...acting] as InvokableTool<never, string>[]
 }

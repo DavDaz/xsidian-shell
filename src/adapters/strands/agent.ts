@@ -5,6 +5,7 @@ import type { Access, Actions, AgentRequest, AgentResponse, AgentRunner, Convers
 import type { Project } from '../../core/project.ts'
 import { clean } from '../report.ts'
 import { openSession } from './session.ts'
+import { withSkills, type Skill } from '../skills.ts'
 import { createTools, type Writer } from './tools.ts'
 import { answerRoom, DEFAULT_WINDOW, MAX_OUTPUT_TOKENS } from './window.ts'
 
@@ -31,12 +32,16 @@ export function createStrandsRunner(
   model?: Model,
   writer?: Writer,
   onToolCall?: (call: ToolCall) => void,
+  /** Guides an agent with access may read. */
+  skills: Skill[] = [],
 ): AgentRunner {
   return {
     run: async (request) => {
       const actions: Actions = { edits: 0, commands: [] }
-      const tools = createTools(request.access ?? 'none', project, request.readBudget, writer, request.given, actions)
-      const response = await runAgent({ ...request, ...options, tools, onToolCall }, model)
+      const access = request.access ?? 'none'
+      const tools = createTools(access, project, request.readBudget, writer, request.given, actions, skills)
+      const instructions = access === 'none' ? request.instructions : withSkills(request.instructions, skills)
+      const response = await runAgent({ ...request, ...options, instructions, tools, onToolCall }, model)
       return request.access === 'write' ? { ...response, ...actions } : response
     },
   }

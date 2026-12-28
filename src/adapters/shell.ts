@@ -2,7 +2,7 @@
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { resolve, sep } from 'node:path'
+import { join, resolve, sep } from 'node:path'
 import type { CommandResult, Live, Shell } from '../core/project.ts'
 import { judgeCommand } from './command-policy.ts'
 
@@ -57,6 +57,25 @@ function namedOutside(root: string, command: string): Map<string, string> {
   return found
 }
 
+/** A name as npm takes it, so it cannot lead out of `node_modules`. */
+const PROGRAM = /^(@[a-z0-9~-][a-z0-9._~-]*\/)?[a-z0-9~-][a-z0-9._~-]*$/i
+
+/** Whether the project already has a program, in its root or where the command moves to: `npx` downloads the others. */
+function installedIn(root: string, command: string): (program: string) => boolean {
+  const words = command.split(SEPARATORS).filter(Boolean)
+  const folders = [root]
+  let current = root
+  for (const [index, word] of words.entries()) {
+    if (words[index - 1] === 'cd') folders.push((current = resolve(current, word)))
+  }
+
+  return (program) =>
+    PROGRAM.test(program) &&
+    folders.some(
+      (folder) => existsSync(join(folder, 'node_modules', '.bin', program)) || existsSync(join(folder, 'node_modules', program, 'package.json')),
+    )
+}
+
 /** Whether the command names a path of this folder, seen from `root`. */
 function names(root: string, command: string, folder: string): boolean {
   return [...namedOutside(root, command).values()].some((path) => path === folder || path.startsWith(`${folder}${sep}`))
@@ -77,6 +96,8 @@ export function createShell(
     forbidden = undefined as string | undefined,
     /** Kills what a command leaves running, such as a server, when it ends. */
     stopLeftovers = false,
+    /** Asks before a command downloads a program the project does not have and runs it. */
+    askDownloads = false,
   } = {},
 ): Shell {
   /** What was approved for the whole run. It is kept in memory only. */
@@ -84,7 +105,7 @@ export function createShell(
 
   return {
     async run(command, { remember, live, signal } = {}) {
-      const judged = judgeCommand(command)
+      const judged = judgeCommand(command, askDownloads ? installedIn(root, command) : undefined)
       const real = forbidden !== undefined && names(root, command, forbidden)
       const { action, reason } = real ? { action: 'block', reason: 'it names the real project: work only in this copy' } : judged
       if (action === 'block') {

@@ -55,6 +55,7 @@ xsidian "add a budgets screen"   # sizes it, asks or explores if needed, then do
 xsidian "where is the session checked?"   # answers it
 xsidian resume                   # continues the large change of this branch
 xsidian doctor                   # checks Git, the configuration and the visible files; calls no model
+xsidian add npm:<package>        # installs the skills of a Pi package, see Packages
 ```
 
 Add `.xsidian/` to your project's `.gitignore`, then run xsidian from that project. A request goes in quotes and has at least two words. `--model`, `--region` and `--profile` are optional.
@@ -63,7 +64,7 @@ xsidian writes to you in the language of your request: answers, questions, explo
 
 Every run prints the tokens, model turns and time of each step, the route and why it was taken. With the default model it also estimates the cost in dollars, from the AWS price per million tokens; with another model it shows tokens only. Questions are asked in the terminal; without one, xsidian says what is missing and stops.
 
-The request, your answers, the file names, the start of `AGENTS.md` (or else `CLAUDE.md` or `README.md`) and the content the agents read are sent to Amazon Bedrock and spend tokens from your account. When the code needs a closer look, one explorer runs per focus, up to 3 in parallel, and what they found is saved in `.xsidian/tasks/<id>/findings.json`; a cited file that does not exist is marked. The terminal shows only the start of each summary.
+The request, your answers, the file names, the start of `AGENTS.md` (or else `CLAUDE.md` or `README.md`), the names and descriptions of your installed skills and the content the agents read are sent to Amazon Bedrock and spend tokens from your account. When the code needs a closer look, one explorer runs per focus, up to 3 in parallel, and what they found is saved in `.xsidian/tasks/<id>/findings.json`; a cited file that does not exist is marked. The terminal shows only the start of each summary.
 
 To keep the cost down:
 
@@ -133,6 +134,7 @@ The code decides, from the text of the whole line: what follows `&&`, `;` or `|`
 |---|---|
 | Blocked | A recursive delete of `/`, the home folder or what is in it, `.` or `..`; `chmod -R 777`; `chown -R`; a Git command that changes the repository (`add`, `commit`, `push`, `reset`, `checkout`, `stash`, `rebase`, creating or deleting a branch...); showing, copying, sending, writing or deleting a file that may hold secrets (`cat .env`, `curl -d @.env`) |
 | Asks | Any other recursive delete, `find -delete`; SQL that deletes data, given to `psql`, `mysql`, `mariadb` or `sqlite3`; `npm`, `pnpm`, `yarn` or `bun publish`; `git -c`, `fetch`, `config` and any Git command not known to only read |
+| Asks, with skills installed | A program that is downloaded and run: `npx` or `bunx` with `-y`, with a version or for a program the project does not have; the same with `npm exec` and `bun x`; `pnpm dlx`, `yarn dlx`, `pnpx`, `uvx`, `pipx run`, `npm create`; `curl` or `wget` piped into a shell or an interpreter |
 | Runs | Everything else, reading Git commands included |
 
 A file of secrets can be used without being shown: `docker compose --env-file .env up` and `. ./.env` run.
@@ -220,6 +222,24 @@ When no task is left, a feature with a risk, in its header or on a task, is revi
 
 It needs a clean tree. A review not made, because you stopped or it failed, is made by the next `resume`, on the branch the document names; `resume <feature>` also takes one by name.
 
+## Packages (beta)
+
+[Pi packages](https://pi.dev/packages) can bring skills: guides for one kind of work, such as a way of writing code or what to do about web forms. xsidian installs them and uses them.
+
+```bash
+xsidian add npm:@dietrichgebert/ponytail   # or npm:name@version
+xsidian packages                           # what is installed, and what each skill is for
+xsidian remove @dietrichgebert/ponytail
+```
+
+- They are yours, not the project's: they are kept in `~/.xsidian/packages/`, so every project gets them and cloning a repository brings none. Neither Pi nor npm is needed.
+- The planner and the worker are told the name and the description of each skill, and read one, or one of its documents, when it fits. The screen shows it as `· read_skill ponytail`. The model decides: in the only trial so far it did not read a skill that fitted. The other agents, the reviewer included, do not get them.
+- **Only documents are saved** (`.md`, `.txt`, `.json`, `.yaml`). No code of a package reaches your disk and no script of it runs. The download is checked against the hash npm announces.
+- Not used yet: extensions, prompts and themes. A skill that depends on them, or on scripts of its own, will not work as written. A package with no skills is not installed.
+- A skill is text from a third party that a model reads and may follow. It grants no permission, but it can steer what the worker writes and runs: read a package before you add it. With skills installed, [downloading a program and running it asks first](#commands).
+- The list of skills goes on every turn of those two agents, so it costs tokens. It has at most 8,000 characters, and `packages` says what was left out.
+- Without packages, xsidian works and costs the same as before.
+
 ## Configuration
 
 `xsidian.config.json`, at the root of your project, is optional. So is every field. Unknown fields are rejected.
@@ -263,6 +283,7 @@ A terminal option wins over this file, which wins over the default. Never put cr
 - Files that may hold secrets (`.env*`, private keys, `.npmrc`, credential files) are never listed, searched or read, even when tracked. The rule goes by file name: it does not detect a secret written inside a source file.
 - **The code the agents read is sent to Amazon Bedrock.** Do not use xsidian on repositories where that is not allowed.
 - A change edits files without asking, only on a clean Git tree. It cannot write outside the project, through links, in `.git/`, or in files that are sensitive, excluded, ignored by Git or `xsidian.config.json`.
+- **The skills of your packages are text a model reads in every project.** Only what you `add` is used, and only its documents. See [Packages](#packages-beta).
 - **Most commands run without asking**, with your permissions, and can do anything you can, including reading your credentials or writing outside the project. Only what is listed in [Commands](#commands) asks or is blocked. The worker can edit the scripts and tests a check runs, and they run what was edited.
 - **The `verify` and `format` commands of a project run as soon as you ask for a change.** Do not use xsidian on a repository you do not trust.
 - A review of a risky change runs the project's code and commands the model writes, in a copy that is [not a sandbox](#the-copy-where-a-review-runs-things).
@@ -279,6 +300,7 @@ A terminal option wins over this file, which wins over the default. Never put cr
 - [x] **Phase 6:** large work: task document, commits and `resume`. Tried on a real project; gentle-shell can resume the document too.
 - [x] **Phase 7:** a separate verifier for high-risk changes. It caught a permission check removed on purpose, with the tests passing.
 - [x] **Probes:** the verifier runs its own cases in a temporary copy, and the project keeps its tests. In its trial, a review of a large feature used 19 of its 20 turns.
+- [ ] **Packages (beta):** the skills of Pi packages. Tried once with the model, which did not read the skill it was offered. The code of packages is a later step.
 
 Details in [PLAN-CLI.md](PLAN-CLI.md).
 

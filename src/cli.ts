@@ -1,19 +1,21 @@
 #!/usr/bin/env bun
 import { homedir } from 'node:os'
 import { parseArgs } from 'node:util'
-import { parseCommand } from './adapters/arguments.ts'
+import { parseCommand, type Command } from './adapters/arguments.ts'
 import { loadConfig, resolveModel, type Config, type ModelFlags } from './adapters/config.ts'
 import { GitHistory } from './adapters/git-history.ts'
 import { GitProject } from './adapters/git-project.ts'
 import { GitWorkspace } from './adapters/git-workspace.ts'
 import { createOpenFiles } from './adapters/open-files.ts'
+import { installPackage, listPackages, removePackage } from './adapters/packages.ts'
 import { createMeter, estimateCost } from './adapters/pricing.ts'
-import { clean, cleanLines, formatBaseline, formatCall, formatChange, formatCommit, formatContext, formatError, formatFinal, formatHeader, formatLarge, formatReply, formatReport, formatStep, formatTask, formatTokens, outputTail, visible } from './adapters/report.ts'
+import { clean, cleanLines, formatBaseline, formatCall, formatChange, formatCommit, formatContext, formatError, formatFinal, formatHeader, formatInstalled, formatLarge, formatOffered, formatPackages, formatReply, formatReport, formatStep, formatTask, formatTokens, outputTail, visible } from './adapters/report.ts'
 import { openProbe } from './adapters/probe.ts'
 import { createStrandsConversation, createStrandsRunner, logWarningsTo } from './adapters/strands/agent.ts'
 import { createCodingTools } from './adapters/strands/coding-tools/index.ts'
 import { createTodoList } from './adapters/strands/coding-tools/todo.ts'
 import { createShell } from './adapters/shell.ts'
+import { offered } from './adapters/skills.ts'
 import { TaskDocuments } from './adapters/task-documents.ts'
 import { saveFindings } from './adapters/task-store.ts'
 import { consoleFront, createApprove, createAsk, createBlocked, createConfirm, createCorrect, createLeftovers, createNewCommand, createNext, createOffer, createPlanOffer, createQuestions, createRetry, createReview, type Front } from './adapters/terminal.ts'
@@ -33,6 +35,9 @@ Usage:
   xsidian [--model <id>] [--region <region>] [--profile <profile>]
   xsidian "<request>" [--model <id>] [--region <region>] [--profile <profile>]
   xsidian resume [feature] [--model <id>] [--region <region>] [--profile <profile>]
+  xsidian add npm:<package>[@version]
+  xsidian packages
+  xsidian remove <package>
   xsidian doctor
   xsidian --version
 
@@ -63,6 +68,10 @@ task left uncommitted. Between tasks and on resume you can change something: the
 plan is rewritten and only the tasks it affects are done again. resume <feature>
 also takes a change to a finished feature, on its branch. xsidian never pushes.
 What it explored is saved in .xsidian/.
+add installs the skills of a Pi package (pi.dev/packages) for all your projects,
+in ~/.xsidian/packages: guides the planner and the worker read when one fits. No
+code of a package is saved or run. With skills installed, a command that would
+download a program and run it asks first.
 It sends data to your AWS account and spends its tokens.`
 
 const loadExclusions = async (root: string) => (await loadConfig(root)).config.exclude
@@ -83,18 +92,41 @@ async function doctor({ print }: Front): Promise<boolean> {
 
 const isInteractive = () => Boolean(process.stdin.isTTY && process.stdout.isTTY)
 
+/** What the installed packages give an agent. */
+async function installedSkills() {
+  const { packages, broken } = await listPackages(homedir())
+  return { skills: offered(packages.flatMap((one) => one.skills)).offered, broken }
+}
+
 /** What a run that may write is made of. */
 async function openRun(flags: ModelFlags, { print, prompts, interactive }: Front) {
   const project = await openProject()
   const { config } = await loadConfig(project.root)
   const workspace = new GitWorkspace(project.root, loadExclusions)
+  const { skills, broken } = await installedSkills()
+  if (skills.length > 0 || broken.length > 0) print(formatOffered(skills, broken))
   const shell = createShell(project.root, createApprove(project.root, interactive, prompts), {
+    askDownloads: skills.length > 0,
     onRun: (command) => print(`\nRunning: ${visible(command)}`),
     onBlocked: (command, reason) => print(`\nBlocked, not run (${reason}): ${visible(command)}`),
   })
   const runner = (phase: keyof Config['models']) => createStrandsRunner(resolveModel(config, flags, phase), project)
-  const worker = createStrandsRunner(resolveModel(config, flags, 'work'), project, undefined, { workspace, shell }, (call) =>
-    print(formatCall(call)),
+  // The planner and the worker may read skills. The reviewer may not, so no package has a say in its judgment.
+  const planner = createStrandsRunner(
+    resolveModel(config, flags, 'plan'),
+    project,
+    undefined,
+    undefined,
+    (call) => call.name === 'read_skill' && print(formatCall(call)),
+    skills,
+  )
+  const worker = createStrandsRunner(
+    resolveModel(config, flags, 'work'),
+    project,
+    undefined,
+    { workspace, shell },
+    (call) => print(formatCall(call)),
+    skills,
   )
   const reviewer = (read: Project, shell?: Shell) =>
     createStrandsRunner(resolveModel(config, flags, 'verify'), read, undefined, shell && { shell }, (call) => print(formatCall(call)))
@@ -123,7 +155,7 @@ async function openRun(flags: ModelFlags, { print, prompts, interactive }: Front
 
   const large = {
     project,
-    planner: runner('plan'),
+    planner,
     worker,
     workspace,
     shell,
@@ -202,6 +234,13 @@ async function resume(feature: string | undefined, flags: ModelFlags, front: Fro
   front.print(`\n${formatLarge(result, signal !== undefined)}`)
   front.print(`\nTokens:   ${formatTokens(result.tokens, meter.total())}`)
   return result
+}
+
+/** The commands about packages. They need no project and call no model. */
+async function packagesCommand(command: Extract<Command, { name: 'add' | 'packages' | 'remove' }>, { print }: Front) {
+  if (command.name === 'add') print(formatInstalled(await installPackage(homedir(), command.source)))
+  else if (command.name === 'remove') print(`Removed ${await removePackage(homedir(), command.source)}`)
+  else print(formatPackages(await listPackages(homedir())))
 }
 
 /** The agent that converses on the screen, with its tools. It lasts as long as the screen. */
@@ -318,6 +357,7 @@ async function main() {
   // Without a terminal there is no screen to open.
   if (values.help || (command.name === 'screen' && !isInteractive())) return console.log(HELP)
   if (command.name === 'screen') return screen(values)
+  if (command.name === 'add' || command.name === 'packages' || command.name === 'remove') return packagesCommand(command, consoleFront())
   if (command.name !== 'unknown') {
     const front = consoleFront()
     const ok =
