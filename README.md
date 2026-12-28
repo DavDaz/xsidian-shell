@@ -55,7 +55,7 @@ xsidian-shell "add a budgets screen"            # sizes it, asks or explores if 
 xsidian-shell "where is the session checked?"   # answers it
 xsidian-shell resume                            # continues the large change of this branch
 xsidian-shell doctor                            # checks Git, the configuration and the visible files; calls no model
-xsidian-shell add npm:<package>                 # installs the skills of a Pi package, see Packages
+xsidian-shell add npm:<package>                 # installs a Pi package: skills and extensions, see Packages
 ```
 
 Add `.xsidian-shell/` to your project's `.gitignore`, then run xsidian-shell from that project. A request goes in quotes and has at least two words. `--model`, `--region` and `--profile` are optional.

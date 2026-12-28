@@ -982,7 +982,7 @@ Saving a conversation, parallel writers, an HTML canvas for screens, a terminal 
 - **Base:** strict TypeScript and Bun 1.4.5 or later. `@strands-agents/sdk` 1.29.0 pinned, **without the harness**: most of what it adds would have to be turned off, and its dependencies complicate the executable.
 - **Provider:** AWS Bedrock with `BedrockModel` and an AWS profile. Default model: `global.amazon.ergo-1.0`.
 - **Validation:** Zod 4.
-- **Terminal:** simple questions with `@clack/prompts` on the command line; `@earendil-works/pi-tui` 1.11.0 for the screen.
+- **Terminal:** simple questions with `@clack/prompts` on the command line; `@earendil-works/pi-tui` 1.12.0 for the screen.
 - **Tests:** `bun test`, with fake runners and a scripted Strands model. Tests spend no tokens.
 - **Distribution:** executable built with `bun build --compile`. The target machine needs Git, but neither Node nor Bun.
 
@@ -1006,8 +1006,8 @@ src/
     phases/           one function per step: triage, explore, plan, work, verify, final
   adapters/           everything that touches the outside world
     strands/          agent.ts, session.ts, window.ts, tools.ts
-    pi/               on Pi, the conversation when there are extensions and the agents of their models: session.ts, conversation.ts, runner.ts, tools.ts, ui.ts
       coding-tools/   the tools of the screen's agent
+    pi/               on Pi, the conversation when there are extensions and the agents of their models: session.ts, conversation.ts, runner.ts, tools.ts, ui.ts
     open-files.ts     what that agent reads: everything but secrets
     edit-match.ts     how its edits find their text
     git-project.ts    GitProject class: Git, disk and safety
