@@ -119,7 +119,7 @@ function asked({ question, options }: Question): string {
   return options.length > 0 ? `${clean(question)} (${options.map(clean).join(' / ')})` : clean(question)
 }
 
-function risk({ risks }: Triage): string {
+function risk({ risks }: Pick<Triage, 'risks'>): string {
   return `Risk: ${risks.map(({ item, reason }) => `item ${item} (${clean(reason)})`).join(', ') || 'none'}`
 }
 
@@ -225,7 +225,7 @@ function worked(work: Outcome, decided: string[] = []): string[] {
 }
 
 /** What the agent of the screen answered, and how what it changed was checked. */
-export function formatReply(reply: Outcome): string {
+export function formatReply(reply: Outcome & Partial<Pick<Triage, 'risks'>>): string {
   const stopped = reply.error === 'Stopped.'
   if (reply.files.length === 0) return [cleanLines(reply.summary), reply.error && clean(reply.error)].filter(Boolean).join('\n\n')
 
@@ -235,7 +235,9 @@ export function formatReply(reply: Outcome): string {
     parts.splice(parts.length - (reply.diff ? 2 : 1), 1, 'Stopped. Review any change before keeping it.')
   }
   const committable = reply.status === 'verified' || reply.status === 'unverified'
-  return [...parts, ...(committable ? ['/commit commits it.'] : [])].join('\n\n')
+  // As a change of the command line ends, so one that nothing reviewed is seen.
+  const named = reply.risks ? [risk({ risks: reply.risks })] : []
+  return [...parts, ...named, ...(committable ? ['/commit commits it.'] : [])].join('\n\n')
 }
 
 const thousands = (tokens: number) => `${Math.floor(tokens / 1000).toLocaleString('en-US')}k`

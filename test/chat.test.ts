@@ -189,6 +189,35 @@ test('a change with a risk is reviewed against what the person wrote', async () 
   expect(steps).toEqual(['chat', 'chat', 'verify'])
 })
 
+test('says which risks the agent named for its change', async () => {
+  const { say } = await setup({ turns: [changing('a.ts', '2\n', risk), changing('b.ts', '2\n')] })
+
+  expect((await say('only the owner may read them')).risks).toEqual(risk.risks)
+  expect((await say('and b')).risks).toEqual([])
+})
+
+test('a fix of a failed check does not take away a risk already named', async () => {
+  const { say } = await setup({ turns: [changing('a.ts', '2\n', risk), changing('a.ts', '3\n')], verify: ['grep -q "[13]" a.ts'] })
+
+  expect((await say('change it')).risks).toEqual(risk.risks)
+})
+
+test('an agent that did not answer named no risk, not even none', async () => {
+  const { say } = await setup({
+    turns: [
+      (root) => {
+        write(root, 'a.ts', '2\n')
+        throw new AgentError('limitTurns', FAKE_TOKENS)
+      },
+    ],
+  })
+
+  const outcome = await say('change it')
+
+  expect(outcome.files).toEqual(['a.ts'])
+  expect(outcome.risks).toBeUndefined()
+})
+
 test('the answers to its questions reach the reviewer too', async () => {
   const { chat, say, reviews } = await setup({ turns: [changing('a.ts', '2\n', risk)] })
 

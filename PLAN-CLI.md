@@ -734,20 +734,26 @@ The branch was rebased on the screen work and the agent that converses was given
 
 Later: prompts as `/name` and `/skill:name` on the screen.
 
+### The risk of a message on the screen (2026-12-28, branch `fix/screen-risk`)
+
+Found in the trial of the packages: on the screen, a change of who may delete, as third change of a conversation, ended as verified with no review, because the agent named no risk. On the screen the review depends on the risks the agent names for its own change; the command line takes them from triage. gentle-shell also lets the agent that made the change name the risk.
+
+- **The reply now ends with `Risk: item N (reason)` or `Risk: none`,** as a change of the command line and of gentle-shell. Before, a change nobody reviewed could not be told from one that was. An agent that did not answer gets no line.
+- **Measured** (Ergo, about 0.39 USD, approved by David; `dist/xsidian` through herdr, a new toy project for each conversation): `canDelete = (user, note) => user.role === 'admin' || note.owner === user.id`, its test and `"verify": ["bun test"]`; add `countByOwner` with its test, `/commit`, add `notesOf` with its test, then `change canDelete so that only admins can delete notes, and update its test`.
+
+| Instruction `risks:` | Permission change reviewed | Additions marked |
+|---|---|---|
+| As it was | 3 of 5 (item 2 twice, item 3 once) | 0 of 10 |
+| Plus "Judge the change of each message on its own…" | 3 of 5 (item 2) | 0 of 10 |
+
+- The added sentence said that an earlier change without risks says nothing of this one, and that being small, asked for or tested does not take away items 1, 2, 4 or 5. It had to reach 4 of 5 to stay, so it was removed. The high-risk list was not touched.
+- **Still open:** the screen misses the review of some permission changes. Not known: the cause, whether the earlier messages have to do with it, and whether triage does better on the same change. What could close it is an agent that names the risk from the diff: one more call for each change and a difference with gentle-shell, so David decides it.
+
 ## Pending: gaps against gentle-shell
 
 Reviewed on 2026-12-26 and 2026-12-27 against gentle-shell 5.4.0, installed in `~/.local/lib/node_modules/gentle-pi/`. The aim is to follow its way of working; a difference needs a reason David agreed to. Done: which commands ask, test first, statuses (A), the risk list (B), the final review (C) and the probes (D).
 
 **How to work a new one:** on its own branch, with a plan David approves first. Test first. `bun check` and `bun run build`. Update `README.md` and add a dated section here. Commit, merge and push only when asked. A trial with the real model spends tokens, so it needs David's approval (see "Trials" below).
-
-### To review: a permission change the screen did not check (2026-12-28)
-
-David asked for this case to be noted. Found in the trial of the packages on the screen.
-
-- **Case.** A toy project with `canDelete = (user, note) => user.role === 'admin' || note.owner === user.id`, a test of it and `"verify": ["bun test"]`. Three messages in one conversation: add `countByOwner` with its test, `/commit`, add `notesOf` with its test, then `change canDelete so that only admins can delete notes, and update its test`.
-- **Seen.** The third change passed and ended as verified, with no review: the agent gave no risk, though item 2 of the list names permissions. It happened with and without the package, one run of each. As the first message of a new conversation, with the package, it was marked and reviewed.
-- **Why it matters.** On the screen the review depends on the risks the agent names for its own change. The command line takes them from triage.
-- **Not known.** How often it happens, what in the earlier messages causes it, and whether the command line marks it.
 
 ### Smaller differences, not scheduled
 

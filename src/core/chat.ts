@@ -10,7 +10,7 @@ import type { Answer } from './phases/triage.ts'
 import { differences, snapshot } from './phases/verify.ts'
 import { problems, work, type Author, type Outcome, type WorkDependencies } from './phases/work.ts'
 import type { History, Project, Shell, Workspace } from './project.ts'
-import { ChatTurn, DOUBTFUL_RISK, HIGH_RISKS, REPLY_LANGUAGE } from './schemas.ts'
+import { ChatTurn, DOUBTFUL_RISK, HIGH_RISKS, REPLY_LANGUAGE, type Triage } from './schemas.ts'
 import { stoppableShell, stoppableVerifier } from './stoppable.ts'
 
 /** What the reviewer is given of the messages of the person, the newest ones. */
@@ -204,7 +204,7 @@ export function createChat({ conversation, project, workspace, history, tasks }:
     message: string,
     run: ChatRun,
     signal: AbortSignal = new AbortController().signal,
-  ): Promise<Outcome & { tokens: Tokens; large?: LargeResult; left?: true }> {
+  ): Promise<Outcome & { tokens: Tokens; risks?: Triage['risks']; large?: LargeResult; left?: true }> {
     await uncommitted()
     said.push(message)
     wanted.push(message)
@@ -217,6 +217,8 @@ export function createChat({ conversation, project, workspace, history, tasks }:
 
     /** Set when the agent finds the task large. */
     let found: ChatTurn['large']
+    /** The risks the agent named for what it changed. Undefined until it answers. */
+    let named: Triage['risks'] | undefined
     const worker: AgentRunner = {
       async run(request) {
         const response = await conversation.run(request)
@@ -228,24 +230,26 @@ export function createChat({ conversation, project, workspace, history, tasks }:
     const author: Author = {
       instructions: [instructions(maxTurns, Boolean(format)), context].filter(Boolean).join('\n\n'),
       schema: ChatTurn,
-      review: ({ risks = [] }) =>
-        risks.length === 0 && !blocked
-          ? undefined
-          : {
-              context,
-              asked: quoted(said),
-              requirements: [
-                // Shown to the person, so what the reviewer is to do with it is said in `asked`.
-                { id: 'R1', text: message },
-                ...(blocked ? [{ id: 'R2', text: `An earlier review blocked a change. None of this happens any more:\n${blocked.problems}` }] : []),
-              ],
-              risks: risks.map(({ item, reason }) => `item ${item} (${reason})`).join(', ') || 'what an earlier review blocked',
-            },
+      review: ({ risks = [] }) => {
+        named = risks
+        if (risks.length === 0 && !blocked) return undefined
+        return {
+          context,
+          asked: quoted(said),
+          requirements: [
+            // Shown to the person, so what the reviewer is to do with it is said in `asked`.
+            { id: 'R1', text: message },
+            ...(blocked ? [{ id: 'R2', text: `An earlier review blocked a change. None of this happens any more:\n${blocked.problems}` }] : []),
+          ],
+          risks: risks.map(({ item, reason }) => `item ${item} (${reason})`).join(', ') || 'what an earlier review blocked',
+        }
+      },
     }
 
     /** Has the agent work on `prompt`, and notes what it changed. */
-    async function send(prompt: string): Promise<Outcome & { tokens: Tokens }> {
+    async function send(prompt: string): Promise<Outcome & { tokens: Tokens; risks?: Triage['risks'] }> {
       const open = tasks()
+      named = undefined
       const { tokens, ...outcome } = await work(
         {
           project,
@@ -281,7 +285,7 @@ export function createChat({ conversation, project, workspace, history, tasks }:
         blocked = { files: new Set([...(blocked?.files ?? []), ...outcome.files]), problems: problems(outcome.review) }
       } else if (outcome.review?.status === 'approved') blocked = undefined
 
-      return { ...outcome, tokens }
+      return { ...outcome, tokens, ...(named ? { risks: named } : {}) }
     }
 
     const told = note

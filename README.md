@@ -96,7 +96,7 @@ To keep the cost down:
 
 After a plan, or `/resume`, the agent is told what was done and reads the files again.
 
-**What happens after a message that changed files.** The `verify` commands run, or the ones it proposes. When one fails it goes back to the agent **without asking**, 3 attempts in all. When the change carries a [high risk](#review-of-risky-changes), a separate agent reviews it, reading what you wrote and not what the agent says it did; if it blocks the change, you are asked whether to spend a correction.
+**What happens after a message that changed files.** The `verify` commands run, or the ones it proposes. When one fails it goes back to the agent **without asking**, 3 attempts in all. The reply ends with the risk the agent named for the change, `Risk: none` when it saw none, so you know whether it is reviewed. When the change carries a [high risk](#review-of-risky-changes), a separate agent reviews it, reading what you wrote and not what the agent says it did; if it blocks the change, you are asked whether to spend a correction.
 
 - With `verify` set, its commands also run before your first message, and again when the files changed in between. One that already fails is not tried again.
 - You can converse on a tree with uncommitted changes: each message is judged by what it changed. The review compares with the last commit.

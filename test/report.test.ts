@@ -554,6 +554,20 @@ test('an answer that changed files shows how it was checked, and how to commit i
   expect(text).toEndWith('/commit commits it.')
 })
 
+const changedReply = { ...reply, status: 'verified' as const, summary: 'Done.', files: ['a.ts'], diff: '+2' }
+
+test('a change shows its risk before how to commit it, so one not reviewed is seen', () => {
+  const risks = [{ item: 2, reason: 'permissions\u001b[2J' }]
+
+  expect(formatReply({ ...changedReply, risks })).toEndWith('Risk: item 2 (permissions[2J)\n\n/commit commits it.')
+  expect(formatReply({ ...changedReply, risks: [] })).toEndWith('Risk: none\n\n/commit commits it.')
+})
+
+test('no risk is shown for an answer that changed nothing, or when the agent named none', () => {
+  expect(formatReply({ ...reply, risks: [] })).not.toContain('Risk:')
+  expect(formatReply(changedReply)).not.toContain('Risk:')
+})
+
 test('a stopped message says so', () => {
   expect(formatReply({ ...reply, status: 'incomplete', summary: '', error: 'Stopped.' })).toBe('Stopped.')
   const changed = formatReply({ ...reply, status: 'incomplete', summary: '', error: 'Stopped.', files: ['a.ts'] })
