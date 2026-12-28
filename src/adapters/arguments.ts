@@ -29,12 +29,18 @@ export type Input =
   | { name: 'help' }
   | { name: 'exit' }
   | { name: 'doctor' }
+  | { name: 'new' }
+  | { name: 'commit' }
+  | { name: 'compact'; focus?: string }
   | { name: 'resume'; feature?: string }
   | { name: 'request'; request: string }
   /** A command there is not. */
   | { name: 'unknown'; input: string }
-  /** One word, which is not sent: as on the command line, it is more likely a mistyped command. */
+  /** One word, which may be a command written without its slash. */
   | { name: 'short'; input: string }
+
+/** The commands of the screen, without their slash. */
+export const SCREEN_COMMANDS = ['help', 'exit', 'doctor', 'new', 'commit', 'compact', 'resume'] as const
 
 /** A slash and letters alone. A path, such as /api/users, is part of a request. */
 const SLASH_COMMAND = /^\/[a-z]*(?=\s|$)/i
@@ -49,6 +55,7 @@ export function parseInput(message: string): Input {
   const name = command.slice(1).toLowerCase()
   const rest = text.slice(command.length).split(/\s+/).filter(Boolean)
   if (name === 'resume' && rest.length <= 1) return { name, ...(rest[0] ? { feature: rest[0] } : {}) }
-  if (rest.length === 0 && (name === 'help' || name === 'exit' || name === 'doctor')) return { name }
+  if (name === 'compact') return { name, ...(rest.length > 0 ? { focus: text.slice(command.length).trim() } : {}) }
+  if (rest.length === 0 && (name === 'help' || name === 'exit' || name === 'doctor' || name === 'new' || name === 'commit')) return { name }
   return { name: 'unknown', input: text }
 }

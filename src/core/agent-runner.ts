@@ -18,6 +18,8 @@ export interface AgentRequest<T extends z.ZodType> {
   given?: string[]
   /** Files that did not fit in the prompt. They can be read for as many turns again after `writeBy`. */
   unread?: string[]
+  /** Stops the run, and the tool that is running. It then fails. */
+  signal?: AbortSignal
 }
 
 export interface Tokens {
@@ -93,12 +95,12 @@ export interface ContextUse {
 
 /**
  * An AgentRunner that remembers: each run goes on from the ones before it. Its tools and its limits of reading are its
- * own, so of a request it takes the instructions, the prompt, the schema and the turns.
+ * own, so of a request it takes the instructions, the prompt, the schema, the turns and the signal.
  */
 export interface Conversation extends AgentRunner {
   context(): ContextUse
-  /** Summarizes the older messages now. What it spent, or undefined when none is old enough. */
-  compact(): Promise<Tokens | undefined>
+  /** Summarizes the older messages now, minding `focus`. What it spent, or undefined when none is old enough. */
+  compact(focus?: string): Promise<Tokens | undefined>
   /** Forgets everything. */
   reset(): void
 }

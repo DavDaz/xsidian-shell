@@ -74,6 +74,15 @@ export const Work = z.object({
 
 export type Work = z.infer<typeof Work>
 
+/** What the agent of the screen says of each message. */
+export const ChatTurn = Work.extend({
+  done: z.boolean().describe('false: you could not finish what the person asked'),
+  summary: z.string().describe('Your answer to the person'),
+  risks: Triage.shape.risks.describe('High-risk items that apply to what you changed for this message'),
+})
+
+export type ChatTurn = z.infer<typeof ChatTurn>
+
 /** What the planner says of one task. */
 const PlannedTask = z.object({
   title: z.string().min(1).describe('What this task does'),

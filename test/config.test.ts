@@ -13,14 +13,14 @@ test('uses defaults when there is no file', async () => {
 
   expect(path).toBeUndefined()
   expect(config.models.explore).toBe(DEFAULT_MODEL)
-  expect(config.limits).toEqual({ triageTurns: 4, exploreTurns: 15, planTurns: 8, workTurns: 40, verifyTurns: 12, probeTurns: 20 })
+  expect(config.limits).toEqual({ triageTurns: 4, exploreTurns: 15, planTurns: 8, workTurns: 40, verifyTurns: 12, probeTurns: 20, chatTurns: 100 })
   expect(config.verify).toEqual([])
 })
 
 test('fills what a partial file leaves out', async () => {
   const { config } = await loadConfig(directoryWith('{"models":{"triage":"small"},"limits":{"workTurns":5}}'))
 
-  expect(config.models).toEqual({ triage: 'small', explore: DEFAULT_MODEL, plan: DEFAULT_MODEL, work: DEFAULT_MODEL, verify: DEFAULT_MODEL })
+  expect(config.models).toEqual({ triage: 'small', explore: DEFAULT_MODEL, plan: DEFAULT_MODEL, work: DEFAULT_MODEL, verify: DEFAULT_MODEL, chat: DEFAULT_MODEL })
   expect(config.limits.workTurns).toBe(5)
   expect(config.limits.exploreTurns).toBe(15)
 })

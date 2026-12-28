@@ -107,3 +107,18 @@ describe('ask_user_question', () => {
     expect(asked).toEqual([])
   })
 })
+
+test('says when the list changes, and which tasks are still open', async () => {
+  const shown: string[] = []
+  const list = createTodoList((text) => shown.push(text))
+  const call = async (input: object) => (await list.tool.invoke(input as never)) as string
+
+  await call({ action: 'write', tasks: [{ title: 'Read', status: 'done' }, { title: 'Write' }] })
+  await call({ action: 'list' })
+
+  expect(shown).toEqual(['[done] #1 Read\n[pending] #2 Write'])
+  expect(list.open()).toBe('[pending] #2 Write')
+  await call({ action: 'clear' })
+  expect(shown.at(-1)).toBe('No tasks.')
+  expect(list.open()).toBe('')
+})

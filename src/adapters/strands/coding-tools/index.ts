@@ -8,17 +8,19 @@ import { createAskTool, type Ask } from './ask.ts'
 import { createBashTool } from './bash.ts'
 import { createEditingTools } from './editing.ts'
 import { createReadingTools } from './reading.ts'
-import { createTodoList } from './todo.ts'
+import type { TodoList } from './todo.ts'
 
 export interface CodingDependencies {
   files: OpenFiles
   workspace: Workspace
   shell: Shell
   ask: Ask
+  /** Outside, so the screen can show it and send what is open with each message. */
+  todo: TodoList
 }
 
-/** A new set each time, with an empty task list. The writing tools and `bash` say in `actions` what they did. */
-export function createCodingTools({ files, workspace, shell, ask }: CodingDependencies, actions: Actions): InvokableTool<never, unknown>[] {
+/** The writing tools and `bash` say in `actions` what they did. */
+export function createCodingTools({ files, workspace, shell, ask, todo }: CodingDependencies, actions: Actions): InvokableTool<never, unknown>[] {
   const [read, grep, find, ls] = createReadingTools(files)
   return [
     read!,
@@ -27,7 +29,7 @@ export function createCodingTools({ files, workspace, shell, ask }: CodingDepend
     grep!,
     find!,
     ls!,
-    createTodoList().tool as InvokableTool<never, string>,
+    todo.tool as InvokableTool<never, string>,
     createAskTool(ask),
   ]
 }

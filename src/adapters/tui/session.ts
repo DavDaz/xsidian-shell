@@ -1,35 +1,58 @@
 // The loop of the screen: read a message, do what it asks, show what came of it, and again.
-import { parseInput, type Input } from '../arguments.ts'
+import { parseInput, SCREEN_COMMANDS, type Input } from '../arguments.ts'
 import { formatError } from '../report.ts'
 import type { Screen } from './screen.ts'
 
 /** What a message can set off. Each one shows its own result. */
 export interface Actions {
-  request(text: string): Promise<unknown>
+  /** A message of the conversation. */
+  say(text: string): Promise<unknown>
+  /** Commits what the conversation changed. */
+  commit(): Promise<unknown>
+  /** Summarizes the older messages, minding `focus`. */
+  compact(focus: string | undefined): Promise<unknown>
+  /** Forgets the conversation. */
+  reset(): void
   resume(feature: string | undefined): Promise<unknown>
   doctor(): Promise<unknown>
 }
 
 const HELP = `
-/help            shows this
-/doctor          checks Git, the configuration and the visible files; calls no model
-/resume [name]   continues the large change of this branch, or changes it
-/exit            leaves
+/help             shows this
+/new              forgets the conversation
+/compact [focus]  summarizes the older messages now, so each one sends less
+/commit           commits what xsidian changed
+/doctor           checks Git, the configuration and the visible files; calls no model
+/resume [name]    continues the large change of this branch, or changes it
+/exit             leaves
 
 Enter sends, Alt+Enter adds a line and the up arrow brings back an earlier message.
-Anything else is a request: it calls Bedrock and spends tokens. Each one is separate.
-Esc cancels a question. Ctrl-C clears the text, leaves when there is none, and quits while xsidian works.`
+Anything else is a message: it calls Bedrock and spends tokens. It is remembered until
+/new or leaving. Esc stops it, or cancels a question. Ctrl-C clears the text, leaves when
+there is none, and quits while xsidian works.`
+
+/** One word that names a command is more likely a forgotten slash than a message. */
+async function oneWord(word: string, print: Screen['print'], actions: Actions): Promise<void> {
+  const name = word.toLowerCase()
+  if ((SCREEN_COMMANDS as readonly string[]).includes(name)) print(`To run a command, write /${name}.`)
+  else await actions.say(word)
+}
 
 async function answer(input: Input, print: Screen['print'], actions: Actions): Promise<void> {
-  if (input.name === 'request') await actions.request(input.request)
-  else if (input.name === 'resume') await actions.resume(input.feature)
+  if (input.name === 'request') await actions.say(input.request)
+  else if (input.name === 'short') await oneWord(input.input, print, actions)
+  else if (input.name === 'commit') await actions.commit()
+  else if (input.name === 'compact') await actions.compact(input.focus)
+  else if (input.name === 'new') {
+    actions.reset()
+    print('The conversation is forgotten.')
+  } else if (input.name === 'resume') await actions.resume(input.feature)
   else if (input.name === 'doctor') await actions.doctor()
   else if (input.name === 'help') print(HELP)
-  else if (input.name === 'short') print('A request has at least two words. /help shows the commands.')
   else if (input.name === 'unknown') print(`Unknown command: ${input.input}. /help shows the commands.`)
 }
 
-/** Ends when the person leaves. A request that fails does not end it. */
+/** Ends when the person leaves. A message that fails does not end it. */
 export async function runSession({ read, print }: Pick<Screen, 'read' | 'print'>, actions: Actions): Promise<void> {
   for (;;) {
     const message = await read()

@@ -54,13 +54,14 @@ These never justify complexity ahead of need: the over-engineering limit above d
 - `src/core/` holds the rules. It may import only its own files and `zod`; everything else arrives as a parameter. `test/architecture.test.ts` enforces it, and also rejects the text `process.`, `Bun.` or `console.` anywhere in core, comments included.
 - `src/adapters/` touches the outside world: Git, disk, shell, terminal, Strands.
 - `src/cli.ts` only wires the adapters into core and sets the exit code.
-- `src/adapters/tui/` is the screen `xsidian` opens without a request. It asks through the same functions of `adapters/terminal.ts` as the command line: they receive a `Front` (printer and prompts). While the screen is open nothing may write to the console. Its tests press keys on `test/fake-terminal.ts`.
+- `src/adapters/tui/` is the screen `xsidian` opens without a request. Its messages are one conversation (`core/chat.ts`). It asks through the same functions of `adapters/terminal.ts` as the command line: they receive a `Front` (printer and prompts). While the screen is open nothing may write to the console. Its tests press keys on `test/fake-terminal.ts`.
 
 ### Flow
 
 - `core/flow.ts` loops: triage, then `route()` (`core/route.ts`, a pure function where the first rule that applies wins), then that step, until a route is final. Clarifying, exploring and asking happen at most once each, and triage runs again after each one.
 - `core/large.ts` plans, gets the document approved, then does one task and one commit at a time. `resume` enters here directly. When no task is left, a feature with a risk is reviewed whole (`phases/final.ts`).
-- Both writing routes go through `work()` in `core/phases/work.ts`: worker → format → checks → up to 3 attempts → review of risky changes (`phases/verify.ts`) → at most one correction, or after an approval the reviewer's tests added. A change there affects both routes.
+- A message of the screen does not go through the flow: `core/chat.ts` gives it to the agent that remembers, as the `author` of `work()`, and commits only on `/commit`.
+- Both writing routes and the screen go through `work()` in `core/phases/work.ts`: worker → format → checks → up to 3 attempts → review of risky changes (`phases/verify.ts`) → at most one correction, or after an approval the reviewer's tests added. A change there affects all three.
 - A reviewer works in a temporary copy (`adapters/scratch.ts`), so nothing it runs or writes is in the project.
 - Checks also run before the change (`phases/checks.ts`). One that already failed is marked `before`: it is not retried, and it keeps the change from being `verified`.
 

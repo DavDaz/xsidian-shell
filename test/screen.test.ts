@@ -286,3 +286,57 @@ test('closing gives the terminal back once', async () => {
 
   expect(terminal.stopped).toBe(true)
 })
+
+const SPACE = ' '
+
+test('several options are marked with space, and Enter sends them', async () => {
+  const { terminal, screen } = open()
+  const answer = screen.prompts.multiselect({ message: 'Which?', options: [{ value: 'a', label: 'A' }, { value: 'b', label: 'B' }, { value: 'c', label: 'C' }] })
+
+  await terminal.press(SPACE, DOWN, DOWN, SPACE, ENTER)
+
+  expect(await answer).toEqual(['a', 'c'])
+  expect(terminal.text()).toContain('> A, C')
+})
+
+test('Enter with none marked takes the one pointed at', async () => {
+  const { terminal, screen } = open()
+  const answer = screen.prompts.multiselect({ message: 'Which?', options: [{ value: 'a', label: 'A' }, { value: 'b', label: 'B' }] })
+
+  await terminal.press(DOWN, ENTER)
+
+  expect(await answer).toEqual(['b'])
+})
+
+test('Esc stops what can be stopped, and nothing else', async () => {
+  const { terminal, screen, interrupted } = open()
+  let signal: AbortSignal | undefined
+  let finish = () => {}
+  const running = screen.interruptible((given) => {
+    signal = given
+    return new Promise<string>((resolve) => (finish = () => resolve('done')))
+  })
+
+  await terminal.press()
+  expect(terminal.text()).toContain('Esc stops')
+  await terminal.press(ESC)
+  expect(signal?.aborted).toBe(true)
+
+  finish()
+  expect(await running).toBe('done')
+  expect(interrupted()).toBe(0)
+})
+
+test('Esc in a question cancels only the question', async () => {
+  const { terminal, screen } = open()
+  let signal: AbortSignal | undefined
+  const answer = await screen.interruptible(async (given) => {
+    signal = given
+    const asked = screen.prompts.select(colors)
+    await terminal.press(ESC)
+    return asked
+  })
+
+  expect(screen.prompts.isCancel(answer)).toBe(true)
+  expect(signal?.aborted).toBe(false)
+})

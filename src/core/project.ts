@@ -100,6 +100,9 @@ export interface Live {
 
 /** Runs shell commands in the project. A delicate one needs the person's approval, and a destructive one never runs. */
 export interface Shell {
-  /** `remember`: the person may approve every later run given the same text, until the program ends. */
-  run(command: string, options?: { remember?: string; live?: Live }): Promise<CommandResult>
+  /**
+   * `remember`: the person may approve every later run given the same text, until the program ends.
+   * `signal`: stops the command. A live one gives its own.
+   */
+  run(command: string, options?: { remember?: string; live?: Live; signal?: AbortSignal }): Promise<CommandResult>
 }

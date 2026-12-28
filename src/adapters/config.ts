@@ -13,7 +13,7 @@ const turns = (fallback: number) => z.number().int().positive().default(fallback
 // Strict objects: a typo or a pasted credential is reported instead of ignored.
 const Config = z.strictObject({
   aws: z.strictObject({ region: text.optional(), profile: text.optional() }).prefault({}),
-  models: z.strictObject({ triage: model, explore: model, plan: model, work: model, verify: model }).prefault({}),
+  models: z.strictObject({ triage: model, explore: model, plan: model, work: model, verify: model, chat: model }).prefault({}),
   verify: z.array(text).default([]),
   /** Run on the changed files before the checks. */
   format: text.optional(),
@@ -22,7 +22,16 @@ const Config = z.strictObject({
   /** A smaller window than the models have, in tokens. */
   contextWindow: z.number().int().positive().optional(),
   limits: z
-    .strictObject({ triageTurns: turns(4), exploreTurns: turns(15), planTurns: turns(8), workTurns: turns(40), verifyTurns: turns(12), probeTurns: turns(20) })
+    .strictObject({
+      triageTurns: turns(4),
+      exploreTurns: turns(15),
+      planTurns: turns(8),
+      workTurns: turns(40),
+      verifyTurns: turns(12),
+      probeTurns: turns(20),
+      /** For each message of the screen. */
+      chatTurns: turns(100),
+    })
     .prefault({}),
 })
 

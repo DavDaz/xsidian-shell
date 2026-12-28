@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { formatBaseline, formatCall, formatChange, formatCommit, formatError, formatFinal, formatHeader, formatLarge, formatReport, formatSpent, formatStep, formatTask, formatTokens } from '../src/adapters/report.ts'
+import { formatBaseline, formatCall, formatChange, formatCommit, formatContext, formatError, formatFinal, formatHeader, formatLarge, formatReply, formatReport, formatSpent, formatStep, formatTask, formatTokens } from '../src/adapters/report.ts'
 import { AgentError, XsidianError } from '../src/core/errors.ts'
 import type { FlowResult } from '../src/core/flow.ts'
 import { FAKE_TOKENS } from './fake-runner.ts'
@@ -477,7 +477,7 @@ test('any other error names itself', () => {
 
 test('the screen says where it is and with which models', () => {
   expect(formatHeader('1.0.0', '/home/ana/work/app', '/home/ana', ['a', 'a', 'b'])).toBe(
-    'xsidian 1.0.0 · ~/work/app · a, b\nEach message is a separate request. /help shows the commands.',
+    'xsidian 1.0.0 · ~/work/app · a, b\nIt remembers the conversation, and /new forgets it. /help shows the commands.',
   )
   // Only the home folder is shortened, not one that starts with its name.
   expect(formatHeader('1.0.0', '/home/anabel/app', '/home/ana', ['a'])).toContain('· /home/anabel/app ·')
@@ -536,4 +536,31 @@ test('says when the review could run nothing, and what changed outside it', () =
 
 test('shows the lines a change rewrote in the plan', () => {
   expect(formatChange(['- S1. By\u001b[2J date', '- T1 (S1) x. Status: pending.'])).toBe('The plan changed:\n- S1. By[2J date\n- T1 (S1) x. Status: pending.')
+})
+
+const reply = { status: 'unchanged' as const, summary: 'It is in a.ts.\u001b[2J', checks: [], files: [], diff: '' }
+
+test('an answer that changed nothing is shown alone', () => {
+  expect(formatReply(reply)).toBe('It is in a.ts.[2J')
+})
+
+test('an answer that changed files shows how it was checked, and how to commit it', () => {
+  const text = formatReply({ ...reply, status: 'verified', summary: 'Done.', files: ['a.ts'], diff: '+2', checks: [{ command: 'bun test', status: 'passed' }] })
+
+  expect(text).toContain('- passed: bun test')
+  expect(text).toContain('Verified: every check passed.')
+  expect(text).toContain('Diff:\n+2')
+  expect(text).toEndWith('/commit commits it.')
+})
+
+test('a stopped message says so', () => {
+  expect(formatReply({ ...reply, status: 'incomplete', summary: '', error: 'Stopped.' })).toBe('Stopped.')
+  const changed = formatReply({ ...reply, status: 'incomplete', summary: '', error: 'Stopped.', files: ['a.ts'] })
+  expect(changed).toContain('Stopped. Review any change before keeping it.')
+  expect(changed).not.toContain('worker')
+})
+
+test('says how much of the window the conversation takes', () => {
+  expect(formatContext({ used: 45_300, window: 1_048_568 })).toBe('Context: 45k of 1,048k (4%)')
+  expect(formatContext({ used: 0, window: 200_000 })).toBe('Context: 0k of 200k (0%)')
 })

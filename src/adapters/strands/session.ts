@@ -18,13 +18,13 @@ import { clean } from '../report.ts'
 import { countTokens } from './tokens.ts'
 import { createWindow, summariesOf } from './window.ts'
 
-export type SessionRequest<T extends z.ZodType> = Pick<AgentRequest<T>, 'instructions' | 'prompt' | 'schema' | 'maxTurns' | 'writeBy' | 'unread'>
+export type SessionRequest<T extends z.ZodType> = Pick<AgentRequest<T>, 'instructions' | 'prompt' | 'schema' | 'maxTurns' | 'writeBy' | 'unread' | 'signal'>
 
 export interface Session {
   send<T extends z.ZodType>(request: SessionRequest<T>): Promise<AgentResponse<z.infer<T>>>
   context(): ContextUse
-  /** Summarizes the older messages now. What it spent, or undefined when none is old enough. */
-  compact(): Promise<Tokens | undefined>
+  /** Summarizes the older messages now, minding `focus`. What it spent, or undefined when none is old enough. */
+  compact(focus?: string): Promise<Tokens | undefined>
 }
 
 export interface SessionOptions {
@@ -130,6 +130,7 @@ const CUT_ANSWER = 'Your last answer was cut at the output limit, so none of its
 /** Closes a turn in the history, when the run ended with a message of the user. */
 const ANSWERED = '(end of that answer)'
 const UNFINISHED = '(that did not finish)'
+const STOPPED = 'Stopped.'
 
 export function openSession(model: Model, tools: InvokableTool<never, unknown>[], { sequential, onToolCall }: SessionOptions = {}): Session {
   const window = createWindow(model)
@@ -172,9 +173,9 @@ export function openSession(model: Model, tools: InvokableTool<never, unknown>[]
   return {
     context: () => ({ used, window: window.size }),
 
-    async compact() {
+    async compact(focus) {
       const from = summarized.length
-      if (!(await window.compact(agent))) return undefined
+      if (!(await window.compact(agent, focus))) return undefined
       used = await model.countTokens(agent.messages, { systemPrompt: agent.systemPrompt, toolSpecs: agent.toolRegistry.toolSpecs() })
       return addTokens(...summarized.slice(from))
     },
@@ -206,8 +207,14 @@ export function openSession(model: Model, tools: InvokableTool<never, unknown>[]
         const { tokens, turns, tools, ms } = cost()
         return new AgentError(message, tokens, turns, tools, ms)
       }
+      const { signal } = request
+      if (signal?.aborted) throw fail(STOPPED)
       const invoke = (prompt: string, turns: number) =>
-        agent.invoke(prompt, { structuredOutputSchema: request.schema, limits: { turns, structuredOutputAttempts: 3 } })
+        agent.invoke(prompt, {
+          structuredOutputSchema: request.schema,
+          limits: { turns, structuredOutputAttempts: 3 },
+          ...(signal ? { cancelSignal: signal } : {}),
+        })
 
       let note = UNFINISHED
       try {
@@ -221,11 +228,12 @@ export function openSession(model: Model, tools: InvokableTool<never, unknown>[]
           })
           .catch((error: unknown) => {
             const { name, message } = error instanceof Error ? error : new Error(String(error))
-            throw fail(`${name}: ${message}`)
+            throw fail(signal?.aborted ? STOPPED : `${name}: ${message}`)
           })
 
         // A valid structured response can end with stopReason 'toolUse', so check the data itself.
         if (result.structuredOutput === undefined) {
+          if (signal?.aborted) throw fail(STOPPED)
           const reason = clean(lastTurn(agent.messages, result.lastMessage)).slice(0, MAX_REASON)
           throw fail(`The model returned no structured output (stopReason: ${result.stopReason})${reason}`)
         }

@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
-import { featureBrief, smallBrief, taskBrief, work, type WorkDependencies, type WorkInput } from '../src/core/phases/work.ts'
+import { featureBrief, smallBrief, taskBrief, work, type Author, type WorkDependencies, type WorkInput } from '../src/core/phases/work.ts'
+import { Work } from '../src/core/schemas.ts'
 import { AgentError } from '../src/core/errors.ts'
 import type { Check } from '../src/core/phases/checks.ts'
 import type { AgentRunner, CommandRun } from '../src/core/agent-runner.ts'
@@ -32,6 +33,7 @@ function setup({
   corrects = true,
   before = undefined as Check[] | undefined,
   format = undefined as string | undefined,
+  author = undefined as Author | undefined,
 } = {}) {
   const fake = fakeRunner(...replies)
   const commands: string[] = []
@@ -78,7 +80,7 @@ function setup({
   }
 
   const asked = { context: 'NOTES', asked: 'Request:\nadd an alias', requirements: [{ id: 'R1', text: 'add an alias' }], risks: 'item 2' }
-  const run = () => work(dependencies, smallBrief(input), { leftovers, expected: given, before, ...(review ? { review: asked } : {}) })
+  const run = () => work(dependencies, smallBrief(input), { leftovers, expected: given, before, author, ...(review ? { review: asked } : {}) })
 
   return { run, requests: fake.requests, reviews: verifier.requests, commands, remembered, attempts, offered, corrections, reviewed }
 }
@@ -889,4 +891,92 @@ test('what goes into a feature document is asked for in English', () => {
     expect(brief).toContain('summary in English')
     expect(brief).not.toContain('in the language of their request')
   }
+})
+
+const authored = (extra: Partial<Author> = {}): Author => ({ instructions: 'You converse.', schema: Work, ...extra })
+
+const risky = { context: 'NOTES', asked: 'WHAT THEY WROTE', requirements: [{ id: 'R1', text: 'add an alias' }], risks: 'item 2' }
+
+test('another author writes with its own instructions and schema', async () => {
+  const schema = Work.extend({})
+  const { run, requests } = setup({ author: authored({ schema }) })
+
+  await run()
+
+  expect(requests[0]).toMatchObject({ instructions: 'You converse.', schema, access: 'write' })
+})
+
+test('what the author says of its change decides whether it is reviewed', async () => {
+  const said: string[] = []
+  const { run, reviews } = setup({
+    author: authored({ review: (work) => (said.push(work.summary), risky) }),
+  })
+
+  const outcome = await run()
+
+  expect(said).toEqual(['Added it'])
+  expect(reviews[0]?.prompt).toContain('WHAT THEY WROTE')
+  expect(outcome.review?.status).toBe('approved')
+})
+
+test('an author that names no risk is not reviewed', async () => {
+  const { run, reviews } = setup({ author: authored({ review: () => undefined }) })
+
+  await run()
+
+  expect(reviews).toEqual([])
+})
+
+test('the tests of the reviewer are added by the same author, and not reviewed again', async () => {
+  const proven = { ...approval, tests: [{ path: 'test/probe.test.ts', command: 'bun test probe', requirements: ['R1'] }] }
+  let reviewed = 0
+  const fake = fakeRunner(done)
+  const { run } = setup({ worker: fake.runner, author: authored({ review: () => (reviewed++, risky) }), reviews: [proven] })
+
+  await run()
+
+  expect(fake.requests.map((request) => request.instructions)).toEqual(fake.requests.map(() => 'You converse.'))
+  expect(reviewed).toBe(1)
+})
+
+test('the author is not told to leave alone what it may be asked to fix', async () => {
+  const before: Check[] = [{ command: 'a', status: 'failed', output: 'BOOM' }]
+  const { run, requests } = setup({ verify: ['a'], before, author: authored() })
+
+  await run()
+
+  expect(requests[0]?.prompt).toContain('Do not change anything to make them pass, unless you are asked to fix them.')
+})
+
+test('once stopped, nothing is checked', async () => {
+  const stop = new AbortController()
+  const worker: AgentRunner = {
+    run: async (request) => {
+      expect(request.signal).toBe(stop.signal)
+      stop.abort()
+      throw new AgentError('Stopped.', FAKE_TOKENS)
+    },
+  }
+  const { run, commands } = setup({ worker, verify: ['bun test'], author: authored({ signal: stop.signal }) })
+
+  const outcome = await run()
+
+  expect(outcome).toMatchObject({ status: 'incomplete', error: 'Stopped.', tokens: FAKE_TOKENS })
+  expect(commands).toEqual([])
+})
+
+test('stopped during a check, it is not tried again', async () => {
+  const stop = new AbortController()
+  const fake = fakeRunner(done)
+  const { run, offered } = setup({
+    worker: fake.runner,
+    results: [{ approved: true, get exitCode() { stop.abort(); return 130 }, output: '' }],
+    author: authored({ signal: stop.signal }),
+  })
+
+  const outcome = await run()
+
+  expect(outcome).toMatchObject({ status: 'incomplete', error: 'Stopped.' })
+  expect(fake.requests).toHaveLength(1)
+  expect(offered).toEqual([])
 })

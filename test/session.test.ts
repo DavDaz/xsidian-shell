@@ -11,7 +11,10 @@ function fakeScreen(...messages: string[]) {
 function fakeActions(overrides: Partial<Actions> = {}) {
   const done: string[] = []
   const actions: Actions = {
-    request: async (text) => void done.push(`request ${text}`),
+    say: async (text) => void done.push(`say ${text}`),
+    commit: async () => void done.push('commit'),
+    compact: async (focus) => void done.push(`compact ${focus ?? ''}`.trim()),
+    reset: () => void done.push('reset'),
     resume: async (feature) => void done.push(`resume ${feature ?? ''}`.trim()),
     doctor: async () => void done.push('doctor'),
     ...overrides,
@@ -25,7 +28,7 @@ test('does what each message asks, showing it, until the person leaves', async (
 
   await runSession(screen, actions)
 
-  expect(done).toEqual(['request add a screen', 'doctor', 'resume budgets', 'resume'])
+  expect(done).toEqual(['say add a screen', 'doctor', 'resume budgets', 'resume'])
   expect(screen.printed.filter((text) => text.includes('> '))).toEqual(['\n> add a screen', '\n> /doctor', '\n> /resume budgets', '\n> /resume'])
 })
 
@@ -41,7 +44,7 @@ test('/exit leaves before reading anything else', async () => {
 test('a request that fails is shown, and the screen stays', async () => {
   const screen = fakeScreen('add a screen', '/doctor')
   const { done, actions } = fakeActions({
-    request: async () => {
+    say: async () => {
       throw new XsidianError('No credentials.')
     },
   })
@@ -54,7 +57,8 @@ test('a request that fails is shown, and the screen stays', async () => {
 
 test.each([
   ['/resum', 'Unknown command: /resum'],
-  ['hola', 'at least two words'],
+  ['exit', 'write /exit'],
+  ['Commit', 'write /commit'],
   ['/help', '/doctor'],
 ])('%p is answered without calling anything', async (message, said) => {
   const screen = fakeScreen(message)
@@ -64,4 +68,22 @@ test.each([
 
   expect(done).toEqual([])
   expect(screen.printed.join('\n')).toContain(said)
+})
+
+test('one word is a message too', async () => {
+  const screen = fakeScreen('hazlo')
+  const { done, actions } = fakeActions()
+
+  await runSession(screen, actions)
+
+  expect(done).toEqual(['say hazlo'])
+})
+
+test('/new, /compact and /commit act on the conversation', async () => {
+  const screen = fakeScreen('/new', '/compact', '/compact the test names', '/commit')
+  const { done, actions } = fakeActions()
+
+  await runSession(screen, actions)
+
+  expect(done).toEqual(['reset', 'compact', 'compact the test names', 'commit'])
 })

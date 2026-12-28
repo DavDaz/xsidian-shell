@@ -317,3 +317,57 @@ test('a summary lists the files read and changed, and keeps them for the next on
   expect(sent).toContain('<modified-files>\nb.ts\nc.ts\n</modified-files>')
   expect(sent.match(/<modified-files>/g)).toHaveLength(1)
 })
+
+test('a message can be stopped while a tool runs, and the conversation goes on', async () => {
+  const stop = new AbortController()
+  let told = false
+  const stopping = () => [
+    tool({
+      name: 'add',
+      description: 'Adds.',
+      inputSchema: z.object({}),
+      callback: (_, context) => {
+        stop.abort()
+        told = context!.cancelSignal.aborted
+        return 'ok'
+      },
+    }),
+  ]
+  let calls = 0
+  const model = new ScriptedModel(() => (++calls === 1 ? add : report))
+  const { conversation, say } = converse(model, stopping)
+
+  const stopped = conversation.run({ instructions: 'You converse.', prompt: 'one', schema, maxTurns: 10, signal: stop.signal })
+  await expect(stopped).rejects.toThrow('Stopped')
+  await say('two')
+
+  expect(told).toBe(true)
+  expect(model.turns).toBe(2)
+  expect(takeTurns(model.sent.at(-1)!)).toBe(true)
+  expect(history(model.sent.at(-1)!)).toContain('one')
+})
+
+test('a message stopped before it starts calls no model', async () => {
+  const model = answering()
+  const { conversation } = converse(model)
+
+  const stopped = conversation.run({ instructions: 'You converse.', prompt: 'one', schema, maxTurns: 10, signal: AbortSignal.abort() })
+
+  await expect(stopped).rejects.toThrow('Stopped')
+  expect(model.turns).toBe(0)
+})
+
+test('a summary can be asked to keep something in mind', async () => {
+  const { conversation, say, model } = await filled(1_000_000, false, 8_000)
+
+  await conversation.compact('the names of the tests')
+  await say('message 6.')
+
+  expect(history(model.sent.at(-2)!)).toContain('Additional focus: the names of the tests')
+})
+
+test('with nothing said there is nothing to summarize either', async () => {
+  const { conversation } = converse(answering())
+
+  expect(await conversation.compact()).toBeUndefined()
+})

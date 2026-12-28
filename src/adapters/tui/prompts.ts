@@ -1,9 +1,12 @@
 // The questions of a run, asked on the screen. They take and give what clack's do, so `terminal.ts` works with either.
-import { CANCEL_SYMBOL, isCancel, type confirm, type select, type text } from '@clack/prompts'
+import { CANCEL_SYMBOL, isCancel, type confirm, type multiselect, type select, type text } from '@clack/prompts'
 import { Editor, Text, type Component, type EditorTheme, type TUI } from '@earendil-works/pi-tui'
 import { cleanLines } from '../report.ts'
 import type { Front } from '../terminal.ts'
-import { createChoice } from './choice.ts'
+import { createChoice, createChoices } from './choice.ts'
+
+/** Those of a run, and the one that takes several options, which only the screen asks. */
+export type ScreenPrompts = Front['prompts'] & { multiselect: typeof multiselect }
 
 /** What a question puts under its message, and which part takes the keys. */
 export interface Open {
@@ -17,7 +20,7 @@ export interface Open {
  */
 export type Hold = <T>(message: string, open: (answer: (value: T, shown: string) => void) => Open) => Promise<T | typeof CANCEL_SYMBOL>
 
-export function createPrompts(tui: TUI, theme: EditorTheme, hold: Hold): Front['prompts'] {
+export function createPrompts(tui: TUI, theme: EditorTheme, hold: Hold): ScreenPrompts {
   const selectOne = <Value>({ message, options, initialValue }: Parameters<typeof select<Value>>[0]) => {
     const items = options.map(({ value, label, hint }) => ({ label: label ?? String(value), hint }))
     const initial = Math.max(0, options.findIndex((option) => option.value === initialValue))
@@ -25,6 +28,20 @@ export function createPrompts(tui: TUI, theme: EditorTheme, hold: Hold): Front['
     return hold<Value>(message, (answer) => {
       const choice = createChoice(items, initial, (index) => answer(options[index]!.value, items[index]!.label))
       return { parts: [choice], focus: choice }
+    })
+  }
+
+  const selectSeveral = <Value>({ message, options }: Parameters<typeof multiselect<Value>>[0]) => {
+    const items = options.map(({ value, label, hint }) => ({ label: label ?? String(value), hint }))
+
+    return hold<Value[]>(message, (answer) => {
+      const choices = createChoices(items, (indexes) =>
+        answer(
+          indexes.map((index) => options[index]!.value),
+          indexes.map((index) => items[index]!.label).join(', '),
+        ),
+      )
+      return { parts: [choices, new Text('Space marks, Enter sends', 0, 0)], focus: choices }
     })
   }
 
@@ -53,5 +70,5 @@ export function createPrompts(tui: TUI, theme: EditorTheme, hold: Hold): Front['
       return { parts: [editor, problem], focus: editor }
     })
 
-  return { select: selectOne, confirm: yesOrNo, text: write, isCancel } as Front['prompts']
+  return { select: selectOne, multiselect: selectSeveral, confirm: yesOrNo, text: write, isCancel } as ScreenPrompts
 }

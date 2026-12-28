@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { GitWorkspace } from '../src/adapters/git-workspace.ts'
@@ -8,6 +8,7 @@ import { formatCall } from '../src/adapters/report.ts'
 import { createShell } from '../src/adapters/shell.ts'
 import { createStrandsConversation } from '../src/adapters/strands/agent.ts'
 import { createCodingTools } from '../src/adapters/strands/coding-tools/index.ts'
+import { createTodoList } from '../src/adapters/strands/coding-tools/todo.ts'
 import { ScriptedModel, type Call } from './scripted-model.ts'
 import { tempRepo } from './temp-repo.ts'
 
@@ -23,11 +24,12 @@ function converse(calls: Call[]) {
   const shown: string[] = []
   const conversation = createStrandsConversation(
     { model: 'unused' },
-    (actions) => createCodingTools({ files, workspace, shell, ask: async () => undefined }, actions),
+    (actions) => createCodingTools({ files, workspace, shell, ask: async () => undefined, todo: createTodoList() }, actions),
     model,
     (call) => shown.push(formatCall(call)),
   )
-  const say = () => conversation.run({ instructions: 'You converse.', prompt: 'go', schema: z.object({ done: z.boolean() }), maxTurns: 10 })
+  const say = (signal?: AbortSignal) =>
+    conversation.run({ instructions: 'You converse.', prompt: 'go', schema: z.object({ done: z.boolean() }), maxTurns: 10, signal })
   return { root, model, conversation, say, shown }
 }
 
@@ -63,6 +65,22 @@ test('has the tools of gentle-shell, and forgets its list when it starts again',
   await say()
 
   expect(model.results).toContain('No tasks.')
-  const names = createCodingTools({} as never, { edits: 0, commands: [] }).map((tool) => tool.name)
+  const names = createCodingTools({ todo: createTodoList() } as never, { edits: 0, commands: [] }).map((tool) => tool.name)
   expect(names).toEqual(['read', 'bash', 'edit', 'write', 'grep', 'find', 'ls', 'todo', 'ask_user_question'])
+})
+
+test('stopping kills the command that runs, and the conversation goes on', async () => {
+  const { root, say, model } = converse([{ name: 'bash', input: { command: 'sleep 5; touch late' } }])
+  const stop = new AbortController()
+  setTimeout(() => stop.abort(), 300)
+  const started = performance.now()
+
+  await expect(say(stop.signal)).rejects.toThrow('Stopped')
+  expect(performance.now() - started).toBeLessThan(3000)
+  await say()
+
+  expect(existsSync(join(root, 'late'))).toBe(false)
+  // The call and its result stay in what is remembered, so the next one is accepted.
+  const results = model.sent.at(-1)!.flatMap((message) => message.content).filter((block) => block.type === 'toolResultBlock')
+  expect(JSON.stringify(results)).toContain('aborted')
 })

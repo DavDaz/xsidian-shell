@@ -147,20 +147,21 @@ export function createWindow(model: Model) {
   const share = compactAt(size) / size
 
   // Strands keeps a count of messages, so the count that holds the recent tokens is found each time.
-  const summarize: ContextStrategy = {
-    name: 'xsidian:summarize',
-    apply: async (state) => {
-      if (!state.overflow && state.utilization < share) return false
-      const preserveRecent = await recent(model, state.messages, recentTokens(size))
-      return Offload.summarize('*', { systemPrompt: SUMMARY }).when({ preserveRecent }).apply(state)
-    },
+  const apply = async (state: Parameters<ContextStrategy['apply']>[0], focus?: string) => {
+    if (!state.overflow && state.utilization < share) return false
+    const preserveRecent = await recent(model, state.messages, recentTokens(size))
+    // With nothing to keep there is nothing at all, and Strands refuses to be asked.
+    if (preserveRecent === 0) return false
+    const systemPrompt = focus ? `${SUMMARY}\n\nAdditional focus: ${focus}` : SUMMARY
+    return Offload.summarize('*', { systemPrompt }).when({ preserveRecent }).apply(state)
   }
+  const summarize: ContextStrategy = { name: 'xsidian:summarize', apply: (state) => apply(state) }
 
   return {
     size,
     // No archive: it would add a tool that reads back what was summarized.
     manager: new ContextManager({ strategies: [summarize], archive: false }),
     /** Summarizes now, whatever the size. False when no message is old enough. */
-    compact: (agent: Agent): Promise<boolean> => summarize.apply({ messages: agent.messages, agent, utilization: 1, overflow: true }),
+    compact: (agent: Agent, focus?: string): Promise<boolean> => apply({ messages: agent.messages, agent, utilization: 1, overflow: true }, focus),
   }
 }

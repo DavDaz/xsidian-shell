@@ -18,7 +18,7 @@ export interface Findings {
 }
 
 export interface Step {
-  name: 'triage' | 'explore' | 'plan' | 'work' | 'verify'
+  name: 'triage' | 'explore' | 'plan' | 'work' | 'verify' | 'chat'
   tokens: Tokens
   /** One entry per agent. */
   turns: number[]

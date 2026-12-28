@@ -208,3 +208,13 @@ test('what a command leaves running is stopped when asked for', async () => {
   expect(existsSync(join(root, 'late'))).toBe(false)
   expect(performance.now() - started).toBeLessThan(4_000)
 })
+
+test('a command of the program can be stopped', async () => {
+  const stop = new AbortController()
+  const shell = createShell(tempDirectory(), yes)
+  setTimeout(() => stop.abort(), 100)
+
+  const result = await shell.run('sleep 5', { signal: stop.signal })
+
+  expect(result).toMatchObject({ approved: true, exitCode: 130, stopped: 'cancelled' })
+})

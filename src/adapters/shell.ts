@@ -83,7 +83,7 @@ export function createShell(
   const approved = new Set<string>()
 
   return {
-    async run(command, { remember, live } = {}) {
+    async run(command, { remember, live, signal } = {}) {
       const judged = judgeCommand(command)
       const real = forbidden !== undefined && names(root, command, forbidden)
       const { action, reason } = real ? { action: 'block', reason: 'it names the real project: work only in this copy' } : judged
@@ -100,7 +100,7 @@ export function createShell(
         if (answer === 'no') return { approved: false }
         if (answer === 'run' && remember !== undefined) approved.add(remember)
       }
-      return { approved: true, ...(await execute(root, command, { timeoutMs, maxOutput, env, stopLeftovers, live })) }
+      return { approved: true, ...(await execute(root, command, { timeoutMs, maxOutput, env, stopLeftovers, live, signal: live?.signal ?? signal })) }
     },
   }
 }
@@ -114,10 +114,11 @@ function execute(
     env,
     stopLeftovers,
     live,
-  }: { timeoutMs: number; maxOutput: number; env?: NodeJS.ProcessEnv; stopLeftovers: boolean; live?: Live },
+    signal,
+  }: { timeoutMs: number; maxOutput: number; env?: NodeJS.ProcessEnv; stopLeftovers: boolean; live?: Live; signal?: AbortSignal },
 ): Promise<Omit<Extract<CommandResult, { approved: true }>, 'approved'>> {
   // Cancelled while the person was being asked.
-  if (live?.signal?.aborted) return Promise.resolve({ exitCode: 130, output: '', stopped: 'cancelled' })
+  if (signal?.aborted) return Promise.resolve({ exitCode: 130, output: '', stopped: 'cancelled' })
   const program = (live && Bun.which('bash')) || '/bin/sh'
   const limit = live ? live.timeoutMs : timeoutMs
 
@@ -169,12 +170,12 @@ function execute(
     }
     const timer = limit === undefined ? undefined : setTimeout(() => stop('timeout'), limit)
     const cancel = () => stop('cancelled')
-    live?.signal?.addEventListener('abort', cancel, { once: true })
+    signal?.addEventListener('abort', cancel, { once: true })
 
     const done = (exitCode: number, note = '') => {
       clearTimeout(timer)
       clearTimeout(quiet)
-      live?.signal?.removeEventListener('abort', cancel)
+      signal?.removeEventListener('abort', cancel)
       process.off('SIGINT', interrupted).off('SIGTERM', interrupted)
       resolve({ exitCode, output: `${cut ? CUT : ''}${output}${note}`, ...(stopped ? { stopped } : {}) })
     }

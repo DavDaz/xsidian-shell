@@ -10,7 +10,7 @@ xsidian "add a budgets screen"
 
 ## Why it exists
 
-Tools like Claude Code or gentle-shell cover long conversations. xsidian is the pocket version: one command, small, easy to carry to any machine, with a flow you can read in a single file.
+Tools like Claude Code or gentle-shell do much more. xsidian is the pocket version: one command, small, easy to carry to any machine, with a flow you can read in a single file.
 
 **The model observes, the code decides.** Routes, permissions, limits and approvals are plain TypeScript.
 
@@ -50,7 +50,7 @@ The executable needs neither Bun nor Node on the machine where it runs.
 ## What works today
 
 ```bash
-xsidian                          # opens the screen
+xsidian                          # opens the screen, to converse
 xsidian "add a budgets screen"   # sizes it, asks or explores if needed, then does it
 xsidian "where is the session checked?"   # answers it
 xsidian resume                   # continues the large change of this branch
@@ -73,19 +73,31 @@ To keep the cost down:
 
 ## The screen
 
-`xsidian` with no request opens a screen in the project's folder: you write, it works, and what it did stays above. Each message is a request of its own, as on the command line: **it does not remember the earlier ones**, it calls Bedrock and it has at least two words.
+`xsidian` with no request opens a screen in the project's folder, where you converse with an agent that remembers. You write, it works, and what it did stays above. Each message calls Bedrock and spends tokens.
 
 | Command | What it does |
 |---|---|
 | `/help` | Shows the commands and keys |
+| `/new` | Forgets the conversation. The files it changed stay, and `/commit` still knows them |
+| `/compact [focus]` | Summarizes the older messages now, so each later call sends less |
+| `/commit` | Commits what xsidian changed |
 | `/doctor` | Checks Git, the configuration and the visible files; calls no model |
 | `/resume [feature]` | Continues a large change |
 | `/exit` | Leaves |
 
-- Enter sends, Alt+Enter or Ctrl-J adds a line, and the up arrow brings back an earlier message.
-- The questions are those of the command line, with the same defaults. Esc cancels one, which says no or stops.
-- Ctrl-C cancels a question, clears the message, or leaves when there is none. While xsidian works it closes xsidian and stops the command that runs: stopping only the request is not possible yet.
+**What the agent can do.** It reads any file that may not hold secrets, ignored or outside the project included; edits and writes files of the project; runs commands under [the same rules](#commands) as the rest of xsidian; keeps a task list; and asks you questions, with options or your own answer. It is given the same project notes as the other agents.
+
+**What happens after a message that changed files.** The `verify` commands run, or the ones it proposes. When one fails it goes back to the agent **without asking**, 3 attempts in all. When the change carries a [high risk](#review-of-risky-changes), a separate agent reviews it, reading what you wrote and not what the agent says it did; if it blocks the change, you are asked whether to spend a correction.
+
+- With `verify` set, its commands also run before your first message, and again when the files changed in between. One that already fails is not tried again.
+- You can converse on a tree with uncommitted changes: each message is judged by what it changed. The review compares with the last commit.
+- `/commit` commits only the files xsidian changed, and asks first about one that already had changes of yours. It refuses while something a review blocks is not fixed, or after a change that did not end well. It offers the same branches as a [small change](#small-changes).
+- **Esc stops** the message, with its command, its checks or its review. What was already changed stays in the tree.
+- Enter sends, Alt+Enter or Ctrl-J adds a line, and the up arrow brings back an earlier message. One word is a message too, unless it is the name of a command.
+- Esc cancels a question, which says no or stops. In a question with several answers, space marks and Enter sends.
+- Ctrl-C cancels a question, clears the message, or leaves when there is none. While xsidian works it closes xsidian and stops the command that runs.
 - What you type while it works is discarded, so it cannot answer a question you have not seen.
+- After each answer you see its tokens and how much of the model's window the conversation takes. Near the end of the window the older messages are summarized. Nothing is saved when you leave.
 - Without a terminal, `xsidian` shows the help.
 
 ## Small changes
@@ -210,31 +222,34 @@ It needs a clean tree. A review not made, because you stopped or it failed, is m
     "explore": "global.amazon.ergo-1.0",
     "plan": "global.amazon.ergo-1.0",
     "work": "global.amazon.ergo-1.0",
-    "verify": "global.amazon.ergo-1.0"
+    "verify": "global.amazon.ergo-1.0",
+    "chat": "global.amazon.ergo-1.0"
   },
   "verify": ["npm test"],
   "format": "npx prettier --write --ignore-unknown",
   "exclude": [".agents", ".claude", ".engram", ".codegraph"],
   "contextWindow": 200000,
-  "limits": { "triageTurns": 4, "exploreTurns": 15, "planTurns": 8, "workTurns": 40, "verifyTurns": 12, "probeTurns": 20 }
+  "limits": { "triageTurns": 4, "exploreTurns": 15, "planTurns": 8, "workTurns": 40, "verifyTurns": 12, "probeTurns": 20, "chatTurns": 100 }
 }
 ```
 
 | Field | Purpose | Default |
 |---|---|---|
 | `aws` | Region and profile | Your AWS environment |
-| `models` | Bedrock model ID for each step | `global.amazon.ergo-1.0` |
+| `models` | Bedrock model ID for each step; `chat` is the agent of the screen | `global.amazon.ergo-1.0` |
 | `verify` | Commands that check a change. They run without asking, unless one is delicate | None: the worker proposes them on a small change, the planner on a large one |
 | `format` | A command that takes file names, run on the changed files before the checks | None: nothing is formatted |
 | `exclude` | Folders or files xsidian never reads. A name matches at any depth; a value with `/` is a path from the root. It replaces the default list | `.agents`, `.claude`, `.engram`, `.codegraph` |
 | `contextWindow` | Tokens an agent keeps in mind. Near that size its older messages are summarized. Each call sends all of it again, so a smaller one costs less | The window of the model, about a million for Ergo |
-| `limits` | Maximum model turns per agent | `triageTurns` 4, `exploreTurns` 15, `planTurns` 8, `workTurns` 40, `verifyTurns` 12 (a review that only reads), `probeTurns` 20 (a review that runs things in its copy) |
+| `limits` | Maximum model turns per agent | `triageTurns` 4, `exploreTurns` 15, `planTurns` 8, `workTurns` 40, `verifyTurns` 12 (a review that only reads), `probeTurns` 20 (a review that runs things in its copy), `chatTurns` 100 (each message of the screen) |
 
 A terminal option wins over this file, which wins over the default. Never put credentials here.
 
 ## Security and privacy
 
-- Agents only read files inside the project that Git does not ignore.
+- The agents of a request only read files inside the project that Git does not ignore.
+- **The agent of the screen reads any file that may not hold secrets**, ignored or outside the project included, so a private file with an ordinary name can be sent to Amazon Bedrock. `exclude` is respected.
+- A command is less strict than reading a file: `cat` of some credential files, or `env`, is not stopped, and what it prints is sent to Amazon Bedrock.
 - Files that may hold secrets (`.env*`, private keys, `.npmrc`, credential files) are never listed, searched or read, even when tracked. The rule goes by file name: it does not detect a secret written inside a source file.
 - **The code the agents read is sent to Amazon Bedrock.** Do not use xsidian on repositories where that is not allowed.
 - A change edits files without asking, only on a clean Git tree. It cannot write outside the project, through links, in `.git/`, or in files that are sensitive, excluded, ignored by Git or `xsidian.config.json`.

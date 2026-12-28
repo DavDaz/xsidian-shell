@@ -12,13 +12,13 @@
 
 ## What it is
 
-One command that understands a request, does the least that request needs and leaves everything in sight. It asks only when it has to, finishes and exits. Run with no request, it opens a simple screen where one request follows another (see "The screen").
+One command that understands a request, does the least that request needs and leaves everything in sight. It asks only when it has to, finishes and exits. Run with no request, it opens a screen where the person converses with an agent that remembers (see "The screen").
 
 ```
 xsidian "add a budgets screen"
 ```
 
-It is a small executable that can be carried to any machine. The way it sizes work follows the ODD workflow of gentle-shell. gentle-shell and Claude Code remain the tools for long conversations.
+It is a small executable that can be carried to any machine. The way it sizes work follows the ODD workflow of gentle-shell. gentle-shell is the reference for the screen.
 
 **Core principle: the model observes, the code decides.** Routes, permissions, limits and approvals are plain TypeScript. The model only works inside each step.
 
@@ -655,6 +655,20 @@ Second of the four steps. `adapters/strands/coding-tools/` holds the tools of th
 - `bash` runs under `command-policy.ts` with no time limit of its own. Esc will stop it. The whole output of a long one is in a temporary file only the person can read, removed when xsidian ends.
 - **Known limits.** The command policy knows fewer secrets than `read` does (`cat` of an `auth.json` is not stopped), and `env` runs, as for the worker. It reads a command as text, so bash constructs such as `$'...'` get past it where `sh` is not bash.
 
+### The conversation on the screen (2026-12-28, branch `feat/context-window`)
+
+Third of the four steps. A message of the screen goes to one agent that remembers (`core/chat.ts`), and no longer through triage. The command line is unchanged.
+
+- It reuses `work()`, the only step that writes, with another **author**: its instructions, its answer (`ChatTurn`: `Work` and the risks) and the signal that stops it. So the checks, the attempts, the review and the tests of the reviewer are those of every change.
+- Decided by David: a failed check goes back to it without asking, 3 attempts in all, as gentle-shell goes on by itself; Esc stops it. The project notes are given to it, as to the other agents, because the reviewer judges by them.
+- The model names the risks of what it changed, and the code decides to review. The reviewer is given the messages of the person word for word, and the answers to its questions, never a summary by the agent. A correction is still asked about.
+- A message is judged by what it changed: the workspace it is given hides what was changed before it and is as it was. So it can converse on a dirty tree. The reviewer's copy still compares with the last commit.
+- The checks run before the first message, and again only when the uncommitted files or the branch changed. Their last result is what was there before the next one.
+- `/commit` takes the files the agent changed. What a review blocks is remembered as a requirement of the next reviews, risk or not, and is not committed until one finds it fixed. A change that did not end well is not committed either.
+- Esc is a signal of `AgentRequest` and of `Shell.run`: it stops the model, the command, the checks and the reviewer, and then nothing more is run or asked. It does not stop a summary, nor the tests of the reviewer while the program runs them in its copy.
+- **Known limits.** A message stopped or cut by an error leaves its changes unchecked until the next one. A commit made by hand between messages is only noticed through the files that stop being changed. A file of the person that the agent also edited is committed whole, after asking.
+- Trial (2026-12-28, Ergo, about 0.13 USD, a toy repository): a question, a change with its test seen to fail, a follow-up of one word, a permission change with a question with options and a review in a copy that added its test, `/commit` twice, Esc during `sleep 60`, the task list and, with `contextWindow` 30000, `/compact`. All worked. Found: the first requirement of a review showed an internal sentence (fixed). Left: `/commit` proposes the message of the last change only; the context shown right after `/compact` is an estimate that can read higher than before (8k to 9k, then 6k on the next call). Not tried: a failed check sent back, a blocked review, `/new` and `/resume`.
+
 ## Pending: gaps against gentle-shell
 
 Reviewed on 2026-12-26 and 2026-12-27 against gentle-shell 5.4.0, installed in `~/.local/lib/node_modules/gentle-pi/`. The aim is to follow its way of working; a difference needs a reason David agreed to. Done: which commands ask, test first, statuses (A), the risk list (B), the final review (C) and the probes (D).
@@ -672,7 +686,7 @@ The trial project is a finance manager; copies live in `~/Work/xsidian-compare/`
 
 ## The screen (2026-12-27, branch `feat/tui`)
 
-David wants to operate xsidian from a screen, as with Claude Code or Pi, starting small. Decided by David: `@earendil-works/pi-tui`, the library of Pi and gentle-shell, and each message a separate request for now.
+David wants to operate xsidian from a screen, as with Claude Code or Pi, starting small. Decided by David: `@earendil-works/pi-tui`, the library of Pi and gentle-shell. At first each message was a separate request; since "The conversation on the screen" they are one conversation.
 
 - `xsidian` with no request opens it; the command line stays as it was.
 - The questions of `adapters/terminal.ts` already received the prompts and the printer, so the screen is a second implementation of both (`Front`, an Adapter) and no question or default was rewritten.
@@ -685,7 +699,7 @@ David wants to operate xsidian from a screen, as with Claude Code or Pi, startin
 - Tried with the built binary and no tokens: the commands, several lines, a long paste, zoom and leaving; with a scripted model, an approval and Ctrl-C during `sleep`.
 - pi-tui writes a space where it leaves the cursor on stopping, which overwrote the first letter of the last line. The screen leaves the cursor on an empty line.
 - Tried with Ergo on a toy repository (2026-12-27): a question, and a small change committed on a new branch; about 0.011 USD. Not tried on the screen with Bedrock: a large change, `/resume` and a delicate command.
-- Next, each with its own plan: memory between messages; stopping a request without leaving (a cancel signal through `AgentRunner`); completion, switching models, Markdown and colors.
+- Next, each with its own plan: large changes from the conversation; completion, switching models, Markdown and colors.
 
 ## Resume a document in gentle-shell
 
@@ -702,7 +716,7 @@ Then ask: `Resume the feature in odd/tasks/<feature>.md`. It spends tokens.
 
 ## Out of scope for now
 
-Conversations that remember earlier messages, parallel writers, an HTML canvas for screens, a terminal UI beyond the simple screen, memory across sessions, MCP, skills, and AWS deployment.
+Saving a conversation, parallel writers, an HTML canvas for screens, a terminal UI beyond the simple screen, memory across sessions, MCP, skills, and AWS deployment.
 
 ## Technical decisions
 
@@ -720,6 +734,7 @@ src/
   cli.ts              reads arguments, creates the adapters and connects them
   core/               the rules of xsidian
     project.ts        Project interface: list, search, read
+    chat.ts           the conversation of the screen: each message checked like any change
     doctor.ts         diagnostics
     errors.ts         errors with a message for the user
     schemas.ts        Zod contracts
@@ -788,12 +803,12 @@ Not used for now: Abstract Factory, Builder, Prototype and Singleton.
 ```json
 {
   "aws": { "region": "us-east-2", "profile": "default" },
-  "models": { "triage": "…", "explore": "…", "plan": "…", "work": "…", "verify": "…" },
+  "models": { "triage": "…", "explore": "…", "plan": "…", "work": "…", "verify": "…", "chat": "…" },
   "verify": ["npm test"],
   "format": "npx prettier --write --ignore-unknown",
   "exclude": [".agents", ".claude", ".engram", ".codegraph"],
   "contextWindow": 200000,
-  "limits": { "triageTurns": 4, "exploreTurns": 15, "planTurns": 8, "workTurns": 40, "verifyTurns": 12, "probeTurns": 20 }
+  "limits": { "triageTurns": 4, "exploreTurns": 15, "planTurns": 8, "workTurns": 40, "verifyTurns": 12, "probeTurns": 20, "chatTurns": 100 }
 }
 ```
 

@@ -26,6 +26,10 @@ test.each([
   ['  /exit  ', { name: 'exit' }],
   ['/resume', { name: 'resume' }],
   ['/resume budgets', { name: 'resume', feature: 'budgets' }],
+  ['/new', { name: 'new' }],
+  ['/commit', { name: 'commit' }],
+  ['/compact', { name: 'compact' }],
+  ['/compact  the names of the tests ', { name: 'compact', focus: 'the names of the tests' }],
   ['add a budgets screen', { name: 'request', request: 'add a budgets screen' }],
   ['  fix this:\nthe total is wrong ', { name: 'request', request: 'fix this:\nthe total is wrong' }],
   // A path is not a command.

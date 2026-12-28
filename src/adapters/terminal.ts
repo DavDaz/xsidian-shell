@@ -3,6 +3,7 @@ import * as clack from '@clack/prompts'
 import type { Choice, CommitDependencies } from '../core/commit.ts'
 import type { BlockedChoice, Decision, LargeDependencies, Next } from '../core/large.ts'
 import type { Question } from '../core/schemas.ts'
+import type { Answer, Ask } from './strands/coding-tools/ask.ts'
 import { blockers, clean, cleanLines, outputTail, visible } from './report.ts'
 import { outsidePaths, type Approval } from './shell.ts'
 
@@ -47,6 +48,47 @@ export function createAsk(
         : await prompts.text({ message, validate: (value) => (value?.trim() ? undefined : 'Write an answer') })
 
     return prompts.isCancel(answer) ? undefined : String(answer).trim()
+  }
+}
+
+export type QuestionPrompts = Pick<typeof clack, 'select' | 'multiselect' | 'text' | 'isCancel'>
+
+/** The choice that lets the person answer in their own words. No option can have its value. */
+const TYPED = -1
+
+/**
+ * The questions of the agent of the screen. What it wrote is cleaned to be shown, and what it is told keeps its own
+ * words. `answered` is given each answer as it was shown.
+ */
+export function createQuestions(prompts: QuestionPrompts, answered: (question: string, answer: string) => void): Ask {
+  const write = async (message: string): Promise<string | undefined> => {
+    const typed = await prompts.text({ message, validate: (value) => (value?.trim() ? undefined : 'Write an answer') })
+    return prompts.isCancel(typed) ? undefined : String(typed).trim()
+  }
+
+  return async (questions) => {
+    const answers: Answer[] = []
+    for (const { question, options, multiSelect } of questions) {
+      const message = clean(question)
+      const choices = [
+        ...options.map(({ label, description }, value) => ({ value, label: clean(label), hint: clean(description) })),
+        { value: TYPED, label: 'Type something.' },
+      ]
+
+      const picked = multiSelect
+        ? await prompts.multiselect<number>({ message, options: choices })
+        : await prompts.select<number>({ message, options: choices })
+      if (prompts.isCancel(picked)) return undefined
+
+      const indexes = ([] as number[]).concat(picked as number | number[])
+      const selected = indexes.filter((index) => index !== TYPED).map((index) => options[index]!.label)
+      const typed = indexes.includes(TYPED) ? await write(message) : undefined
+      if (indexes.includes(TYPED) && typed === undefined) return undefined
+
+      answers.push({ selected, ...(typed === undefined ? {} : { typed }) })
+      answered(message, [...selected.map(clean), ...(typed === undefined ? [] : [typed])].join(', '))
+    }
+    return answers
   }
 }
 

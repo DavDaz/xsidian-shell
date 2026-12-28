@@ -6,16 +6,20 @@ import { loadConfig, resolveModel, type Config, type ModelFlags } from './adapte
 import { GitHistory } from './adapters/git-history.ts'
 import { GitProject } from './adapters/git-project.ts'
 import { GitWorkspace } from './adapters/git-workspace.ts'
-import { createMeter } from './adapters/pricing.ts'
-import { formatBaseline, formatCall, formatChange, formatCommit, formatError, formatFinal, formatHeader, formatLarge, formatReport, formatStep, formatTask, formatTokens, visible } from './adapters/report.ts'
+import { createOpenFiles } from './adapters/open-files.ts'
+import { createMeter, estimateCost } from './adapters/pricing.ts'
+import { clean, cleanLines, formatBaseline, formatCall, formatChange, formatCommit, formatContext, formatError, formatFinal, formatHeader, formatLarge, formatReply, formatReport, formatStep, formatTask, formatTokens, outputTail, visible } from './adapters/report.ts'
 import { openProbe } from './adapters/probe.ts'
-import { createStrandsRunner, logWarningsTo } from './adapters/strands/agent.ts'
+import { createStrandsConversation, createStrandsRunner, logWarningsTo } from './adapters/strands/agent.ts'
+import { createCodingTools } from './adapters/strands/coding-tools/index.ts'
+import { createTodoList } from './adapters/strands/coding-tools/todo.ts'
 import { createShell } from './adapters/shell.ts'
 import { TaskDocuments } from './adapters/task-documents.ts'
 import { saveFindings } from './adapters/task-store.ts'
-import { consoleFront, createApprove, createAsk, createBlocked, createConfirm, createCorrect, createLeftovers, createNewCommand, createNext, createOffer, createRetry, createReview, type Front } from './adapters/terminal.ts'
-import { createScreen } from './adapters/tui/screen.ts'
+import { consoleFront, createApprove, createAsk, createBlocked, createConfirm, createCorrect, createLeftovers, createNewCommand, createNext, createOffer, createQuestions, createRetry, createReview, type Front } from './adapters/terminal.ts'
+import { createScreen, type Screen } from './adapters/tui/screen.ts'
 import { runSession } from './adapters/tui/session.ts'
+import { createChat } from './core/chat.ts'
 import { commitSmall } from './core/commit.ts'
 import { runDoctor } from './core/doctor.ts'
 import { runFlow } from './core/flow.ts'
@@ -32,7 +36,9 @@ Usage:
   xsidian doctor
   xsidian --version
 
-With no request it opens a screen, where each message is a request of its own.
+With no request it opens a screen with an agent that remembers the conversation: it
+reads any file that holds no secrets, edits the project and runs commands. What it
+changes is checked, and committed only when you write /commit. Esc stops it.
 doctor checks Git, the configuration and the visible files. It does not call a model.
 A request calls Bedrock: xsidian sizes it, asks what only you can decide, explores
 the code when needed and answers questions. Changes need a clean Git tree: files
@@ -195,7 +201,65 @@ async function resume(feature: string | undefined, flags: ModelFlags, front: Fro
   return !stopped(result)
 }
 
-/** Stays open for one request after another. */
+/** The agent that converses on the screen, with its tools. It lasts as long as the screen. */
+function openConversation(project: GitProject, config: Config, flags: ModelFlags, { print, prompts }: Screen) {
+  const options = resolveModel(config, flags, 'chat')
+  const files = createOpenFiles(project.root, loadExclusions)
+  const workspace = new GitWorkspace(project.root, loadExclusions)
+  const shell = createShell(project.root, createApprove(project.root, true, prompts), {
+    onBlocked: (command, reason) => print(`\nBlocked, not run (${reason}): ${visible(command)}`),
+  })
+  const ask = createQuestions(prompts, (question, answer) => chat.answered(question, answer))
+  let todo = createTodoList()
+  const conversation = createStrandsConversation(
+    options,
+    // Called again when the conversation is forgotten, so the list of tasks goes with it.
+    (actions) => {
+      todo = createTodoList((list) => print(`\nTasks:\n${cleanLines(list)}`))
+      return createCodingTools({ files, workspace, shell, ask, todo }, actions)
+    },
+    undefined,
+    (call) => print(formatCall(call)),
+  )
+  const chat = createChat({ conversation, project, workspace, history: new GitHistory(project.root), tasks: () => todo.open() })
+
+  return { chat, conversation, model: options.model }
+}
+
+/** One message of the conversation, checked with the configuration as it is now. */
+async function converse({ chat, conversation }: ReturnType<typeof openConversation>, text: string, flags: ModelFlags, front: Screen) {
+  const { print } = front
+  const { config, large, verifier, correct, newCommand, onBaseline, onStep, meter } = await openRun(flags, front)
+
+  const reply = await front.interruptible((signal) =>
+    chat.say(
+      text,
+      {
+        shell: large.shell,
+        verify: config.verify,
+        format: config.format,
+        maxTurns: config.limits.chatTurns,
+        // Not asked: the person stops it with Esc.
+        retry: async ({ command, output }) => {
+          print(`\nFailed: ${clean(command)}\n${outputTail(output ?? '')}\nTrying to fix it. Esc stops.`)
+          return true
+        },
+        verifier,
+        correct,
+        newCommand,
+        onBaseline,
+        onStep,
+      },
+      signal,
+    ),
+  )
+
+  print(`\n${formatReply(reply)}`)
+  print(`\nTokens:   ${formatTokens(reply.tokens, meter.total())}`)
+  print(formatContext(conversation.context()))
+}
+
+/** Stays open for one message after another. */
 async function screen(flags: ModelFlags) {
   // Before the screen opens: outside a repository, or with a broken configuration, there is nothing to do in it.
   const project = await openProject()
@@ -206,8 +270,22 @@ async function screen(flags: ModelFlags) {
 
   try {
     front.print(formatHeader(pkg.version, project.root, homedir(), phases.map((phase) => resolveModel(config, flags, phase).model)))
+    const open = openConversation(project, config, flags, front)
+    const { chat, conversation, model } = open
+    const { print, prompts } = front
+
     await runSession(front, {
-      request: (text) => request(text, flags, front),
+      say: (text) => converse(open, text, flags, front),
+      commit: async () => {
+        const committed = await chat.commit({ offer: createOffer(true, prompts), confirm: createConfirm(true, prompts) })
+        print(`\n${formatCommit(committed)}`)
+      },
+      compact: async (focus) => {
+        const spent = await conversation.compact(focus)
+        if (!spent) return print('\nNothing old enough to summarize.')
+        print(`\nSummarized.\nTokens:   ${formatTokens(spent, estimateCost(spent, model))}\n${formatContext(conversation.context())}`)
+      },
+      reset: () => chat.reset(),
       resume: (feature) => resume(feature, flags, front),
       doctor: () => doctor(front),
     })

@@ -1,4 +1,4 @@
-import type { Tokens, ToolCall } from '../core/agent-runner.ts'
+import type { ContextUse, Tokens, ToolCall } from '../core/agent-runner.ts'
 import type { Committed } from '../core/commit.ts'
 import { AgentError, XsidianError } from '../core/errors.ts'
 import type { FlowResult, Step } from '../core/flow.ts'
@@ -61,7 +61,7 @@ export function formatError(error: unknown): string {
 export function formatHeader(version: string, root: string, home: string, models: string[]): string {
   const where = root === home || root.startsWith(`${home}/`) ? `~${root.slice(home.length)}` : root
   const used = [...new Set(models)].map(clean).join(', ')
-  return `xsidian ${version} · ${clean(where)} · ${used}\nEach message is a separate request. /help shows the commands.`
+  return `xsidian ${version} · ${clean(where)} · ${used}\nIt remembers the conversation, and /new forgets it. /help shows the commands.`
 }
 
 /** The files of a call that edits several places. */
@@ -220,6 +220,26 @@ function worked(work: Outcome, decided: string[] = []): string[] {
     verdict(work),
     ...(work.diff ? [`Diff:\n${cleanLines(work.diff.trimEnd())}`] : []),
   ]
+}
+
+/** What the agent of the screen answered, and how what it changed was checked. */
+export function formatReply(reply: Outcome): string {
+  const stopped = reply.error === 'Stopped.'
+  if (reply.files.length === 0) return [cleanLines(reply.summary), reply.error && clean(reply.error)].filter(Boolean).join('\n\n')
+
+  const parts = worked(reply)
+  if (stopped) {
+    // The verdict, which is before the diff, speaks of a worker.
+    parts.splice(parts.length - (reply.diff ? 2 : 1), 1, 'Stopped. Review any change before keeping it.')
+  }
+  const committable = reply.status === 'verified' || reply.status === 'unverified'
+  return [...parts, ...(committable ? ['/commit commits it.'] : [])].join('\n\n')
+}
+
+const thousands = (tokens: number) => `${Math.floor(tokens / 1000).toLocaleString('en-US')}k`
+
+export function formatContext({ used, window }: ContextUse): string {
+  return `Context: ${thousands(used)} of ${thousands(window)} (${Math.round((used / window) * 100)}%)`
 }
 
 /** Where the commit of a small change went, or why there is none. */

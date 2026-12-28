@@ -19,9 +19,12 @@ import {
 } from '@earendil-works/pi-tui'
 import { cleanLines } from '../report.ts'
 import type { Front } from '../terminal.ts'
-import { createPrompts, type Hold, type Open } from './prompts.ts'
+import { createPrompts, type Hold, type Open, type ScreenPrompts } from './prompts.ts'
 
 export interface Screen extends Front {
+  prompts: ScreenPrompts
+  /** Runs something Esc can stop. */
+  interruptible<T>(run: (signal: AbortSignal) => Promise<T>): Promise<T>
   /** The next message of the person. Undefined when they leave. */
   read(): Promise<string | undefined>
   /** Gives the terminal back. */
@@ -29,6 +32,9 @@ export interface Screen extends Front {
 }
 
 type Mode = { name: 'working' } | { name: 'reading'; leave(): void } | { name: 'asking'; cancel(): void }
+
+const WORKING = 'Working… (Ctrl-C quits)'
+const STOPPABLE = 'Working… (Esc stops, Ctrl-C quits)'
 
 const same = (text: string) => text
 const dim = (text: string) => `\x1b[2m${text}\x1b[22m`
@@ -52,11 +58,13 @@ export function createScreen(
   const history = new Container()
   const below = new Container()
   const editor = new Editor(tui, THEME)
-  const spinner = new Loader(tui, same, dim, 'Working… (Ctrl-C quits)')
+  const spinner = new Loader(tui, same, dim, WORKING)
   spinner.stop()
 
   let mode: Mode = { name: 'working' }
   let stopped = false
+  /** What Esc stops, when what runs can be stopped. */
+  let running: AbortController | undefined
 
   function show(parts: Component[], focus: Component | null): void {
     if (!parts.includes(spinner)) spinner.stop()
@@ -110,6 +118,9 @@ export function createScreen(
       if (ctrlC) {
         stop()
         interrupt()
+      } else if (running && matchesKey(data, 'escape')) {
+        running.abort()
+        spinner.setMessage('Stopping…')
       }
     } else if (mode.name === 'asking') {
       if (!ctrlC && !matchesKey(data, 'escape')) return undefined
@@ -147,6 +158,18 @@ export function createScreen(
         }
         show([editor], editor)
       }),
+    async interruptible<T>(run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+      const controller = new AbortController()
+      running = controller
+      spinner.setMessage(STOPPABLE)
+      work()
+      try {
+        return await run(controller.signal)
+      } finally {
+        running = undefined
+        spinner.setMessage(WORKING)
+      }
+    },
     close: async () => {
       if (stopped) return
       // So a key still on its way does not reach the shell.

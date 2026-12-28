@@ -62,7 +62,10 @@ const DESCRIPTION = [
   'When the plan changes, mark tasks it made obsolete dropped, never done; dropped tasks no longer count as open.',
 ].join(' ')
 
-export function createTodoList() {
+const listed = (tasks: TodoTask[]) => (tasks.length === 0 ? 'No tasks.' : tasks.map(line).join('\n'))
+
+/** `onChange`: given the whole list as text each time it changes. */
+export function createTodoList(onChange: (list: string) => void = () => {}) {
   let tasks: TodoTask[] = []
   let next = 1
 
@@ -82,6 +85,8 @@ export function createTodoList() {
 
   return {
     tasks: (): readonly TodoTask[] => tasks,
+    /** What is left to do, as text. Empty when nothing is. */
+    open: (): string => tasks.filter((task) => task.status !== 'done' && task.status !== 'dropped').map(line).join('\n'),
 
     tool: tool({
       name: 'todo',
@@ -100,12 +105,16 @@ export function createTodoList() {
         note: z.string().optional().describe('Note for add or update; required for blocked.'),
       }),
       callback: ({ action, tasks: inputs = [], id, title, status, note }) => {
-        if (action === 'write') return written(inputs)
+        const changed = (said: string) => {
+          onChange(listed(tasks))
+          return said
+        }
+        if (action === 'write') return changed(written(inputs))
         if (action === 'add') {
           const task = build({ title, status, note }, next)
           tasks = [...tasks, task]
           next++
-          return `Added #${task.id} ${task.title} (${task.status})`
+          return changed(`Added #${task.id} ${task.title} (${task.status})`)
         }
         if (action === 'update') {
           const old = tasks.find((task) => task.id === id)
@@ -113,16 +122,18 @@ export function createTodoList() {
           if (title === undefined && status === undefined && note === undefined) throw new Error('nothing to update: pass status, title, or note')
           const task = build({ title: title ?? old.title, status: status ?? old.status, note: note ?? old.note }, old.id)
           tasks = tasks.map((one) => (one === old ? task : one))
-          return `#${task.id} ${task.title} ${old.status === task.status ? 'updated' : `→ ${task.status}`}`
+          return changed(`#${task.id} ${task.title} ${old.status === task.status ? 'updated' : `→ ${task.status}`}`)
         }
         if (action === 'clear') {
           const cleared = tasks.length
           tasks = []
           next = 1
-          return `Cleared ${plural(cleared)}`
+          return changed(`Cleared ${plural(cleared)}`)
         }
-        return tasks.length === 0 ? 'No tasks.' : tasks.map(line).join('\n')
+        return listed(tasks)
       },
     }),
   }
 }
+
+export type TodoList = ReturnType<typeof createTodoList>

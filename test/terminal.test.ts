@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { createApprove, createAsk, createBlocked, createConfirm, createCorrect, createLeftovers, createNewCommand, createNext, createOffer, createRetry, createReview, type ApprovePrompts, type Prompts, type ReviewPrompts } from '../src/adapters/terminal.ts'
+import { createApprove, createAsk, createBlocked, createConfirm, createCorrect, createLeftovers, createNewCommand, createNext, createOffer, createQuestions, createRetry, createReview, type ApprovePrompts, type Prompts, type ReviewPrompts } from '../src/adapters/terminal.ts'
 
 const cancelled = Symbol('cancelled')
 
@@ -451,4 +451,50 @@ test.each([
 
 test('without a terminal there is no going on', async () => {
   expect(await createNext(false)('budgets', task)).toEqual({ kind: 'stop' })
+})
+
+const asked = [
+  { question: 'Which format?', header: 'Format', options: [{ label: 'CSV', description: 'plain' }, { label: 'XL\u001b[2JSX', description: 'sheet' }] },
+  { question: 'Which columns?', header: 'Columns', multiSelect: true, options: [{ label: 'name', description: 'n' }, { label: 'total', description: 't' }] },
+]
+
+/** Prompts that answer each question with the next reply. */
+function replying(...replies: unknown[]) {
+  const shown: any[] = []
+  const next = async (options: object) => (shown.push(options), replies.shift())
+  const prompts = { select: next, multiselect: next, text: next, isCancel: (value: unknown) => value === cancelled }
+  return { shown, prompts: prompts as never }
+}
+
+test('asks each question of the agent, safe to show, and gives back its own labels', async () => {
+  const { prompts, shown } = replying(1, [0, 1])
+  const answered: [string, string][] = []
+
+  const answers = await createQuestions(prompts, (question, answer) => answered.push([question, answer]))(asked)
+
+  expect(answers).toEqual([{ selected: ['XL\u001b[2JSX'] }, { selected: ['name', 'total'] }])
+  expect(shown[0].options.map((option: { label: string }) => option.label)).toEqual(['CSV', 'XL[2JSX', 'Type something.'])
+  expect(shown[0].options[0].hint).toBe('plain')
+  expect(answered).toEqual([
+    ['Which format?', 'XL[2JSX'],
+    ['Which columns?', 'name, total'],
+  ])
+})
+
+test('an answer can be typed, alone or besides what is marked', async () => {
+  const { prompts } = replying(-1, 'JSON', [0, -1], 'and the date')
+
+  const answers = await createQuestions(prompts, () => {})(asked)
+
+  expect(answers).toEqual([
+    { selected: [], typed: 'JSON' },
+    { selected: ['name'], typed: 'and the date' },
+  ])
+})
+
+test('cancelling one question cancels them all', async () => {
+  const { prompts, shown } = replying(cancelled)
+
+  expect(await createQuestions(prompts, () => {})(asked)).toBeUndefined()
+  expect(shown).toHaveLength(1)
 })

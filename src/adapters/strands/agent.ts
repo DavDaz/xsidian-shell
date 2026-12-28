@@ -56,14 +56,14 @@ export function createStrandsConversation(
 
   return {
     // Its tools are its own, and reading or writing is what the person asks of it, so the rest of a request does not apply.
-    run: async ({ instructions, prompt, schema, maxTurns }) => {
+    run: async ({ instructions, prompt, schema, maxTurns, signal }) => {
       actions.edits = 0
       actions.commands = []
-      const response = await session.send({ instructions, prompt, schema, maxTurns })
+      const response = await session.send({ instructions, prompt, schema, maxTurns, signal })
       return { ...response, ...actions }
     },
     context: () => session.context(),
-    compact: () => session.compact(),
+    compact: (focus) => session.compact(focus),
     reset: () => void (session = open()),
   }
 }
