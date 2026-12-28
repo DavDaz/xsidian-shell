@@ -87,7 +87,7 @@ test('a change to a plan under way reads the project and answers only what chang
 
   expect(response.data).toEqual(unchanged)
   expect(requests[0]).toMatchObject({ access: 'read', maxTurns: 8, prompt: 'BRIEF', readBudget: 80_000 - 'BRIEF'.length })
-  for (const part of ['Answer only with what changes', 'is never dropped', 'one layer', 'never a folder', 'authentication', 'exact strings']) {
+  for (const part of ['Answer only with what changes', 'is never dropped', 'do not add another for it', 'one layer', 'never a folder', 'authentication', 'exact strings']) {
     expect(requests[0]?.instructions).toContain(part)
   }
 })

@@ -43,7 +43,7 @@ ${reading(maxTurns)}
 
 Answer only with what changes. What you leave out stays as it is, so leave out every requirement and task that the request does not touch.
 specs: each requirement to rewrite, under its id, and each new one under the next free id. Write it whole, as it must now read. Quote the exact strings, messages, commands and examples of the person in their own words. Do not add requirements they did not ask for.
-tasks: each task to rewrite, under its id, and each new one under the next free id. specs: the numbers of the requirements it covers, such as 2 for S2. Every requirement you rewrite or add needs a task to do it: rewrite the one that covers it, which also opens it again when it is done. A done task is never dropped: to remove or undo something it made, rewrite it. ${TASK_RULES}
+tasks: each task to rewrite, under its id, and each new one under the next free id. specs: the numbers of the requirements it covers, such as 2 for S2. Every requirement you rewrite or add needs a task to do it. When a task already covers a requirement you rewrite, rewrite that task, also when it is done, which opens it again: do not add another for it. Add a task only for work that no task covers. A done task is never dropped: to remove or undo something it made, rewrite it. ${TASK_RULES}
 drop: the tasks not done yet that are no longer wanted, and why.
 ${RISK_RULES}
 

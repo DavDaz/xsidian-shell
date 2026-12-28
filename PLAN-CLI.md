@@ -601,7 +601,24 @@ gentle-shell logs a change of requirements word for word, rewrites the specs it 
 - The planner answers only what changes (`PlanChange`) and `amendDocument` in `core/task-document.ts` decides the rest: a changed spec must have a task to be done (the done ones that cover it are reopened, or the change is refused), a done task is never dropped, a rewritten one keeps its risks, and the header is not touched.
 - The change has a commit of its own, so that it is not taken for the work of a task. A task done before is told to do only what is missing, and its reviewer that the earlier part is not in the diff.
 
-Limits: the planner can understand it wrong, which shows in the lines printed and is corrected with another change at the next question; a new check command is added by hand; a finished feature is only offered a change when it is named; each change runs the planner, at a cost not measured. Not tried with a real model.
+Limits: the planner can understand it wrong, which shows in the lines printed and is corrected with another change at the next question; a new check command is added by hand; a finished feature is only offered a change when it is named.
+
+Trial (2026-12-28, Ergo, about 1.50 USD in all; `~/Work/xsidian-compare/change-requirements`, a note keeper made for it, logs `xsidian-compare-eval/logs/change-requirements-*.log`):
+
+| Change asked | What the planner answered | Result |
+|---|---|---|
+| Between tasks: keep `createdAt` | S1 rewritten, a new T4, though T1 covered S1 and was done | made after the other tasks |
+| On `resume`: old notes keep working | S1 and the pending T4 rewritten | T4 approved, feature approved |
+| Finished: newest note first | S3 rewritten, T3 reopened | redone, one correction, feature approved |
+
+- Planning a change cost 0.010 to 0.015 USD. Most of each run was the tasks and their reviews.
+- After the first change the planner is told to rewrite the task that covers a rewritten requirement, not to add one. The third change was made with that text; one run.
+- The tests the reviewer had added expected the old order after the third change, and the worker updated them.
+
+Found in the trial and not fixed, neither from this change:
+
+- **A correction can be given tests that contradict each other.** The review of T4 blocked on one finding and wrote a test for it, and another for an advisory one that asked for the opposite of what the other tests expected. The correcting worker got both, could not pass them, and T4 ended unfinished (about 0.47 USD for that run). The change asked next settled it.
+- The reviewer is asked about each time it removes its own temporary folder (`rm -rf "$tmpdir"`), 4 times in the trial.
 
 ## Pending: gaps against gentle-shell
 
