@@ -3,7 +3,7 @@ import { addTokens, toolTurns, type Actions, type AgentRunner, type Tokens } fro
 import { AgentError } from '../errors.ts'
 import type { Project, Shell, Workspace } from '../project.ts'
 import { Work, type Triage } from '../schemas.ts'
-import type { Task } from '../task-document.ts'
+import { doneBefore, type Task } from '../task-document.ts'
 import { NOT_STARTED, runChecks, type Check } from './checks.ts'
 import type { Exploration } from './explore.ts'
 import { findings, listAnswers, openDecisions, type Answer } from './triage.ts'
@@ -146,6 +146,7 @@ export function taskBrief({ context, path, document, task }: { context: string; 
     task.files.length > 0 && `Files expected to change:\n${task.files.join('\n')}`,
     // Reached only when the person said so.
     task.status === 'blocked' && `The document says this task was blocked${task.note ? ` (${task.note})` : ''}. The person says that is settled.`,
+    doneBefore(document, task.id) && 'This task was done before and committed, and the plan changed since: read what it made and do only what is missing.',
     'Do only this task. The other tasks are done separately, and the program updates the document and commits.',
   ]
     .filter(Boolean)
@@ -196,10 +197,11 @@ export function taskReview({
   risks: string
 }): ReviewRequest {
   const own = task.specs.map((id) => ({ id, text: specs.find((spec) => spec.id === id)?.text ?? 'See the feature document.' }))
+  const before = doneBefore(document, task.id) ? '\nThe task was done before: what it made then is committed, so it is not in the diff. Read the files to check it.' : ''
 
   return {
     context,
-    asked: `The feature document ${path} says what is wanted:\n${document.slice(0, MAX_DOCUMENT)}\n\nThe change to check is one task of it: ${task.id} (${task.specs.join(', ')}): ${task.title}`,
+    asked: `The feature document ${path} says what is wanted:\n${document.slice(0, MAX_DOCUMENT)}\n\nThe change to check is one task of it: ${task.id} (${task.specs.join(', ')}): ${task.title}${before}`,
     requirements: own.length > 0 ? own : [{ id: task.id, text: task.title }],
     risks,
   }

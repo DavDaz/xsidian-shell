@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { createApprove, createAsk, createBlocked, createConfirm, createCorrect, createLeftovers, createNewCommand, createOffer, createRetry, createReview, type ApprovePrompts, type Prompts, type ReviewPrompts } from '../src/adapters/terminal.ts'
+import { createApprove, createAsk, createBlocked, createConfirm, createCorrect, createLeftovers, createNewCommand, createNext, createOffer, createRetry, createReview, type ApprovePrompts, type Prompts, type ReviewPrompts } from '../src/adapters/terminal.ts'
 
 const cancelled = Symbol('cancelled')
 
@@ -405,4 +405,50 @@ test.each([
   ['no terminal', 'here', false],
 ])('leaves the change after %s', async (_, choice, interactive) => {
   expect(await createOffer(interactive, offering(choice).prompts)(offer)).toEqual({ kind: 'leave' })
+})
+
+function fakeNext(choice: string | symbol, comment: string | symbol = ' by date ') {
+  const shown: any[] = []
+  const prompts = {
+    select: async (options: object) => (shown.push(options), choice),
+    text: async () => comment,
+    isCancel: (value: unknown) => value === cancelled,
+  } as unknown as ReviewPrompts
+
+  return { next: createNext(true, prompts), shown }
+}
+
+const values = (shown: any) => shown.options.map((option: { value: string }) => option.value)
+
+test('asks how to go on to the next task, continuing by default', async () => {
+  const { next, shown } = fakeNext('continue')
+
+  expect(await next('budgets', task)).toEqual({ kind: 'continue' })
+
+  expect(shown[0].message).toBe('Continue with T1: Add [2Jtable?')
+  expect([shown[0].initialValue, values(shown[0])]).toEqual(['continue', ['continue', 'change', 'stop']])
+})
+
+test('about a finished feature it offers a change, leaving it by default', async () => {
+  const { next, shown } = fakeNext('stop')
+
+  expect(await next('bud\u001bgets')).toEqual({ kind: 'stop' })
+
+  expect(shown[0].message).toContain('budgets is finished')
+  expect([shown[0].initialValue, values(shown[0])]).toEqual(['stop', ['stop', 'change']])
+})
+
+test('takes what should change in the words of the person', async () => {
+  expect(await fakeNext('change').next('budgets', task)).toEqual({ kind: 'change', comment: 'by date' })
+})
+
+test.each([
+  ['the choice is cancelled', cancelled, 'x'],
+  ['the comment is cancelled', 'change', cancelled],
+])('stops when %s at the question of how to go on', async (_, choice, comment) => {
+  expect(await fakeNext(choice, comment).next('budgets', task)).toEqual({ kind: 'stop' })
+})
+
+test('without a terminal there is no going on', async () => {
+  expect(await createNext(false)('budgets', task)).toEqual({ kind: 'stop' })
 })

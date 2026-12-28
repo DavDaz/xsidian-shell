@@ -166,6 +166,8 @@ test('the final review commits its correction with the tests of both its checks'
     today: '2026-12-27',
     review: async () => ({ kind: 'approve' }),
     confirm: async () => false,
+    next: async () => ({ kind: 'stop' }),
+    onChange: () => {},
     retry: async () => false,
     correct: async () => true,
     leftovers: async () => 'stop',

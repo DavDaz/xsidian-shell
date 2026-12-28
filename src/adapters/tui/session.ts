@@ -13,7 +13,7 @@ export interface Actions {
 const HELP = `
 /help            shows this
 /doctor          checks Git, the configuration and the visible files; calls no model
-/resume [name]   continues the large change of this branch
+/resume [name]   continues the large change of this branch, or changes it
 /exit            leaves
 
 Enter sends, Alt+Enter adds a line and the up arrow brings back an earlier message.

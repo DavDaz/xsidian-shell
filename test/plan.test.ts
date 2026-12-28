@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
-import { plan, planBrief, revisionBrief } from '../src/core/phases/plan.ts'
-import { taskBrief } from '../src/core/phases/work.ts'
+import { plan, planBrief, planChange, revisionBrief } from '../src/core/phases/plan.ts'
+import { taskBrief, taskReview } from '../src/core/phases/work.ts'
 import { fakeRunner } from './fake-runner.ts'
 import { triageData } from './triage-data.ts'
 
@@ -77,4 +77,30 @@ test('the planner is told the risks and asked to mark each task', async () => {
   expect(requests[0]?.instructions).toContain('authentication')
   expect(requests[0]?.instructions).toContain('optional field')
   expect(requests[0]?.instructions).toContain('only when a short look cannot tell whether one of 1 to 5 applies')
+})
+
+test('a change to a plan under way reads the project and answers only what changes', async () => {
+  const unchanged = { specs: [], tasks: [], drop: [] }
+  const { runner, requests } = fakeRunner(unchanged)
+
+  const response = await planChange(runner, 'BRIEF', 8)
+
+  expect(response.data).toEqual(unchanged)
+  expect(requests[0]).toMatchObject({ access: 'read', maxTurns: 8, prompt: 'BRIEF', readBudget: 80_000 - 'BRIEF'.length })
+  for (const part of ['Answer only with what changes', 'is never dropped', 'one layer', 'never a folder', 'authentication', 'exact strings']) {
+    expect(requests[0]?.instructions).toContain(part)
+  }
+})
+
+const redone = { id: 'T2', specs: ['S1'], title: 'Add the screen', files: [], commit: 'feat: x', status: 'pending' as const }
+const logged = '# Budgets\n\n## Log\n- L1 (2026-12-24, T2): verified\n'
+
+test('a task done before is asked only for what is missing, and reviewed knowing the diff lacks it', () => {
+  const briefed = (document: string) => taskBrief({ context: '', path: 'p.md', document, task: redone })
+  const reviewed = (document: string) => taskReview({ context: '', path: 'p.md', document, specs: [], task: redone, risks: 'item 1' }).asked
+
+  expect(briefed(logged)).toContain('do only what is missing')
+  expect(reviewed(logged)).toContain('not in the diff')
+  expect(briefed('# Budgets\n')).not.toContain('missing')
+  expect(reviewed('# Budgets\n')).not.toContain('not in the diff')
 })

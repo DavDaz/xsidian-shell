@@ -1,11 +1,11 @@
 // The large route: plan the request into a feature document, get it approved, then do one task and one commit at a time.
 // A feature with a risk is reviewed whole when the last task is done.
-import { addTokens, type AgentRunner, type Tokens } from './agent-runner.ts'
+import { addTokens, type AgentResponse, type AgentRunner, type Tokens } from './agent-runner.ts'
 import { documentedTests, projectContext, sequenceLists } from './context.ts'
-import { XsidianError } from './errors.ts'
+import { AgentError, XsidianError } from './errors.ts'
 import { baseline, settle, type Check, type NewCommand } from './phases/checks.ts'
 import type { Step } from './flow.ts'
-import { plan, planBrief, revisionBrief } from './phases/plan.ts'
+import { plan, planBrief, planChange, revisionBrief } from './phases/plan.ts'
 import type { Exploration } from './phases/explore.ts'
 import type { Answer } from './phases/triage.ts'
 import { reviewFeature, type FinalReview } from './phases/final.ts'
@@ -13,6 +13,7 @@ import { featureBrief, featureAsked, taskBrief, taskReview, work, type Leftovers
 import type { Documents, History, Project } from './project.ts'
 import type { Triage } from './schemas.ts'
 import {
+  amendDocument,
   closeReview,
   code,
   completeTask,
@@ -27,11 +28,15 @@ import {
   risksOf,
   slug,
   withoutTaskEntries,
+  type Amendment,
   type Task,
   type TaskDocument,
 } from './task-document.ts'
 
 export type Decision = { kind: 'approve' } | { kind: 'change'; comment: string } | { kind: 'stop' }
+
+/** How to go on with a feature. `change` says what is now wanted. */
+export type Next = { kind: 'continue' } | { kind: 'change'; comment: string } | { kind: 'stop' }
 
 /** `start`: what the task waited for is settled. `skip`: leave it blocked and go on. */
 export type BlockedChoice = 'start' | 'skip' | 'stop'
@@ -48,6 +53,10 @@ export interface LargeDependencies extends Pick<WorkDependencies, 'worker' | 'wo
   today: string
   /** Shows the document and takes the decision on it. `canChange` is false once a task is done. */
   review(document: { path: string; text: string; canChange: boolean }): Promise<Decision>
+  /** Asked between tasks and when resuming. Without a task, the feature is finished. */
+  next(feature: string, task?: Task): Promise<Next>
+  /** Shows what a change rewrote in the plan. */
+  onChange(lines: string[]): void
   /** False when the person cancels. */
   confirm(question: string, defaultYes: boolean): Promise<boolean>
   /**
@@ -136,12 +145,19 @@ class Run {
     }
   }
 
-  private async newPlan(brief: string) {
-    const { planner, limits, onStep } = this.dependencies
-    const { data, tokens, turns, tools, ms } = await plan(planner, brief, limits.planTurns)
+  /** Counts and shows what a run of the planner spent. */
+  private async planned<T>(run: Promise<AgentResponse<T>>): Promise<T> {
+    const { data, tokens, turns, tools, ms } = await run
     this.spent.push(tokens)
-    onStep({ name: 'plan', tokens, turns: [turns], tools, ms })
+    this.dependencies.onStep({ name: 'plan', tokens, turns: [turns], tools, ms })
     return data
+  }
+
+  /** The files of the project, and what the planner is told about them. */
+  private async surroundings() {
+    const { project } = this.dependencies
+    const { files } = await project.list()
+    return { files, sequences: await sequenceLists(project, files), documented: await documentedTests(project, files) }
   }
 
   /** A name no document or branch has: nothing is ever overwritten. */
@@ -172,15 +188,13 @@ class Run {
   }
 
   async start({ request, context, answers, explorations, triage }: LargeInput): Promise<LargeResult> {
-    const { project, history, documents, verify, interactive, today } = this.dependencies
+    const { history, documents, verify, interactive, today, planner, limits } = this.dependencies
     if (!interactive) return this.end({ status: 'blocked', reason: NO_TERMINAL })
     const blocker = await history.blocker()
     if (blocker) return this.end({ status: 'blocked', reason: blocker })
 
-    const { files } = await project.list()
-    const sequences = await sequenceLists(project, files)
-    const documented = await documentedTests(project, files)
-    const planned = await this.newPlan(planBrief({ request, context, answers, explorations, triage, files, sequences, documented }))
+    const brief = planBrief({ request, context, answers, explorations, triage, ...(await this.surroundings()) })
+    const planned = await this.planned(plan(planner, brief, limits.planTurns))
 
     const name = await this.freeName(slug(planned.feature))
     const current = await history.branch()
@@ -214,7 +228,7 @@ class Run {
     const document = parseDocument(await documents.read(name))
     this.feature = name
     this.document = document
-    if (!nextTask(document) && !awaitsReview(document)) return this.end({ status: 'finished' })
+    if (!nextTask(document) && !awaitsReview(document)) return this.finished(name, current, wanted !== undefined)
     if (document.branch && document.branch !== current) return blocked(`Run \`git switch ${document.branch}\` first.`)
     if (!document.branch && (await history.isDefault(current))) {
       return blocked('The document names no branch. Switch to the branch of the feature and run xsidian again.')
@@ -225,7 +239,14 @@ class Run {
 
     await workspace.checkpoint()
     const others = (await workspace.changes()).filter((file) => file !== documents.path(name))
-    if (others.length === 0) return this.run(name, await projectContext(project))
+    if (others.length === 0) {
+      const context = await projectContext(project)
+      const upcoming = nextTask(document)!
+      // A blocked task has its own question, and a document not approved yet is shown first.
+      const asked = upcoming.status !== 'blocked' && (await history.isCommitted(documents.path(name)))
+      const stopped = asked ? await this.proceed(name, context, upcoming) : undefined
+      return stopped ? this.end(stopped) : this.run(name, context)
+    }
 
     const { task, end } = await this.choose(document)
     if (end) return this.end(end)
@@ -234,6 +255,61 @@ class Run {
     if (found === 'stop') return blocked(`There are uncommitted changes: ${others.join(', ')}. Commit or discard them first.`)
 
     return this.run(name, await projectContext(project), found)
+  }
+
+  /** A finished feature can still be changed: when the person names it, on its branch and with nothing uncommitted. */
+  private async finished(name: string, current: string, named: boolean): Promise<LargeResult> {
+    const { project, history, documents, workspace, next } = this.dependencies
+    const done = () => this.end({ status: 'finished' })
+    const branch = this.document!.branch
+    if (!named || (branch ? branch !== current : await history.isDefault(current))) return done()
+    if (!(await history.isCommitted(documents.path(name)))) return done()
+    await workspace.checkpoint()
+    if ((await workspace.changes()).length > 0) return done()
+
+    const answer = await next(name)
+    if (answer.kind !== 'change') return done()
+    const context = await projectContext(project)
+    const failed = await this.change(name, context, answer.comment)
+    return failed ? this.end(failed) : this.run(name, context)
+  }
+
+  /** Asks how to go on to `task`, changing the plan first if asked to. Returns how the run ends, if it does. */
+  private async proceed(name: string, context: string, task: Task): Promise<End | undefined> {
+    const answer = await this.dependencies.next(name, task)
+    if (answer.kind === 'stop') return { status: 'paused' }
+    if (answer.kind === 'change') return this.change(name, context, answer.comment)
+  }
+
+  /** Rewrites the plan as the person now wants it, in a commit of its own. Returns how the run ends, if it fails. */
+  private async change(name: string, context: string, comment: string): Promise<End | undefined> {
+    const { documents, history, planner, limits, today, onChange } = this.dependencies
+    const path = documents.path(name)
+    const text = await documents.read(name)
+    const left = (reason: string): End => ({ status: 'failed', reason: `The plan is not changed. ${reason}` })
+
+    let amended: Amendment
+    try {
+      const brief = revisionBrief({ context, document: text, comment, ...(await this.surroundings()) })
+      amended = amendDocument(text, await this.planned(planChange(planner, brief, limits.planTurns)), comment, today)
+    } catch (error) {
+      if (!(error instanceof XsidianError)) throw error
+      if (error instanceof AgentError) this.spent.push(error.tokens)
+      return left(error.message)
+    }
+
+    await documents.write(name, amended.text)
+    try {
+      await history.commit([path], `docs(odd): change the plan of ${name}`, '')
+    } catch (error) {
+      if (!(error instanceof XsidianError)) throw error
+      await documents.write(name, text)
+      return left(error.message)
+    }
+
+    this.document = parseDocument(amended.text)
+    for (const id of amended.tasks) this.aside.delete(id)
+    onChange(amended.lines)
   }
 
   /**
@@ -360,7 +436,7 @@ class Run {
 
   /** The approved document is committed, which is how a later run knows it was approved. */
   private async approval(name: string, context: string): Promise<End | undefined> {
-    const { documents, history, project, review, today } = this.dependencies
+    const { documents, history, review, today, planner, limits } = this.dependencies
     const path = documents.path(name)
     let text = await documents.read(name)
 
@@ -372,10 +448,8 @@ class Run {
       if (decision.kind === 'stop') return { status: 'paused', reason: 'The document is not approved yet.' }
       if (decision.kind === 'approve') break
 
-      const { files } = await project.list()
-      const sequences = await sequenceLists(project, files)
-      const documented = await documentedTests(project, files)
-      const planned = await this.newPlan(revisionBrief({ context, document: text, comment: decision.comment, files, sequences, documented }))
+      const brief = revisionBrief({ context, document: text, comment: decision.comment, ...(await this.surroundings()) })
+      const planned = await this.planned(plan(planner, brief, limits.planTurns))
       text = reviseDocument(text, planned, decision.comment, today, this.dependencies.verify)
       await documents.write(name, text)
     }
@@ -601,7 +675,7 @@ class Run {
     const next = nextTask(this.document, this.aside)
     // With nothing left, or a blocked task ahead, choosing the next one says so or asks.
     if (!next || next.status === 'blocked') return
-    if (!(await confirm(`Continue with ${next.id}: ${next.title}?`, true))) return { status: 'paused' }
+    return this.proceed(name, context, next)
   }
 }
 

@@ -1,13 +1,13 @@
 import { expect, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, existsSync } from 'node:fs'
+import { chmodSync, existsSync, readFileSync } from 'node:fs'
 import { GitHistory } from '../src/adapters/git-history.ts'
 import { GitProject } from '../src/adapters/git-project.ts'
 import { GitWorkspace } from '../src/adapters/git-workspace.ts'
 import { createShell } from '../src/adapters/shell.ts'
 import { createStrandsRunner } from '../src/adapters/strands/agent.ts'
 import { TaskDocuments } from '../src/adapters/task-documents.ts'
-import { resumeLarge, startLarge, type LargeDependencies } from '../src/core/large.ts'
+import { resumeLarge, startLarge, type LargeDependencies, type Next } from '../src/core/large.ts'
 import { renderDocument } from '../src/core/task-document.ts'
 import { ScriptedModel } from './scripted-model.ts'
 import { git, tempDirectory, tempRepo, write } from './temp-repo.ts'
@@ -73,6 +73,8 @@ test('one run does the first task, resume does the rest: a commit each, nothing 
       today: '2026-12-23',
       review: async () => ({ kind: 'approve' }),
       confirm: async () => goOn,
+      next: async () => ({ kind: goOn ? 'continue' : 'stop' }),
+      onChange: () => {},
       retry: async () => true,
       leftovers: async () => 'stop',
       blocked: async () => 'stop',
@@ -156,6 +158,8 @@ test('resume reviews what was left in a risky task, and commits only what is app
       today: '2026-12-23',
       review: async () => ({ kind: 'approve' }),
       confirm: async () => false,
+      next: async () => ({ kind: 'stop' }),
+      onChange: () => {},
       retry: async () => false,
       correct: async () => false,
       leftovers: async () => 'check',
@@ -235,6 +239,8 @@ Risk: none.
       today: '2026-12-24',
       review: async () => ({ kind: 'approve' }),
       confirm: async () => true,
+      next: async () => ({ kind: 'continue' }),
+      onChange: () => {},
       retry: async () => false,
       correct: async () => false,
       leftovers: async () => 'stop',
@@ -306,6 +312,8 @@ test('the final review sees what every task committed, not the document', async 
       interactive: true,
       today: '2026-12-27',
       review: async () => ({ kind: 'approve' }),
+      next: async () => ({ kind: 'continue' }),
+      onChange: () => {},
       confirm: async () => true,
       retry: async () => false,
       correct: async () => false,
@@ -327,4 +335,95 @@ test('the final review sees what every task committed, not the document', async 
   expect(last).not.toContain('+++ b/odd/tasks/pair.md')
   expect(show(root, 'log', '-1', '--format=%s')).toBe('docs(odd): review pair')
   expect(show(root, 'status', '--porcelain')).toBe('')
+})
+
+test('a change asked in the middle, and another once finished, redo only the task it affects', async () => {
+  const root = tempRepo({ 'a.ts': 'a\n' })
+  git(root, 'symbolic-ref', 'HEAD', 'refs/heads/main')
+  git(root, 'config', 'user.name', 't')
+  git(root, 'config', 'user.email', 't@t')
+  git(root, 'commit', '--quiet', '-m', 'init')
+
+  const task = (name: string) => ({ title: `Add ${name}`, specs: [name === 'one' ? 1 : 2], files: [`${name}.ts`], commit: `feat: add ${name}` })
+  const planned = { feature: 'pair', title: 'Pair', objective: 'Add two.', specs: ['one.ts says one', 'two.ts says two'], checks: [], tasks: [task('one'), task('two')] }
+  const rewrite = (word: string) => ({
+    specs: [{ id: 'S1', text: `one.ts says ${word}` }],
+    tasks: [{ id: 'T1', title: `Say ${word}`, specs: [1], files: ['one.ts'], commit: `feat: say ${word}` }],
+    drop: [],
+  })
+  const answers = [planned, rewrite('uno'), rewrite('ein')]
+  const planner = new ScriptedModel((self) => ({ name: 'strands_structured_output', input: answers[self.turns - 1]! }))
+
+  const report = { name: 'strands_structured_output', input: { done: true, summary: 'Done', checks: [] } }
+  const create = (name: string) => ({ name: 'create_file', input: { path: `${name}.ts`, content: `${name}\n` } })
+  const say = (from: string, to: string) => ({ name: 'edit_files', input: { edits: [{ path: 'one.ts', old_text: from, new_text: to }] } })
+  // T1, then T1 again after the first change, T2, and T1 once more after the second.
+  const calls = [create('one'), report, say('one', 'uno'), report, create('two'), report, say('uno', 'ein'), report]
+  const worker = new ScriptedModel((self) => calls[self.turns - 1]!)
+  const unused = new ScriptedModel(() => {
+    throw new Error('No task carries a risk')
+  })
+
+  const shown: string[][] = []
+  async function dependencies(...nexts: Next[]): Promise<LargeDependencies> {
+    const load = async () => []
+    const project = await GitProject.open(root, load)
+    const workspace = new GitWorkspace(project.root, load)
+    const shell = createShell(project.root, async () => 'once')
+    return {
+      project,
+      planner: createStrandsRunner({ model: 'unused' }, project, planner),
+      worker: createStrandsRunner({ model: 'unused' }, project, worker, { workspace, shell }),
+      verifier: { runner: createStrandsRunner({ model: 'unused' }, project, unused), maxTurns: 6 },
+      workspace,
+      shell,
+      history: new GitHistory(project.root),
+      documents: new TaskDocuments(project.root),
+      verify: [],
+      limits: { planTurns: 4, workTurns: 6 },
+      interactive: true,
+      today: '2026-12-28',
+      review: async () => ({ kind: 'approve' }),
+      confirm: async () => true,
+      next: async () => nexts.shift()!,
+      onChange: (lines) => shown.push(lines),
+      retry: async () => false,
+      correct: async () => false,
+      leftovers: async () => 'stop',
+      blocked: async () => 'stop',
+      newCommand: async () => undefined,
+      onStep: () => {},
+      onTask: () => {},
+      onBaseline: () => {},
+      onFinal: () => {},
+    }
+  }
+
+  const first = await startLarge(await dependencies({ kind: 'change', comment: 'say uno' }, { kind: 'continue' }), {
+    request: 'add two files',
+    context: '',
+    answers: [],
+    explorations: [],
+    triage: triageData({ resumable: false }),
+  })
+  expect(first.status).toBe('finished')
+
+  const second = await resumeLarge(await dependencies({ kind: 'change', comment: 'say ein' }), 'pair')
+
+  expect(second.status).toBe('finished')
+  expect(show(root, 'log', '--reverse', '--format=%s', 'main..HEAD').split('\n')).toEqual([
+    'docs(odd): plan pair',
+    'feat: add one',
+    'docs(odd): change the plan of pair',
+    'feat: say uno',
+    'feat: add two',
+    'docs(odd): change the plan of pair',
+    'feat: say ein',
+  ])
+  expect([readFileSync(`${root}/one.ts`, 'utf8'), show(root, 'status', '--porcelain')]).toEqual(['ein\n', ''])
+  const document = show(root, 'show', 'HEAD:odd/tasks/pair.md')
+  expect(document).toContain('- S1. one.ts says ein')
+  expect(document).toContain('change requested): "say uno"')
+  expect(document).toContain('plan changed): S1 rewritten; T1 reopened')
+  expect(shown).toHaveLength(2)
 })

@@ -1,7 +1,7 @@
 // Questions to the person at the terminal.
 import * as clack from '@clack/prompts'
 import type { Choice, CommitDependencies } from '../core/commit.ts'
-import type { BlockedChoice, Decision, LargeDependencies } from '../core/large.ts'
+import type { BlockedChoice, Decision, LargeDependencies, Next } from '../core/large.ts'
 import type { Question } from '../core/schemas.ts'
 import { blockers, clean, cleanLines, outputTail, visible } from './report.ts'
 import { outsidePaths, type Approval } from './shell.ts'
@@ -95,6 +95,12 @@ export function createConfirm(
   }
 }
 
+/** What should change, in the words of the person. Undefined when they cancel. */
+async function askChange(prompts: Pick<ReviewPrompts, 'text' | 'isCancel'>): Promise<string | undefined> {
+  const comment = await prompts.text({ message: 'What should change?', validate: (value) => (value?.trim() ? undefined : 'Write what to change') })
+  return prompts.isCancel(comment) ? undefined : String(comment).trim()
+}
+
 /** Shows the feature document and takes the decision on it. */
 export function createReview(
   interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY),
@@ -117,8 +123,32 @@ export function createReview(
     if (prompts.isCancel(choice) || choice === 'stop') return { kind: 'stop' }
     if (choice === 'approve') return { kind: 'approve' }
 
-    const comment = await prompts.text({ message: 'What should change?', validate: (value) => (value?.trim() ? undefined : 'Write what to change') })
-    return prompts.isCancel(comment) ? { kind: 'stop' } : { kind: 'change', comment: String(comment).trim() }
+    const comment = await askChange(prompts)
+    return comment === undefined ? { kind: 'stop' } : { kind: 'change', comment }
+  }
+}
+
+/** Asks how to go on with a feature: to the next task, or with a change. Stops when nobody can be asked. */
+export function createNext(
+  interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY),
+  prompts: ReviewPrompts = clack,
+): LargeDependencies['next'] {
+  return async (feature, task) => {
+    if (!interactive) return { kind: 'stop' }
+
+    const change = { value: 'change' as const, label: 'Change something', hint: 'say what; the plan is rewritten, which spends tokens' }
+    const choice = await prompts.select<Next['kind']>({
+      message: task ? `Continue with ${task.id}: ${clean(task.title)}?` : `${clean(feature)} is finished.`,
+      options: task
+        ? [{ value: 'continue', label: 'Continue' }, change, { value: 'stop', label: 'Stop here', hint: 'resume later' }]
+        : [{ value: 'stop', label: 'Leave it as it is' }, change],
+      initialValue: task ? 'continue' : 'stop',
+    })
+    if (prompts.isCancel(choice) || choice === 'stop') return { kind: 'stop' }
+    if (choice === 'continue') return { kind: 'continue' }
+
+    const comment = await askChange(prompts)
+    return comment === undefined ? { kind: 'stop' } : { kind: 'change', comment }
   }
 }
 

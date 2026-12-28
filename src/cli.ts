@@ -7,13 +7,13 @@ import { GitHistory } from './adapters/git-history.ts'
 import { GitProject } from './adapters/git-project.ts'
 import { GitWorkspace } from './adapters/git-workspace.ts'
 import { createMeter } from './adapters/pricing.ts'
-import { formatBaseline, formatCall, formatCommit, formatError, formatFinal, formatHeader, formatLarge, formatReport, formatStep, formatTask, formatTokens, visible } from './adapters/report.ts'
+import { formatBaseline, formatCall, formatChange, formatCommit, formatError, formatFinal, formatHeader, formatLarge, formatReport, formatStep, formatTask, formatTokens, visible } from './adapters/report.ts'
 import { openProbe } from './adapters/probe.ts'
 import { createStrandsRunner, logWarningsTo } from './adapters/strands/agent.ts'
 import { createShell } from './adapters/shell.ts'
 import { TaskDocuments } from './adapters/task-documents.ts'
 import { saveFindings } from './adapters/task-store.ts'
-import { consoleFront, createApprove, createAsk, createBlocked, createConfirm, createCorrect, createLeftovers, createNewCommand, createOffer, createRetry, createReview, type Front } from './adapters/terminal.ts'
+import { consoleFront, createApprove, createAsk, createBlocked, createConfirm, createCorrect, createLeftovers, createNewCommand, createNext, createOffer, createRetry, createReview, type Front } from './adapters/terminal.ts'
 import { createScreen } from './adapters/tui/screen.ts'
 import { runSession } from './adapters/tui/session.ts'
 import { commitSmall } from './core/commit.ts'
@@ -51,7 +51,9 @@ probes in a temporary copy of the project. What it blocks gets one correction, i
 you agree; a change still blocked is never committed by xsidian. The tests it wrote
 are added to the project by the worker.
 resume continues the feature of the current branch, and can take the changes a
-task left uncommitted. xsidian never pushes.
+task left uncommitted. Between tasks and on resume you can change something: the
+plan is rewritten and only the tasks it affects are done again. resume <feature>
+also takes a change to a finished feature, on its branch. xsidian never pushes.
 What it explored is saved in .xsidian/.
 It sends data to your AWS account and spends its tokens.`
 
@@ -129,6 +131,8 @@ async function openRun(flags: ModelFlags, { print, prompts, interactive }: Front
     today: new Intl.DateTimeFormat('en-CA').format(new Date()),
     review: createReview(interactive, prompts, print),
     confirm: createConfirm(interactive, prompts),
+    next: createNext(interactive, prompts),
+    onChange: (lines: string[]) => print(`\n${formatChange(lines)}\n`),
     retry,
     leftovers: createLeftovers(interactive, prompts),
     blocked: createBlocked(interactive, prompts),

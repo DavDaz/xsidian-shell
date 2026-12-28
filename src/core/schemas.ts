@@ -70,6 +70,15 @@ export const Work = z.object({
 
 export type Work = z.infer<typeof Work>
 
+/** What the planner says of one task. */
+const PlannedTask = z.object({
+  title: z.string().min(1).describe('What this task does'),
+  specs: z.array(z.number().int().min(1)).min(1).describe('Positions in specs, starting at 1'),
+  files: z.array(z.string().min(1)).max(12).describe('Files to change or create, each one a file and never a folder'),
+  commit: z.string().min(1).describe('Conventional commit message, such as "feat: add budgets table"'),
+  risks: z.array(riskItem).optional().describe('Numbers in the high-risk list that apply to this task. Empty when none does'),
+})
+
 export const Plan = z.object({
   feature: z.string().min(1).describe('Short name of the feature, 2 to 4 words, used for the file and the branch'),
   title: z.string().min(1),
@@ -84,21 +93,37 @@ export const Plan = z.object({
     .max(8)
     .describe('Commands of the project that show the whole change works, run from its root. Empty when it has none'),
   tasks: z
-    .array(
-      z.object({
-        title: z.string().min(1).describe('What this task does'),
-        specs: z.array(z.number().int().min(1)).min(1).describe('Positions in specs, starting at 1'),
-        files: z.array(z.string().min(1)).max(12).describe('Files to change or create, each one a file and never a folder'),
-        commit: z.string().min(1).describe('Conventional commit message, such as "feat: add budgets table"'),
-        risks: z.array(riskItem).optional().describe('Numbers in the high-risk list that apply to this task. Empty when none does'),
-      }),
-    )
+    .array(PlannedTask)
     .min(1)
     .max(10)
     .describe('In the order to do them. Each one is a commit that leaves the project working'),
 })
 
 export type Plan = z.infer<typeof Plan>
+
+const taskId = z.string().regex(/^T\d+$/)
+
+/** What a change asked for during a large change rewrites in its plan. What it leaves out stays as it is. */
+export const PlanChange = z.object({
+  specs: z
+    .array(
+      z.object({
+        id: z.string().regex(/^S\d+$/).describe('The requirement to rewrite, such as "S2", or the next free id for a new one'),
+        text: z.string().min(1).describe('The whole requirement as it now reads. Quote the exact strings and examples of the person'),
+      }),
+    )
+    .max(20)
+    .describe('Only the requirements that change or are new'),
+  tasks: z
+    .array(PlannedTask.extend({ id: taskId.describe('The task to rewrite, such as "T1", or the next free id for a new one') }))
+    .max(10)
+    .describe('Only the tasks that change or are new'),
+  drop: z
+    .array(z.object({ id: taskId.describe('A task not done yet that is no longer wanted'), reason: z.string().min(1) }))
+    .max(10),
+})
+
+export type PlanChange = z.infer<typeof PlanChange>
 
 export const Review = z.object({
   requirements: z.array(

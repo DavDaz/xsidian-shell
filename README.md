@@ -144,6 +144,19 @@ xsidian resume budgets    # odd/tasks/budgets.md
 - **Commits and branches run no Git hooks**, because the worker can edit what they call. xsidian names the hooks it skipped. Put what they check in `verify`, or leave it to CI.
 - xsidian never pushes, deletes a branch or rewrites history.
 
+### Changing your mind
+
+Between tasks xsidian asks whether to continue, change something or stop, and `resume` asks the same before it starts. It does not with uncommitted changes, nor when the next task is blocked: those have questions of their own. A finished feature takes a change too: `xsidian resume <feature>`, on its branch, with the document committed and nothing uncommitted.
+
+Say what you want changed. The planner reads a little and answers with only what changes. xsidian puts it in the document, shows the lines, commits it as `docs(odd): change the plan of <feature>` and goes on without asking you to approve it, as gentle-shell does. It spends tokens.
+
+- Only the requirements and tasks affected are rewritten. A done task among them is pending again and becomes a new commit; the rest stays as it was, letter for letter.
+- Every changed requirement gets a task that does it. Only a task not done can be dropped.
+- A rewritten task keeps its risks, so a change cannot skip a review. A reviewed feature with a risk is reviewed again once a task is done after the change.
+- The checks in the header do not change. Add a new command there by hand.
+- The log keeps what you asked for word for word, and what changed.
+- If the change cannot be made, the document is left as it was and xsidian exits with code 1.
+
 ## Review of risky changes
 
 A change has a high risk when a mistake would be hard to detect, hard to undo, or reaches beyond the change: data, security, a contract others use, concurrency, delivery, or code no test covers. The list is the one of gentle-shell, so these do not count: saving new records, a development or test database that a seed or backup rebuilds, adding a flag, command or optional field, and a change to a contract that you asked for. Triage reports it. On a large change the planner marks each task (`Risk: item 2.` on its line); a risk of the header that no task marks applies to every task.

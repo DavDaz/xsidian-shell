@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { formatBaseline, formatCall, formatCommit, formatError, formatFinal, formatHeader, formatLarge, formatReport, formatSpent, formatStep, formatTask, formatTokens } from '../src/adapters/report.ts'
+import { formatBaseline, formatCall, formatChange, formatCommit, formatError, formatFinal, formatHeader, formatLarge, formatReport, formatSpent, formatStep, formatTask, formatTokens } from '../src/adapters/report.ts'
 import { AgentError, XsidianError } from '../src/core/errors.ts'
 import type { FlowResult } from '../src/core/flow.ts'
 import { FAKE_TOKENS } from './fake-runner.ts'
@@ -73,10 +73,10 @@ test('a paused feature lists its tasks and how to continue', () => {
 test('a finished one says so, with the skipped hooks', () => {
   const report = large({ status: 'finished', risk: 'item 1 (new table).', skippedHooks: ['pre-commit'] })
 
-  expect(report).toContain('All tasks are done. Nothing was pushed.')
+  expect(report).toContain('All tasks are done. To change something, run `xsidian resume budgets` on this branch. Nothing was pushed.')
   expect(report).toContain('Commit hooks not run: pre-commit.')
   expect(report).not.toContain('Nobody')
-  expect(report).not.toContain('resume')
+  expect(report).not.toContain('to continue')
 })
 
 test('says what a task waits for, and does not call a dropped one done', () => {
@@ -84,7 +84,7 @@ test('says what a task waits for, and does not call a dropped one done', () => {
   const blocked = { ...task, id: 'T2', title: 'Pay', status: 'blocked' as const, note: 'no \u001b[2Jkey' }
 
   expect(large({ tasks: [dropped, blocked] })).toContain('- T1 dropped (L3): Old\n- T2 blocked (no [2Jkey): Pay')
-  expect(large({ status: 'finished', tasks: [dropped] })).toContain('All tasks are done or dropped. Nothing was pushed.')
+  expect(large({ status: 'finished', tasks: [dropped] })).toContain('All tasks are done or dropped. To change something, run `xsidian resume budgets` on this branch. Nothing was pushed.')
 })
 
 test('one that could not start says only why', () => {
@@ -520,4 +520,8 @@ test('says which tests of the review were added and which were only proposed, wi
 test('says when the review could run nothing, and what changed outside it', () => {
   expect(reviewedWith({ unprobed: 'no space' })).toContain('Nothing was run, the change was only read: no space')
   expect(reviewedWith({ status: 'inconclusive', moved: ['a.ts', 'b.ts'] })).toContain('Changed while it was reviewed, so it is not approved: a.ts, b.ts')
+})
+
+test('shows the lines a change rewrote in the plan', () => {
+  expect(formatChange(['- S1. By\u001b[2J date', '- T1 (S1) x. Status: pending.'])).toBe('The plan changed:\n- S1. By[2J date\n- T1 (S1) x. Status: pending.')
 })

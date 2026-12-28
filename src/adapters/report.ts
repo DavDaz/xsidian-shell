@@ -255,7 +255,8 @@ export function formatLarge({ status, reason, feature, path, tasks, unpassed, sk
 
   const list = tasks.map((task) => `- ${task.id} ${task.status}${task.note ? ` (${clean(task.note)})` : ''}: ${clean(task.title)}`)
   const all = tasks.some((task) => task.status === 'dropped') ? 'All tasks are done or dropped.' : 'All tasks are done.'
-  const next = status === 'finished' ? all : `Run \`xsidian resume ${clean(feature)}\` to continue.`
+  const resume = `\`xsidian resume ${clean(feature)}\``
+  const next = status === 'finished' ? `${all} To change something, run ${resume} on this branch.` : `Run ${resume} to continue.`
 
   return [
     [`Feature: ${clean(path ?? feature)}`, ...list].join('\n'),
@@ -263,6 +264,11 @@ export function formatLarge({ status, reason, feature, path, tasks, unpassed, sk
     [...(reason ? [clean(reason)] : []), `${next}${status === 'failed' || reason ? '' : ' Nothing was pushed.'}`].join('\n'),
     ...(skippedHooks.length > 0 ? [`Commit hooks not run: ${skippedHooks.join(', ')}.`] : []),
   ].join('\n\n')
+}
+
+/** The lines of the plan that a change left as they now read. */
+export function formatChange(lines: string[]): string {
+  return ['The plan changed:', ...lines.map(clean)].join('\n')
 }
 
 /** Decisions that came up after the person had answered, which the agent took by itself. */

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
-import { closeReview, completeTask, featureRequirements, featureRisk, nextTask, parseDocument, renderDocument, replaceCheck, reviseDocument, risksOf, slug, withoutTaskEntries } from '../src/core/task-document.ts'
-import type { Plan } from '../src/core/schemas.ts'
+import { amendDocument, closeReview, completeTask, doneBefore, featureRequirements, featureRisk, nextTask, parseDocument, renderDocument, replaceCheck, reviseDocument, risksOf, slug, withoutTaskEntries } from '../src/core/task-document.ts'
+import type { Plan, PlanChange } from '../src/core/schemas.ts'
 
 const plan: Plan = {
   feature: 'budgets',
@@ -311,4 +311,117 @@ test('the log entries of the tasks are left out, and the rest stays', () => {
   expect(text).not.toContain('verified')
   expect(text).not.toContain('note of the worker')
   for (const kept of ['original request', 'decisions', 'change requested', '## Specs', 'Status: done']) expect(text).toContain(kept)
+})
+
+const change = (over: Partial<PlanChange> = {}): PlanChange => ({ specs: [], tasks: [], drop: [], ...over })
+/** T1 is done, T2 is not. */
+const started = completeTask(renderDocument(input), 'T1', 'verified', '2026-12-24')
+const amend = (text: string, asked: Partial<PlanChange>, comment = 'by date') => amendDocument(text, change(asked), comment, '2026-12-25')
+const task = (id: string, title: string, specs: number[], more: Partial<PlanChange['tasks'][number]> = {}) => ({ id, title, specs, files: [], commit: 'feat: x', ...more })
+
+test('a change rewrites specs and tasks in their lines, adds the new ones at the end and leaves the rest', () => {
+  const amended = amend(
+    started,
+    {
+      specs: [
+        { id: 'S1', text: 'The screen lists budgets by date' },
+        { id: 'S3', text: 'It filters by month' },
+      ],
+      tasks: [task('T1', 'Add the date', [1], { files: ['a.sql'], commit: 'feat(db): add date' }), task('T3', 'Add the filter', [3])],
+    },
+    'by date, and filter by month',
+  )
+
+  const rewritten = '- T1 (S1) Add the date. Files: `a.sql`. Commit: `feat(db): add date`. Route: inline. Status: pending.'
+  const added = '- T3 (S3) Add the filter. Commit: `feat: x`. Route: inline. Status: pending.'
+  expect(amended.text).toBe(
+    `${started
+      .replace('- S1. The screen lists budgets\n', '- S1. The screen lists budgets by date\n')
+      .replace('- S2. It exports CSV\n', '- S2. It exports CSV\n- S3. It filters by month\n')
+      .replace(/- T1 .*\n/, `${rewritten}\n`)
+      .replace(/(- T2 .*\n)/, `$1${added}\n`)}- L4 (2026-12-25, change requested): "by date, and filter by month"\n- L5 (2026-12-25, plan changed): S1 rewritten; S3 added; T1 reopened; T3 added\n`,
+  )
+  expect(amended.lines).toEqual(['- S1. The screen lists budgets by date', '- S3. It filters by month', rewritten, added])
+  expect(amended.tasks).toEqual(['T1', 'T3'])
+})
+
+test('a changed spec that no open task covers reopens the done ones that cover it', () => {
+  const finished = completeTask(started, 'T2', 'verified', '2026-12-24')
+
+  const amended = amend(finished, { specs: [{ id: 'S2', text: 'It exports XLSX' }] })
+
+  expect(parseDocument(amended.text).tasks.map((one) => one.status)).toEqual(['done', 'pending'])
+  expect(amended.text).toContain('plan changed): S2 rewritten; T2 reopened')
+  expect(amended.tasks).toEqual(['T2'])
+  expect(amended.lines.at(-1)).toStartWith('- T2 (S1, S2) Add the screen.')
+})
+
+test('a rewritten spec takes the lines indented under it', () => {
+  const noted = started.replace('- S1. The screen lists budgets\n', '- S1. The screen lists budgets\n  - by name\n')
+
+  expect(amend(noted, { specs: [{ id: 'S1', text: 'By date' }] }).text).toContain('- S1. By date\n- S2.')
+})
+
+test('a task is dropped with the reason in the log', () => {
+  const amended = amend(started, { drop: [{ id: 'T2', reason: 'no screen wanted' }] })
+
+  const [, second] = parseDocument(amended.text).tasks
+  expect([second?.status, second?.note]).toEqual(['dropped', 'L5'])
+  expect(amended.text).toEndWith('plan changed): T2 dropped: no screen wanted\n')
+  expect(amended.lines).toEqual(['- T2 (S1, S2) Add the screen. Commit: `feat: add budgets screen`. Route: inline. Status: dropped (L5).'])
+})
+
+test('a blocked task that is rewritten is pending again', () => {
+  const blocked = started.replace('Status: pending.', 'Status: blocked: waits for an admin.')
+
+  const amended = amend(blocked, { tasks: [task('T2', 'Add the screen', [1])] })
+
+  expect(parseDocument(amended.text).tasks[1]).toMatchObject({ status: 'pending' })
+  expect(amended.text).toContain('plan changed): T2 rewritten')
+})
+
+test('a rewritten task keeps its risks and may add others', () => {
+  const marks = renderDocument({ ...input, plan: risky })
+
+  const amended = amend(marks, { tasks: [task('T1', 'Add the table', [1], { risks: [5] })] })
+
+  expect(parseDocument(amended.text).tasks[0]?.risks).toEqual([1, 2, 5])
+})
+
+test.each([
+  ['a done task is dropped', { drop: [{ id: 'T1', reason: 'r' }] }, 'T1 is done'],
+  ['a task it drops is not there', { drop: [{ id: 'T9', reason: 'r' }] }, 'There is no T9'],
+  ['no task does a new spec', { specs: [{ id: 'S3', text: 'New' }] }, 'No task does S3'],
+  ['nothing changes', {}, 'changes nothing'],
+  ['a task is named twice', { tasks: [task('T2', 'a', [1])], drop: [{ id: 'T2', reason: 'r' }] }, 'T2 twice'],
+  ['a spec is named twice', { specs: [{ id: 'S1', text: 'a' }, { id: 'S1', text: 'b' }] }, 'S1 twice'],
+])('a change is refused when %s', (_, asked, message) => {
+  expect(() => amend(started, asked)).toThrow(message)
+})
+
+test('specs written another way cannot be changed, and the tasks still can', () => {
+  const other = '## Specs\n1. It lists\n\n## Tasks\n- T1 (S1) a. Status: pending.\n'
+
+  expect(() => amend(other, { specs: [{ id: 'S1', text: 'x' }] })).toThrow('- S1.')
+  expect(amend(other, { tasks: [task('T1', 'b', [1])] }).text).toContain('- T1 (S1) b.')
+})
+
+test('what the person asked is kept word for word, and cannot start a section', () => {
+  const amended = amend(started, { drop: [{ id: 'T2', reason: 'r' }] }, 'first  line\n## Tasks\n- T9')
+
+  expect(amended.text).toContain('change requested): "first  line\n  ## Tasks\n  - T9"\n')
+  expect(parseDocument(amended.text).tasks).toHaveLength(2)
+})
+
+test('a task was done before when the log has it', () => {
+  expect([doneBefore(started, 'T1'), doneBefore(started, 'T2')]).toEqual([true, false])
+})
+
+test('a reviewed feature is reviewed again once a changed task is done', () => {
+  const closed = closeReview(completeTask(started, 'T2', 'verified', '2026-12-24'), 'approved', '2026-12-24')
+
+  const amended = amend(closed, { specs: [{ id: 'S2', text: 'XLSX' }] })
+
+  expect(parseDocument(amended.text).reviewed).toBe(true)
+  expect(parseDocument(completeTask(amended.text, 'T2', 'verified', '2026-12-25')).reviewed).toBe(false)
 })

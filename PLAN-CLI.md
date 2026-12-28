@@ -592,6 +592,17 @@ The fault case once more with the last fix (2026-12-27, 0.603 USD): rejected (19
 - The variation selector fault was not found this time, so the feature was committed with it. One run in three blocked it.
 - A test of the second review was listed and not added: after a correction there was no other worker, as the plan said. David asked for them too: when the check of a correction approves, another worker adds its new tests that passed, and in a final review they are committed with the correction. Not tried with a real model.
 
+### Changing the plan of a large change (2026-12-28, branch `feat/change-requirements`)
+
+gentle-shell logs a change of requirements word for word, rewrites the specs it touches and reopens only its task. xsidian allowed changes only while every task was pending, and afterwards the file was edited by hand.
+
+- Decided by David: a change can be asked between tasks, on `resume` and once the feature is finished; it is not approved, the lines it rewrote are shown, as in gentle-shell.
+- "Continue with T2?" is now a choice of three (`core/large.ts`, `Next`): continue, change something, stop. `resume` asks it too, so it takes one more Enter.
+- The planner answers only what changes (`PlanChange`) and `amendDocument` in `core/task-document.ts` decides the rest: a changed spec must have a task to be done (the done ones that cover it are reopened, or the change is refused), a done task is never dropped, a rewritten one keeps its risks, and the header is not touched.
+- The change has a commit of its own, so that it is not taken for the work of a task. A task done before is told to do only what is missing, and its reviewer that the earlier part is not in the diff.
+
+Limits: the planner can understand it wrong, which shows in the lines printed and is corrected with another change at the next question; a new check command is added by hand; a finished feature is only offered a change when it is named; each change runs the planner, at a cost not measured. Not tried with a real model.
+
 ## Pending: gaps against gentle-shell
 
 Reviewed on 2026-12-26 and 2026-12-27 against gentle-shell 5.4.0, installed in `~/.local/lib/node_modules/gentle-pi/`. The aim is to follow its way of working; a difference needs a reason David agreed to. Done: which commands ask, test first, statuses (A), the risk list (B), the final review (C) and the probes (D).
@@ -600,7 +611,6 @@ Reviewed on 2026-12-26 and 2026-12-27 against gentle-shell 5.4.0, installed in `
 
 ### Smaller differences, not scheduled
 
-- A change of requirements after the first task: gentle-shell logs it word for word, rewrites the specs it touches and reopens only its task. xsidian allows changes only while every task is pending (`canChange`); afterwards the file is edited by hand.
 - A second correction: gentle-shell allows it when the same blocker is still there. xsidian allows exactly one.
 - Test first: gentle-shell also asks for other cases and a refactor step.
 

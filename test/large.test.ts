@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { resumeLarge, startLarge, type Decision, type LargeDependencies, type LargeInput } from '../src/core/large.ts'
+import { resumeLarge, startLarge, type Decision, type LargeDependencies, type LargeInput, type Next } from '../src/core/large.ts'
 import { AgentError, XsidianError } from '../src/core/errors.ts'
 import type { AgentRunner } from '../src/core/agent-runner.ts'
 import type { CommandResult } from '../src/core/project.ts'
@@ -31,6 +31,10 @@ const PROBE = { path: 'test/owner.test.ts', command: 'bun test test/owner.test.t
 
 function setup({
   decisions = [{ kind: 'approve' }] as Decision[],
+  /** What the person answers, in order, when asked how to go on. */
+  nexts = [{ kind: 'continue' }] as Next[],
+  /** What the planner answers after the first plan. */
+  changes = [{ ...plan, tasks: [plan.tasks[0]] }] as unknown[],
   confirms = [true] as boolean[],
   replies = [done] as unknown[],
   result = { approved: true, exitCode: 0, output: '' } as CommandResult,
@@ -60,7 +64,7 @@ function setup({
   probed = undefined as number | undefined,
 } = {}) {
   const verifier = fakeRunner(...reviews)
-  const planner = fakeRunner({ ...plan, checks: planned }, { ...plan, tasks: [plan.tasks[0]] })
+  const planner = fakeRunner({ ...plan, checks: planned }, ...changes)
   const fake = fakeRunner(...replies)
   const state = {
     branch: branch ?? undefined,
@@ -72,6 +76,12 @@ function setup({
     blocker: undefined as string | undefined,
     interactive: true,
     failCommit: false,
+    /** A commit whose message has this fails. */
+    failing: undefined as string | undefined,
+    /** Every time the person was asked how to go on, with the task that would be done. */
+    next: [] as (string | undefined)[],
+    /** The lines shown of each change to the plan. */
+    changed: [] as string[][],
     asked: [] as { question: string; defaultYes: boolean }[],
     reviewed: [] as { text: string; canChange: boolean }[],
     tasks: [] as string[],
@@ -129,7 +139,7 @@ function setup({
       startOf: async () => 'abc1234def',
       isCommitted: async (path) => state.committed.get(path) === state.documents.get(name(path)),
       commit: async (paths, message, body) => {
-        if (state.failCommit && body) throw new XsidianError('git commit failed')
+        if ((state.failCommit && body) || (state.failing && message.includes(state.failing))) throw new XsidianError('git commit failed')
         state.commits.push({ paths, message, body })
         if (body) state.dirty = []
         for (const path of paths) {
@@ -155,6 +165,11 @@ function setup({
       state.reviewed.push({ text, canChange })
       return decisions[Math.min(state.reviewed.length, decisions.length) - 1]!
     },
+    next: async (_, task) => {
+      state.next.push(task?.id)
+      return nexts[Math.min(state.next.length, nexts.length) - 1]!
+    },
+    onChange: (lines) => state.changed.push(lines),
     confirm: async (question, defaultYes) => {
       state.asked.push({ question, defaultYes })
       return confirms[Math.min(state.asked.length, confirms.length) - 1]!
@@ -231,7 +246,7 @@ test('plans, branches, asks for approval, then commits each task on its own', as
   expect(statuses()).toEqual(['done', 'done'])
   expect(state.documents.get('budgets')).toContain('- L2 (2026-12-23, T1): verified with `bun test`. Added it')
   expect(worker.requests.map((request) => request.prompt.match(/Your task: (T\d)/)?.[1])).toEqual(['T1', 'T2'])
-  expect(state.asked).toEqual([{ question: 'Continue with T2: Add the screen?', defaultYes: true }])
+  expect([state.asked, state.next]).toEqual([[], ['T2']])
   expect(state.steps).toEqual(['plan', 'work', 'work'])
   expect(state.checkpoints).toBe(2)
   expect(result.tokens.total).toBe(FAKE_TOKENS.total * 3)
@@ -405,7 +420,7 @@ test('a failed planner throws with its tokens, and writes nothing', async () => 
 })
 
 test('stops between tasks, and resume finishes without asking approval again', async () => {
-  const { start, resume, state, statuses } = setup({ confirms: [false] })
+  const { start, resume, state, statuses } = setup({ nexts: [{ kind: 'stop' }, { kind: 'continue' }] })
   expect((await start()).status).toBe('paused')
   expect(statuses()).toEqual(['done', 'pending'])
 
@@ -417,7 +432,7 @@ test('stops between tasks, and resume finishes without asking approval again', a
 })
 
 test('resume asks approval again for a document that is not committed as it is', async () => {
-  const { start, resume, state } = setup({ confirms: [false], decisions: [{ kind: 'approve' }, { kind: 'stop' }] })
+  const { start, resume, state } = setup({ nexts: [{ kind: 'stop' }], decisions: [{ kind: 'approve' }, { kind: 'stop' }] })
   await start()
   state.documents.set('budgets', `${state.documents.get('budgets')}by hand\n`)
 
@@ -471,8 +486,8 @@ test('resume refuses other uncommitted changes, not the document itself', async 
   expect((await fine.resume()).status).toBe('finished')
 })
 
-const unfinished = (leftovers: 'check' | 'continue' | 'stop', confirms = [true, false]) => {
-  const all = setup({ branch: 'feat/x', documents: { budgets: written('feat/x') }, leftovers, confirms })
+const unfinished = (leftovers: 'check' | 'continue' | 'stop', confirms = [true], nexts: Next[] = [{ kind: 'stop' }]) => {
+  const all = setup({ branch: 'feat/x', documents: { budgets: written('feat/x') }, leftovers, confirms, nexts })
   all.state.dirty = [PATH, 'src/a.ts']
   return all
 }
@@ -491,7 +506,7 @@ test('resume can check and commit what was left in the tree, without the model',
 })
 
 test('resume can hand what was left to the worker, only for the first task', async () => {
-  const { resume, worker } = unfinished('continue', [true])
+  const { resume, worker } = unfinished('continue', [true], [{ kind: 'continue' }])
 
   await resume()
 
@@ -508,7 +523,7 @@ test('resume asks nothing about a clean tree', async () => {
 })
 
 test('hands each task the files it names', async () => {
-  const { start, worker, dependencies } = setup({ confirms: [false] })
+  const { start, worker, dependencies } = setup({ nexts: [{ kind: 'stop' }] })
   dependencies.project = fakeProject(['a.sql'], { 'a.sql': 'CREATE TABLE a;' })
 
   await start()
@@ -518,9 +533,9 @@ test('hands each task the files it names', async () => {
 
 test('asks about changes that appeared between tasks, and a no commits none of them', async () => {
   const { start, state, dependencies, statuses } = setup()
-  dependencies.confirm = async () => {
+  dependencies.next = async () => {
     state.dirty = ['notes.txt']
-    return true
+    return { kind: 'continue' }
   }
 
   const result = await start()
@@ -645,7 +660,7 @@ test('not verified and not reviewed make one question', async () => {
 
 test('resume says that checking the leftovers of a risky task reviews them', async () => {
   const written_ = renderDocument({ plan, branch: 'feat/x', request: 'r', tests: [], risks: risky, decisions: [], date: '2026-12-23' })
-  const { resume, state, verifier } = setup({ branch: 'feat/x', documents: { budgets: written_ }, leftovers: 'check', confirms: [true, false] })
+  const { resume, state, verifier } = setup({ branch: 'feat/x', documents: { budgets: written_ }, leftovers: 'check', nexts: [{ kind: 'stop' }] })
   state.dirty = [PATH, 'src/a.ts']
 
   await resume()
@@ -697,7 +712,6 @@ test('starting anyway leaves the task unverified, and does not ask about the sam
   expect(state.asked.map((one) => one.question)).toEqual([
     'These checks already fail, before any change: a. Start T1 anyway?',
     'T1 was not verified. Commit it anyway?',
-    'Continue with T2: Add the screen?',
     'T2 was not verified. Commit it anyway?',
   ])
 })
@@ -747,7 +761,7 @@ test('a check that cannot start is replaced before the first task, and the docum
   expect(result.status).toBe('finished')
   expect(state.replacing).toEqual(['venv check'])
   expect(state.baselines).toEqual([['passed python3 check', 'passed make test']])
-  expect(state.asked.map((one) => one.question)).toEqual(['Continue with T2: Add the screen?'])
+  expect([state.asked, state.next]).toEqual([[], ['T2']])
   expect(state.commands.filter((command) => command === 'venv check')).toHaveLength(1)
   expect(state.commits[1]).toEqual({ paths: [PATH], message: 'docs(odd): change the checks of budgets', body: '' })
   const document = state.documents.get('budgets')!
@@ -805,7 +819,7 @@ test('a check that fails before any change can be replaced, and the log says it 
   expect(result.status).toBe('finished')
   expect(state.replacing).toEqual(['make e2e'])
   expect(state.baselines).toEqual([['passed make e2e-local']])
-  expect(state.asked.map((one) => one.question)).toEqual(['Continue with T2: Add the screen?'])
+  expect([state.asked, state.next]).toEqual([[], ['T2']])
   expect(state.commits[1]?.message).toBe('docs(odd): change the checks of budgets')
   const document = state.documents.get('budgets')!
   expect(document).toContain('Tests: `make e2e-local`.')
@@ -885,7 +899,7 @@ test('a blocked task left aside is asked about once, and the run goes on without
   expect(state.blocked).toEqual([{ task: 'T1', next: 'T2' }])
   expect(worker.requests.map((request) => /Your task: (T\d)/.exec(request.prompt)?.[1])).toEqual(['T2', 'T3'])
   expect(statuses()).toEqual(['blocked', 'done', 'done'])
-  expect(state.asked.map((asked) => asked.question)).toEqual(['Continue with T3: Task 3?'])
+  expect([state.asked, state.next]).toEqual([[], ['T3']])
 })
 
 test('stopping at a blocked task touches nothing', async () => {
@@ -904,7 +918,7 @@ test('a blocked task found after another is asked about instead of the usual que
   const result = await resume()
 
   expect([result.status, result.reason]).toEqual(['paused', 'T2 is blocked: no key.'])
-  expect(state.asked).toEqual([])
+  expect([state.asked, state.next]).toEqual([[], []])
 })
 
 test('changes left in the tree are asked about for the task that will be done', async () => {
@@ -1154,4 +1168,169 @@ test('the tests added after a correction that fail leave the feature open', asyn
   expect(result.status).toBe('failed')
   expect(result.reason).toContain('The correction is left in the tree')
   expect(state.commits).toHaveLength(0)
+})
+
+const CHANGE = {
+  specs: [{ id: 'S1', text: 'It lists budgets by date' }],
+  tasks: [{ id: 'T1', title: 'Add the date', specs: [1], files: ['a.sql'], commit: 'feat: add date' }],
+  drop: [],
+}
+const ask: Next = { kind: 'change', comment: 'by date' }
+const go: Next = { kind: 'continue' }
+const halt: Next = { kind: 'stop' }
+const taskOf = (request: { prompt: string }) => request.prompt.match(/Your task: (T\d)/)?.[1]
+
+test('a change asked between tasks rewrites the plan, commits it and redoes only its task', async () => {
+  const { start, state, worker, statuses } = setup({ nexts: [ask, go], changes: [CHANGE] })
+
+  const result = await start()
+
+  expect(result.status).toBe('finished')
+  expect(worker.requests.map(taskOf)).toEqual(['T1', 'T1', 'T2'])
+  expect(worker.requests[1]?.prompt).toContain('do only what is missing')
+  expect(state.commits.map((commit) => commit.message)).toEqual([
+    'docs(odd): plan budgets',
+    'feat: add table',
+    'docs(odd): change the plan of budgets',
+    'feat: add date',
+    'feat: add screen',
+  ])
+  expect(state.commits[2]).toMatchObject({ paths: [PATH], body: '' })
+  expect(state.changed).toEqual([
+    ['- S1. It lists budgets by date', '- T1 (S1) Add the date. Files: `a.sql`. Commit: `feat: add date`. Route: inline. Status: pending.'],
+  ])
+  expect(state.next).toEqual(['T2', 'T2'])
+  expect(state.steps).toEqual(['plan', 'work', 'plan', 'work', 'work'])
+  expect(statuses()).toEqual(['done', 'done'])
+  expect(result.tokens.total).toBe(FAKE_TOKENS.total * 5)
+})
+
+test('the planner gets the document and the words of the person', async () => {
+  const { start, planner } = setup({ nexts: [ask, halt], changes: [CHANGE] })
+
+  await start()
+
+  expect(planner.requests[1]?.prompt).toContain('Status: done')
+  expect(planner.requests[1]?.prompt).toContain('by date')
+})
+
+test('resume asks before it starts, and takes a change there', async () => {
+  const { start, resume, state, worker } = setup({ nexts: [halt, ask, go], changes: [CHANGE] })
+  expect((await start()).status).toBe('paused')
+
+  const result = await resume()
+
+  expect(result.status).toBe('finished')
+  expect(worker.requests.map(taskOf)).toEqual(['T1', 'T1', 'T2'])
+  expect(state.next).toEqual(['T2', 'T2', 'T2'])
+})
+
+test('stopping at the question of resume does nothing', async () => {
+  const { start, resume, state, worker } = setup({ nexts: [halt] })
+  await start()
+
+  expect((await resume()).status).toBe('paused')
+
+  expect(worker.requests).toHaveLength(1)
+  expect(state.commits).toHaveLength(2)
+})
+
+const all = written('feat/x').replaceAll('Status: pending', 'Status: done')
+
+function closedFeature(options: Parameters<typeof setup>[0] = {}) {
+  const set = setup({ branch: 'feat/x', documents: { budgets: all }, ...options })
+  // With a document already there, the first thing the planner is asked is the change.
+  set.dependencies.planner = fakeRunner(CHANGE).runner
+  set.state.committed.set(PATH, all)
+  return set
+}
+
+test('a finished feature takes a change when it is named', async () => {
+  const { resume, state, worker, statuses } = closedFeature({ nexts: [ask, go] })
+
+  const result = await resume('budgets')
+
+  expect(result.status).toBe('finished')
+  expect(worker.requests.map(taskOf)).toEqual(['T1'])
+  expect(state.next).toEqual([undefined])
+  expect(statuses()).toEqual(['done', 'done'])
+})
+
+test('a finished feature left as it is changes nothing', async () => {
+  const { resume, state, worker } = closedFeature({ nexts: [halt] })
+
+  expect((await resume('budgets')).status).toBe('finished')
+
+  expect([worker.requests.length, state.commits.length]).toEqual([0, 0])
+})
+
+test.each([
+  ['on another branch', (set: ReturnType<typeof closedFeature>) => void (set.state.branch = 'feat/y')],
+  ['with uncommitted changes', (set: ReturnType<typeof closedFeature>) => void (set.state.dirty = ['z.ts'])],
+  ['with a document that is not committed', (set: ReturnType<typeof closedFeature>) => void set.state.committed.clear()],
+])('a finished feature is not asked about %s', async (_, spoil) => {
+  const set = closedFeature()
+  spoil(set)
+
+  expect((await set.resume('budgets')).status).toBe('finished')
+
+  expect(set.state.next).toEqual([])
+})
+
+test('a planner that fails at a change leaves the document, and its tokens are counted', async () => {
+  const { start, dependencies, state, statuses } = setup({ nexts: [ask] })
+  const planner = dependencies.planner
+  let calls = 0
+  dependencies.planner = { run: (request) => (++calls > 1 ? Promise.reject(new AgentError('limitTurns', FAKE_TOKENS)) : planner.run(request)) }
+
+  const result = await start()
+
+  expect(result.status).toBe('failed')
+  expect(result.reason).toBe('The plan is not changed. limitTurns')
+  expect(result.tokens.total).toBe(FAKE_TOKENS.total * 3)
+  expect([statuses(), state.commits.length]).toEqual([['done', 'pending'], 2])
+})
+
+test('a change the code refuses leaves the document', async () => {
+  const { start, state, statuses } = setup({ nexts: [ask], changes: [{ specs: [], tasks: [], drop: [{ id: 'T1', reason: 'r' }] }] })
+
+  const result = await start()
+
+  expect(result.status).toBe('failed')
+  expect(result.reason).toContain('T1 is done')
+  expect([statuses(), state.commits.length, state.changed.length]).toEqual([['done', 'pending'], 2, 0])
+})
+
+test('a commit of the change that fails puts the document back', async () => {
+  const { start, state } = setup({ nexts: [ask], changes: [CHANGE] })
+  state.failing = 'change the plan'
+
+  const result = await start()
+
+  expect(result.status).toBe('failed')
+  expect(state.documents.get('budgets')).not.toContain('by date')
+  expect(state.changed).toEqual([])
+})
+
+test('a change that rewrites a task left aside brings it back', async () => {
+  const three = { ...plan, tasks: [...plan.tasks, { title: 'Task 3', specs: [1], files: [], commit: 'feat: three' }] }
+  const text = renderDocument({ plan: three, branch: 'feat/x', request: 'r', tests: [], risks: [], decisions: [], date: '2026-12-23' }).replace(
+    'Status: pending',
+    'Status: blocked: waits',
+  )
+  const { resume, state, worker, dependencies } = setup({
+    branch: 'feat/x',
+    documents: { budgets: text },
+    choices: ['skip'],
+    nexts: [ask, go],
+  })
+  dependencies.planner = fakeRunner({ ...CHANGE, specs: [] }).runner
+  state.committed.set(PATH, text)
+
+  const result = await resume('budgets')
+
+  expect(result.status).toBe('finished')
+  expect(worker.requests.map(taskOf)).toEqual(['T2', 'T1', 'T3'])
+  // Not asked before the blocked task, which has its own question.
+  expect(state.next).toEqual(['T3', 'T3'])
 })
