@@ -7,6 +7,7 @@ import {
   createAgentSession,
   DefaultResourceLoader,
   estimateTokens,
+  initTheme,
   ModelRuntime,
   SessionManager,
   SettingsManager,
@@ -14,15 +15,17 @@ import {
   type ExtensionAPI,
   type ToolDefinition,
 } from '@earendil-works/pi-coding-agent'
+import { getKeybindings } from '@earendil-works/pi-tui'
 import type { InvokableTool } from '@strands-agents/sdk'
 import { z } from 'zod'
 import { addTokens, toolTurns, writingRule, type AgentRequest, type AgentResponse, type ContextUse, type Tokens, type ToolCall } from '../../core/agent-runner.ts'
 import { AgentError, XsidianError } from '../../core/errors.ts'
 import type { ModelEntry } from '../catalog.ts'
-import { clean, cleanLines, visible } from '../report.ts'
+import { clean, cleanLines, plain, visible } from '../report.ts'
 import { bedrockRegion, type ModelOptions } from '../strands/agent.ts'
 import { DATA_FOLDER, folder } from '../task-store.ts'
 import type { Front } from '../terminal.ts'
+import type { Shortcut, Stage } from '../tui/screen.ts'
 import { toPiTool } from './tools.ts'
 import { createUi } from './ui.ts'
 
@@ -41,6 +44,8 @@ export interface PiSessionOptions extends ModelOptions {
   /** What an extension adds is neither shown to the model nor run: for the agents that plan and judge. */
   onlyOurTools?: boolean
   ui: Front
+  /** The screen, for the extensions to draw on: only its conversation is given one. */
+  stage?: Stage
   onToolCall?: (call: ToolCall) => void
   /**
    * Given what an extension sends to the agent on its own, which then does not reach the model: the program sends it
@@ -68,6 +73,8 @@ export interface PiSession {
   commands(): { name: string; description?: string }[]
   /** Runs one of them. Its code runs with all the permissions of the person. */
   runCommand(name: string, args: string): Promise<void>
+  /** The keys that the extensions add. */
+  shortcuts(): Shortcut[]
   /** Tells the extensions that it ends, so what they started is closed. */
   close(): Promise<void>
 }
@@ -164,13 +171,15 @@ function handOut(session: AgentSession, ui: Front, onSend: (text: string) => voi
     const text = textOf(message.content)
     // Without a way to be delivered, one said during a turn corrects it.
     if (options?.triggerTurn && options.deliverAs !== 'nextTurn' && !corrects(options.deliverAs ?? 'steer')) return onSend(text)
-    if (message.display && text) ui.print(`\n${cleanLines(text)}`)
+    if (message.display && text) ui.print(`\n${cleanLines(plain(text))}`)
     return sendCustom(message, options)
   }
 }
 
 export async function openPiSession(options: PiSessionOptions): Promise<PiSession> {
-  const { root, home, extensions, onlyOurTools, ui, onToolCall, onSend } = options
+  const { root, home, extensions, onlyOurTools, ui, stage, onToolCall, onSend } = options
+  // What extensions draw with reads it. The one of the terminal needs no files, which the compiled program has none of.
+  if (stage) initTheme()
   const agentDir = await folder(join(await folder(join(home, DATA_FOLDER)), 'pi'))
   // Where extensions keep their settings, so none of them reads or writes those of a Pi of the person.
   process.env.PI_CODING_AGENT_DIR = agentDir
@@ -255,8 +264,8 @@ export async function openPiSession(options: PiSessionOptions): Promise<PiSessio
     return { cancelled: true }
   }
   await session.bindExtensions({
-    mode: 'rpc',
-    uiContext: createUi(ui),
+    mode: stage ? 'tui' : 'rpc',
+    uiContext: createUi(ui, stage, () => closed),
     commandContextActions: {
       waitForIdle: () => session.waitForIdle(),
       newSession: notThere,
@@ -275,6 +284,7 @@ export async function openPiSession(options: PiSessionOptions): Promise<PiSessio
     if (runner.hasHandlers('session_shutdown')) await runner.emit({ type: 'session_shutdown', reason: 'quit' })
     session.dispose()
     await modelRuntime.dispose()
+    stage?.clear()
   }
 
   let model = ''
@@ -375,6 +385,15 @@ export async function openPiSession(options: PiSessionOptions): Promise<PiSessio
     }
   }
 
+  /** Runs code of an extension for the person, and says what it throws. */
+  async function guarded(event: string, name: string, code: () => unknown): Promise<void> {
+    try {
+      await code()
+    } catch (error) {
+      session.extensionRunner.emitError({ extensionPath: `${event}:${name}`, event, error: error instanceof Error ? error.message : String(error) })
+    }
+  }
+
   return {
     get model() {
       return model
@@ -404,11 +423,15 @@ export async function openPiSession(options: PiSessionOptions): Promise<PiSessio
       const runner = session.extensionRunner
       const command = runner.getCommand(name)
       if (!command) throw new XsidianError(`No extension has the command /${visible(name)}`)
-      try {
-        await command.handler(args, runner.createCommandContext())
-      } catch (error) {
-        runner.emitError({ extensionPath: `command:${name}`, event: 'command', error: error instanceof Error ? error.message : String(error) })
-      }
+      await guarded('command', name, () => command.handler(args, runner.createCommandContext()))
+    },
+    shortcuts: () => {
+      const runner = session.extensionRunner
+      return [...runner.getShortcuts(getKeybindings().getResolvedBindings())].map(([key, { description, handler }]) => ({
+        key,
+        ...(description ? { description } : {}),
+        run: () => guarded('shortcut', key, () => handler(runner.createContext())),
+      }))
     },
     async offered() {
       // Bedrock is registered again here, for its credentials: it is not one of an extension.

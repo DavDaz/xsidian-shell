@@ -444,3 +444,269 @@ test('a question that comes while a message is written goes back to it', async (
   await terminal.press(ENTER)
   expect(await next).toBe('half written')
 })
+
+/** A component as an extension would give one. */
+function drawn(lines: string[], keys: string[] = []) {
+  let disposed = false
+  return {
+    render: () => lines,
+    invalidate: () => {},
+    handleInput: (data: string) => void keys.push(data),
+    dispose: () => void (disposed = true),
+    disposed: () => disposed,
+  }
+}
+
+test('a question asked during another is answered first, and then the other comes back', async () => {
+  const { terminal, screen } = open()
+  const first = screen.prompts.confirm({ message: 'First?' })
+  const second = screen.prompts.confirm({ message: 'Second?' })
+
+  await terminal.press(ENTER)
+  expect(await second).toBe(true)
+  await terminal.press(DOWN, ENTER)
+  expect(await first).toBe(false)
+})
+
+test('a question is cancelled by its signal', async () => {
+  const { screen } = open()
+  const controller = new AbortController()
+  const answer = screen.prompts.select({ message: 'Pick', options: [{ value: 'a', label: 'A' }], signal: controller.signal })
+
+  controller.abort()
+
+  expect(screen.prompts.isCancel(await answer)).toBe(true)
+})
+
+test('a window takes the keys until it is done, and then what was being written is there', async () => {
+  const { terminal, screen } = open()
+  const message = screen.read()
+  await terminal.type('half')
+  const keys: string[] = []
+  let finish!: (value: string) => void
+  const closed = screen.window<string>((_, done) => {
+    finish = done
+    return drawn(['in the window'], keys)
+  })
+
+  await terminal.press('a', ESC)
+  expect(keys).toEqual(['a', ESC])
+  expect(terminal.onScreen()).toContain('in the window')
+
+  finish('chosen')
+  expect(await closed).toBe('chosen')
+  await terminal.type(' written')
+  expect(terminal.onScreen()).not.toContain('in the window')
+  await terminal.press(ENTER)
+  expect(await message).toBe('half written')
+})
+
+test('Ctrl-C closes a window that ignores it, and nothing else', async () => {
+  const { terminal, screen, interrupted } = open()
+  const window = drawn(['stuck'])
+  const closed = screen.window(() => window)
+
+  await terminal.press(CTRL_C)
+
+  expect(await closed).toBeUndefined()
+  expect(window.disposed()).toBe(true)
+  expect(interrupted()).toBe(0)
+})
+
+test('a question asked from a window goes back to it', async () => {
+  const { terminal, screen } = open()
+  const keys: string[] = []
+  void screen.window(() => drawn(['in the window'], keys))
+  await terminal.press()
+
+  const sure = screen.prompts.confirm({ message: 'Sure?' })
+  await terminal.press(ENTER)
+  expect(await sure).toBe(true)
+
+  await terminal.press('b')
+  expect(keys).toEqual(['b'])
+})
+
+test('a window over the rest takes the keys, and gives them back', async () => {
+  const { terminal, screen } = open()
+  const message = screen.read()
+  const keys: string[] = []
+  let shown = false
+  const closed = screen.window(() => drawn(['over it all'], keys), { options: { width: 20 }, onHandle: () => (shown = true) })
+
+  await terminal.press('x')
+  expect(keys).toEqual(['x'])
+  expect(shown).toBe(true)
+  expect(terminal.onScreen()).toContain('over it all')
+
+  await terminal.press(CTRL_C)
+  await closed
+  await terminal.type('mine')
+  await terminal.press(ENTER)
+  expect(await message).toBe('mine')
+  expect(keys).toEqual(['x'])
+})
+
+test('a part of an extension that is too wide or fails does not bring the screen down', async () => {
+  const { terminal, screen } = open()
+  screen.panel('wide', () => drawn(['w'.repeat(200)]))
+  const closed = screen.window(() => ({
+    render: (): string[] => {
+      throw new Error('broken drawing')
+    },
+    invalidate: () => {},
+    handleInput: () => {
+      throw new Error('broken key')
+    },
+  }))
+
+  await terminal.press('a')
+
+  expect(terminal.text()).toContain('www')
+  expect(terminal.text()).toContain('could not be drawn')
+  await terminal.press(CTRL_C)
+  expect(await closed).toBeUndefined()
+})
+
+test('a window that cannot be made says why, and leaves the screen as it was', async () => {
+  const { terminal, screen } = open()
+  const message = screen.read()
+
+  await expect(screen.window(() => Promise.reject(new Error('cannot be made')))).rejects.toThrow('cannot be made')
+
+  await terminal.type('mine')
+  await terminal.press(ENTER)
+  expect(await message).toBe('mine')
+})
+
+test('keeps panels above and below the message, until they are taken off', async () => {
+  const { terminal, screen } = open()
+  void screen.read()
+  const under = drawn(['under it'])
+  screen.panel('a', ['over it'])
+  screen.panel('b', () => under, true)
+  await terminal.type('typed')
+
+  const shown = terminal.onScreen()
+  expect(shown.indexOf('over it')).toBeGreaterThan(-1)
+  expect(shown.indexOf('over it')).toBeLessThan(shown.indexOf('typed'))
+  expect(shown.indexOf('typed')).toBeLessThan(shown.indexOf('under it'))
+
+  screen.panel('a', undefined)
+  screen.panel('b', undefined, true)
+  await terminal.press()
+  expect(terminal.onScreen()).not.toContain('over it')
+  expect(terminal.onScreen()).not.toContain('under it')
+  expect(under.disposed()).toBe(true)
+})
+
+test('a panel of text shows its first 10 lines', async () => {
+  const { terminal, screen } = open()
+  void screen.read()
+
+  screen.panel('list', Array.from({ length: 12 }, (_, index) => `line ${index + 1}.`))
+  await terminal.press()
+
+  expect(terminal.onScreen()).toContain('line 10.')
+  expect(terminal.onScreen()).not.toContain('line 11.')
+  expect(terminal.onScreen()).toContain('2 more lines')
+})
+
+test('shows what every status says on one line', async () => {
+  const { terminal, screen } = open()
+  void screen.read()
+
+  screen.status('b', 'second')
+  screen.status('a', 'first')
+  await terminal.press()
+  expect(terminal.onScreen()).toContain('first  second')
+
+  screen.status('a', undefined)
+  await terminal.press()
+  expect(terminal.onScreen()).not.toContain('first')
+  expect(terminal.onScreen()).toContain('second')
+})
+
+test('of what an extension draws, only the colors are obeyed by the terminal', async () => {
+  const { terminal, screen } = open()
+  void screen.read()
+
+  screen.panel('p', ['\x1b]52;c;aGk=\x07ok \x1b[31mred\x1b[39m'])
+  screen.status('s', 'a\x1b[2Jb')
+  void screen.window(() => drawn(['\x1b]52;c;aGk=\x07inside']))
+  await terminal.press()
+
+  expect(terminal.written).not.toContain('\x1b]52')
+  expect(terminal.written).not.toContain('a\x1b[2Jb')
+  expect(terminal.written).toContain('\x1b[31mred')
+  expect(terminal.text()).toContain('inside')
+})
+
+test('what is written can be read and changed', async () => {
+  const { terminal, screen } = open()
+  screen.setDraft('from an extension')
+  screen.pasteDraft(' and more')
+  expect(screen.draft()).toBe('from an extension and more')
+
+  const message = screen.read()
+  await terminal.press(ENTER)
+  expect(await message).toBe('from an extension and more')
+})
+
+test('the keys of extensions work while a message is written, and never in place of ours', async () => {
+  const { terminal, screen } = open()
+  const ran: string[] = []
+  const key = (name: string) => ({ key: name, description: name, run: async () => void ran.push(name) })
+  screen.shortcuts(() => ['ctrl+t', 'ctrl+c', 'escape', 'enter', 'ctrl+a', 'x', 'shift+x'].map(key))
+  expect(screen.usableShortcuts().map((one) => one.key)).toEqual(['ctrl+t'])
+
+  await terminal.press('\x14')
+  expect(ran).toEqual([])
+
+  const message = screen.read()
+  await terminal.press('\x14', 'x')
+  expect(ran).toEqual(['ctrl+t'])
+  await terminal.press(ENTER)
+  expect(await message).toBe('x')
+})
+
+test('clearing takes off the windows, panels and status', async () => {
+  const { terminal, screen } = open()
+  void screen.read()
+  const panel = drawn(['a panel'])
+  screen.panel('a', () => panel)
+  screen.status('s', 'a status')
+  const closed = screen.window(() => drawn(['a window']))
+  await terminal.press()
+
+  screen.clear()
+
+  expect(await closed).toBeUndefined()
+  await terminal.press()
+  for (const gone of ['a panel', 'a status', 'a window']) expect(terminal.onScreen()).not.toContain(gone)
+  expect(panel.disposed()).toBe(true)
+})
+
+test('a window over the rest that its extension hides stays hidden when something else changes', async () => {
+  const { terminal, screen } = open()
+  void screen.read()
+  let handle!: { setHidden(hidden: boolean): void; isHidden(): boolean }
+  void screen.window(() => drawn(['hidden away']), { onHandle: (given) => (handle = given) })
+  await terminal.press()
+
+  handle.setHidden(true)
+  screen.status('s', 'changed')
+  await terminal.press()
+
+  expect(handle.isHidden()).toBe(true)
+})
+
+test('clearing what extensions drew leaves a question to be answered', async () => {
+  const { terminal, screen } = open()
+  const answer = screen.prompts.confirm({ message: 'Still there?' })
+
+  screen.clear()
+  await terminal.press(ENTER)
+
+  expect(await answer).toBe(true)
+})

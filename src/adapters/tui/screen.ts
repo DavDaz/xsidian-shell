@@ -1,8 +1,10 @@
-// The screen: what happened scrolls up, and under it is one thing at a time: the message being written, a question or a spinner.
+// The screen: what happened scrolls up, and under it is one thing at a time: the message being written, a question, a
+// window of an extension or a spinner. Around it, the panels and status that extensions keep.
 import { CANCEL_SYMBOL } from '@clack/prompts'
 import {
   Container,
   Editor,
+  getKeybindings,
   isKeyRelease,
   KeybindingsManager,
   Loader,
@@ -15,13 +17,46 @@ import {
   TuiMainScreen,
   type Component,
   type EditorTheme,
+  type KeyId,
+  type OverlayHandle,
+  type OverlayOptions,
   type Terminal,
+  type TUI,
 } from '@earendil-works/pi-tui'
-import { cleanLines } from '../report.ts'
+import { cleanLines, plain } from '../report.ts'
 import type { Front } from '../terminal.ts'
+import { createParts, fenced, type Drawn, type Panel } from './extension-parts.ts'
 import { createPrompts, type Hold, type Open, type ScreenPrompts } from './prompts.ts'
 
-export interface Screen extends Front {
+/** A window over what is on the screen, instead of one under the history. */
+export interface Overlay {
+  options?: OverlayOptions | (() => OverlayOptions)
+  onHandle?(handle: OverlayHandle): void
+}
+
+/** Where extensions draw, besides what is printed and asked. */
+export interface Stage {
+  /** Shows a component until it calls `done`, or until Ctrl-C, which gives undefined. */
+  window<T>(build: (tui: TUI, done: (result: T) => void) => Drawn | Promise<Drawn>, overlay?: Overlay): Promise<T | undefined>
+  /** Keeps a panel over the message, or `below` it. Without content, takes it off. */
+  panel(key: string, content: Panel | undefined, below?: boolean): void
+  status(key: string, text: string | undefined): void
+  /** The message being written. */
+  draft(): string
+  setDraft(text: string): void
+  pasteDraft(text: string): void
+  /** Takes off the windows, panels and status. */
+  clear(): void
+}
+
+/** A key that an extension adds. */
+export interface Shortcut {
+  key: string
+  description?: string
+  run(): Promise<void>
+}
+
+export interface Screen extends Front, Stage {
   prompts: ScreenPrompts
   /** Runs something Esc can stop. */
   interruptible<T>(run: (signal: AbortSignal) => Promise<T>): Promise<T>
@@ -31,15 +66,38 @@ export interface Screen extends Front {
   send(text: string): void
   /** Forgets what was sent and not read. */
   drop(): void
+  /** The keys extensions add, used while a message is written. Ours, and those of typing, are not theirs to take. */
+  shortcuts(from: () => Shortcut[]): void
+  /** Those of them that work. */
+  usableShortcuts(): Shortcut[]
   /** Gives the terminal back. */
   close(): Promise<void>
 }
 
-type Reading = { name: 'reading'; leave(): void; take(): void }
-type Mode = { name: 'working' } | Reading | { name: 'asking'; cancel(): void }
+interface Reading {
+  leave(): void
+  take(): void
+}
+
+/** A question or a window: what is open over the message being written, or over the spinner. */
+interface Layer {
+  /** What it shows under the history. A window over the rest shows itself. */
+  parts?: Component[]
+  focus: Component
+  overlay?: OverlayHandle
+  /** Hidden by us, behind what is asked. Its extension may hide it too, which is not ours to undo. */
+  covered?: boolean
+  /** It leaves the keys to what is under it. */
+  passive?: boolean
+  /** Esc cancels a question. A window is given it, as it may use it. */
+  escapes: boolean
+  cancel(): void
+}
 
 const WORKING = 'Working… (Ctrl-C quits)'
 const STOPPABLE = 'Working… (Esc stops, Ctrl-C quits)'
+/** A character on its own is typed, not a key of an extension. */
+const TYPED = /^(shift\+)?(.|space)$/
 
 const same = (text: string) => text
 const dim = (text: string) => `\x1b[2m${text}\x1b[22m`
@@ -65,26 +123,57 @@ export function createScreen(
   const editor = new Editor(tui, THEME)
   const spinner = new Loader(tui, same, dim, WORKING)
   spinner.stop()
+  const kept = createParts(tui)
 
-  let mode: Mode = { name: 'working' }
+  /** What is under the questions and windows: nothing, the spinner or the message being written. */
+  let base: 'idle' | 'working' | Reading = 'idle'
+  const layers: Layer[] = []
+  let spinning = false
   let stopped = false
   /** What Esc stops, when what runs can be stopped. */
   let running: AbortController | undefined
   /** The messages sent to the screen and not read yet. */
   let waiting: string[] = []
+  let added: () => Shortcut[] = () => []
 
-  function show(parts: Component[], focus: Component | null): void {
-    if (!parts.includes(spinner)) spinner.stop()
+  const holdsKeys = () => layers.findLast((layer) => !layer.passive)
+
+  /** Started only when it was not, so what changes around it does not hold it still. */
+  function spin(on: boolean): void {
+    if (on === spinning) return
+    spinning = on
+    if (on) spinner.start()
+    else spinner.stop()
+  }
+
+  function draw(): void {
+    const asked = layers.findLast((layer) => layer.parts)
+    const current: Component[] = asked?.parts ?? (base === 'idle' ? [] : base === 'working' ? [spinner] : [editor])
+    // A window over the rest would cover what is asked after it.
+    layers.forEach((layer, index) => {
+      const covered = asked !== undefined && index < layers.indexOf(asked)
+      if (layer.overlay && covered !== Boolean(layer.covered)) layer.overlay.setHidden((layer.covered = covered))
+    })
+    spin(current.includes(spinner))
+
+    const parts = [...kept.over(), ...current, ...kept.under()]
     below.clear()
     if (parts.length > 0) for (const part of [new Spacer(1), ...parts]) below.addChild(part)
-    tui.setFocus(focus)
     tui.requestRender()
   }
 
-  function work(): void {
-    mode = { name: 'working' }
-    spinner.start()
-    show([spinner], null)
+  /** Something was opened or closed, so the keys may go somewhere else. */
+  function arrange(): void {
+    draw()
+    const top = holdsKeys()
+    tui.setFocus(top?.focus ?? (typeof base === 'object' ? editor : null))
+    if (!top && typeof base === 'object' && waiting.length > 0) base.take()
+  }
+
+  function remove(layer: Layer): boolean {
+    const index = layers.indexOf(layer)
+    if (index >= 0) layers.splice(index, 1)
+    return index >= 0
   }
 
   function print(text: string): void {
@@ -92,34 +181,87 @@ export function createScreen(
     tui.requestRender()
   }
 
-  /** Shows the message being written, with whatever it had, unless one that was sent is waiting. */
-  function reading(mine: Reading): void {
-    mode = mine
-    show([editor], editor)
-    if (waiting.length > 0) mine.take()
-  }
-
-  const hold: Hold = <T>(message: string, open: (answer: (value: T, shown: string) => void) => Open) =>
+  const hold: Hold = <T>(message: string, open: (answer: (value: T, shown: string) => void) => Open, signal?: AbortSignal) =>
     new Promise<T | typeof CANCEL_SYMBOL>((resolve) => {
-      // An extension can ask while a message is being written, which is gone back to.
-      const interrupted = mode.name === 'reading' ? mode : undefined
+      if (signal?.aborted) return resolve(CANCEL_SYMBOL)
       const finish = (value: T | typeof CANCEL_SYMBOL, shown: string) => {
+        if (!remove(layer)) return
+        signal?.removeEventListener('abort', cancel)
         print(`\n${message}\n> ${shown}`)
-        if (interrupted) reading(interrupted)
-        else work()
+        arrange()
         resolve(value)
       }
+      const cancel = () => finish(CANCEL_SYMBOL, 'cancelled')
       const { parts, focus } = open(finish)
-      mode = { name: 'asking', cancel: () => finish(CANCEL_SYMBOL, 'cancelled') }
-      show([new Text(cleanLines(message), 0, 0), ...parts], focus)
+      const layer: Layer = { parts: [new Text(cleanLines(message), 0, 0), ...parts], focus, escapes: true, cancel }
+      signal?.addEventListener('abort', cancel, { once: true })
+      layers.push(layer)
+      arrange()
     })
+
+  function openWindow<T>(build: (tui: TUI, done: (result: T) => void) => Drawn | Promise<Drawn>, overlay?: Overlay): Promise<T | undefined> {
+    return new Promise((resolve, reject) => {
+      let layer: Layer | undefined
+      let component: Drawn | undefined
+      let closed = false
+
+      function done(result?: T): void {
+        if (closed) return
+        closed = true
+        if (layer) {
+          remove(layer)
+          layer.overlay?.hide()
+        }
+        component?.dispose?.()
+        arrange()
+        resolve(result)
+      }
+
+      function show(built: Drawn): void {
+        component = fenced(built)
+        // It was done before it was ever shown.
+        if (closed) return component.dispose?.()
+        layer = { focus: component, escapes: false, cancel: () => done() }
+        if (!overlay) layer.parts = [component]
+        else {
+          const options = typeof overlay.options === 'function' ? overlay.options() : overlay.options
+          layer.overlay = tui.showOverlay(component, options)
+          layer.passive = options?.nonCapturing
+          overlay.onHandle?.(layer.overlay)
+        }
+        layers.push(layer)
+        arrange()
+      }
+
+      const fail = (error: unknown) => {
+        closed = true
+        reject(error)
+      }
+      try {
+        const built = build(tui, done)
+        // Shown at once when it can be, so no key goes past it.
+        if ('then' in built) built.then(show).catch(fail)
+        else show(built)
+      } catch (error) {
+        fail(error)
+      }
+    })
+  }
+
+  function usableShortcuts(): Shortcut[] {
+    const ours = new Set<string>(['ctrl+c', 'escape', ...Object.values(getKeybindings().getResolvedBindings()).flat().filter((key) => key !== undefined)])
+    return added().filter(({ key }) => !ours.has(key) && !TYPED.test(key))
+  }
 
   function stop(): void {
     if (stopped) return
     stopped = true
     // What is under the history, a spinner included, would stay in the terminal.
+    for (const layer of layers.splice(0)) layer.overlay?.hide()
+    kept.clear()
+    base = 'idle'
+    draw()
     // pi-tui writes a space where it leaves the cursor, so it is left on an empty line.
-    show([], null)
     below.addChild(new Spacer(1))
     tui.renderNow()
     tui.stop()
@@ -129,26 +271,28 @@ export function createScreen(
     // A key being let go is not a second press.
     if (isKeyRelease(data)) return undefined
     const ctrlC = matchesKey(data, 'ctrl+c')
+    const top = holdsKeys()
 
-    if (mode.name === 'working') {
-      // Anything else was typed before there was a question to read.
-      if (ctrlC) {
-        stop()
-        interrupt()
-      } else if (running && matchesKey(data, 'escape')) {
-        running.abort()
-        // So an extension that keeps sending messages can be stopped.
-        waiting = []
-        spinner.setMessage('Stopping…')
-      }
-    } else if (mode.name === 'asking') {
-      if (!ctrlC && !matchesKey(data, 'escape')) return undefined
-      mode.cancel()
-    } else {
-      if (!ctrlC) return undefined
-      if (editor.getText()) editor.setText('')
-      else mode.leave()
+    if (top) {
+      if (!ctrlC && !(top.escapes && matchesKey(data, 'escape'))) return undefined
+      top.cancel()
+    } else if (typeof base === 'object') {
+      if (!ctrlC) {
+        const shortcut = usableShortcuts().find(({ key }) => matchesKey(data, key as KeyId))
+        if (!shortcut) return undefined
+        void shortcut.run()
+      } else if (editor.getText()) editor.setText('')
+      else base.leave()
       tui.requestRender()
+    } else if (ctrlC) {
+      stop()
+      interrupt()
+    } else if (running && matchesKey(data, 'escape')) {
+      // Anything else was typed before there was a question to read.
+      running.abort()
+      // So an extension that keeps sending messages can be stopped.
+      waiting = []
+      spinner.setMessage('Stopping…')
     }
     return { consume: true }
   })
@@ -164,29 +308,29 @@ export function createScreen(
     read: () =>
       new Promise((resolve) => {
         const done = (message: string | { sent: string } | undefined) => {
-          if (message === undefined) {
-            mode = { name: 'working' }
-            show([], null)
-          } else work()
+          base = message === undefined ? 'idle' : 'working'
+          arrange()
           resolve(message)
         }
         editor.onSubmit = (message) => {
           editor.addToHistory(message)
           done(message)
         }
-        reading({ name: 'reading', leave: () => done(undefined), take: () => done({ sent: waiting.shift()! }) })
+        base = { leave: () => done(undefined), take: () => done({ sent: waiting.shift()! }) }
+        arrange()
       }),
     send(text) {
       if (running?.signal.aborted) return
       waiting.push(text)
-      if (mode.name === 'reading') mode.take()
+      if (typeof base === 'object' && !holdsKeys()) base.take()
     },
     drop: () => void (waiting = []),
     async interruptible<T>(run: (signal: AbortSignal) => Promise<T>): Promise<T> {
       const controller = new AbortController()
       running = controller
       spinner.setMessage(STOPPABLE)
-      work()
+      base = 'working'
+      arrange()
       try {
         return await run(controller.signal)
       } finally {
@@ -194,6 +338,32 @@ export function createScreen(
         spinner.setMessage(WORKING)
       }
     },
+    window: openWindow,
+    panel(key, content, below) {
+      kept.panel(key, content, below)
+      draw()
+    },
+    status(key, text) {
+      kept.status(key, text)
+      draw()
+    },
+    draft: () => editor.getExpandedText(),
+    setDraft(text) {
+      editor.setText(cleanLines(plain(text)))
+      tui.requestRender()
+    },
+    pasteDraft(text) {
+      editor.handleInput(`\x1b[200~${cleanLines(plain(text))}\x1b[201~`)
+      tui.requestRender()
+    },
+    clear() {
+      // The windows only: a question may be ours.
+      for (const layer of [...layers]) if (!layer.escapes) layer.cancel()
+      kept.clear()
+      draw()
+    },
+    shortcuts: (from) => void (added = from),
+    usableShortcuts,
     close: async () => {
       if (stopped) return
       // So a key still on its way does not reach the shell.

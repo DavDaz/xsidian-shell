@@ -345,7 +345,7 @@ async function openConversation(project: GitProject, config: Config, flags: Mode
   let conversation: SwitchableConversation
   let close = async () => {}
   let offered = async (): Promise<ModelEntry[]> => []
-  let added: Pick<PiConversation, 'commands' | 'runCommand'> = { commands: () => [], runCommand: async () => {} }
+  let added: Pick<PiConversation, 'commands' | 'runCommand' | 'shortcuts'> = { commands: () => [], runCommand: async () => {}, shortcuts: () => [] }
   if (extensions.length === 0) conversation = createStrandsConversation(options, tools, undefined, onToolCall, skills)
   else {
     // Loaded only when there is an extension, as it is large.
@@ -357,6 +357,7 @@ async function openConversation(project: GitProject, config: Config, flags: Mode
       extensions: extensions.map((one) => one.folder),
       tools,
       ui: front,
+      stage: front,
       onToolCall,
       onSend: (text) => front.send(text),
       skills,
@@ -485,6 +486,7 @@ async function screen(flags: ModelFlags) {
     close = open.close
     const { chat, conversation } = open
     const { print, prompts } = front
+    front.shortcuts(() => open.added.shortcuts())
 
     await runSession(front, {
       say: (text) => converse(open, text, flags, front),
@@ -507,6 +509,7 @@ async function screen(flags: ModelFlags) {
       doctor: () => doctor(front),
       commands: () => open.added.commands(),
       command: (name, args) => runExtensionCommand(open.added, name, args, front),
+      shortcuts: () => front.usableShortcuts(),
     })
   } finally {
     await close()

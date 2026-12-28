@@ -8,6 +8,7 @@ import { createShell } from '../src/adapters/shell.ts'
 import { bedrockRegion } from '../src/adapters/strands/agent.ts'
 import { createBashTool } from '../src/adapters/strands/coding-tools/bash.ts'
 import type { Front } from '../src/adapters/terminal.ts'
+import type { Stage } from '../src/adapters/tui/screen.ts'
 import type { Actions, ToolCall } from '../src/core/agent-runner.ts'
 import { AgentError } from '../src/core/errors.ts'
 import { answer, extension, replying, schema, SCRIPTED, script, sent } from './pi-scripted.ts'
@@ -248,6 +249,136 @@ test('has the commands after the conversation is forgotten', async () => {
 
   await Bun.sleep(20)
   expect(posted).toEqual(['again'])
+})
+
+/** Stands for the screen, and keeps what an extension put on it. */
+function fakeStage() {
+  const log: unknown[][] = []
+  const tui = {} as never
+  const stage: NonNullable<PiOptions['stage']> = {
+    window: async <T>(build: Parameters<Stage['window']>[0]) => {
+      let result: T | undefined
+      const component = await build(tui, (value) => (result = value as T))
+      log.push(['window', ...component.render(80)])
+      return result
+    },
+    panel: (key, content, below) => void log.push(['panel', key, ...(typeof content === 'function' ? content(tui).render(80) : (content ?? [])), ...(below ? ['below'] : [])]),
+    status: (key, text) => void log.push(['status', key, text]),
+    draft: () => 'drafted',
+    setDraft: (text) => void log.push(['draft', text]),
+    pasteDraft: (text) => void log.push(['paste', text]),
+    clear: () => void log.push(['clear']),
+  }
+  return { stage, log }
+}
+
+const PAINTING = `export default (pi) => pi.on('session_start', async (_, ctx) => {
+  ctx.ui.notify('mode ' + ctx.mode)
+  if (ctx.mode !== 'tui') return
+  ctx.ui.setStatus('s', ctx.ui.theme.fg('accent', 'ready'))
+  ctx.ui.setWidget('w', ['one'], { placement: 'belowEditor' })
+  ctx.ui.setWidget('made', (tui, theme) => ({ render: () => [theme.fg('accent', 'made')], invalidate() {} }))
+  ctx.ui.setEditorText('hello')
+  ctx.ui.pasteToEditor('more')
+  ctx.ui.notify('has ' + ctx.ui.getEditorText())
+  const picked = await ctx.ui.custom((tui, theme, keys, done) => {
+    done('x')
+    return { render: () => ['enter ' + keys.matches('\\r', 'tui.select.confirm')], invalidate() {} }
+  })
+  ctx.ui.notify('picked ' + picked)
+})`
+
+test('an extension draws on the screen it is given, with colors', async () => {
+  replying()
+  const { stage, log } = fakeStage()
+
+  await converse({ extensions: [extension(PAINTING)], stage })
+
+  expect(said.join('\n')).toContain('mode tui')
+  expect(said.join('\n')).toContain('has drafted')
+  expect(said.join('\n')).toContain('picked x')
+  const [status, below, made, draft, paste, window] = log
+  expect(status).toEqual(['status', 's', expect.stringMatching(/\x1b\[.*ready/)])
+  expect(below).toEqual(['panel', 'w', 'one', 'below'])
+  expect(made).toEqual(['panel', 'made', expect.stringMatching(/\x1b\[.*made/)])
+  expect([draft, paste, window]).toEqual([['draft', 'hello'], ['paste', 'more'], ['window', 'enter true']])
+})
+
+test('without a screen to draw on, an extension is told there is none', async () => {
+  replying()
+
+  await converse({ extensions: [extension(PAINTING)] })
+
+  expect(said.join('\n')).toContain('mode rpc')
+})
+
+test('what was drawn goes when the conversation is forgotten, and the extensions start again', async () => {
+  replying()
+  const late = `let kept
+  export default (pi) => {
+    pi.on('session_start', (_, ctx) => { kept = ctx; ctx.ui.setStatus('s', 'started') })
+    pi.on('session_shutdown', () => kept.ui.setStatus('s', 'late'))
+  }`
+  const { stage, log } = fakeStage()
+  const { conversation } = await converse({ extensions: [extension(late)], stage })
+
+  conversation.reset()
+  await Bun.sleep(200)
+
+  expect(log).toEqual([['status', 's', 'started'], ['clear'], ['status', 's', 'started']])
+  await conversation.close()
+  expect(log.at(-1)).toEqual(['clear'])
+})
+
+test('every session that starts is told when it ends, also when it is left while starting', async () => {
+  replying()
+  const counting = `export default (pi) => {
+    pi.on('session_start', (_, ctx) => ctx.ui.notify('started'))
+    pi.on('session_shutdown', (_, ctx) => ctx.ui.notify('ended'))
+  }`
+  const { stage } = fakeStage()
+  const { conversation } = await converse({ extensions: [extension(counting)], stage })
+
+  conversation.reset()
+  await conversation.close()
+  await Bun.sleep(200)
+
+  const times = (word: string) => said.filter((line) => line.includes(word)).length
+  expect(times('ended')).toBe(times('started'))
+})
+
+test('a question of an extension is given up when its time or its signal says so', async () => {
+  const waiting: Front = {
+    ...front,
+    prompts: {
+      ...front.prompts,
+      select: ({ signal }: { signal: AbortSignal }) => new Promise((resolve) => signal.addEventListener('abort', () => resolve('cancelled'))),
+      confirm: ({ signal }: { signal: AbortSignal }) => new Promise((resolve) => signal.addEventListener('abort', () => resolve('cancelled'))),
+      isCancel: (value: unknown) => value === 'cancelled',
+    } as unknown as Front['prompts'],
+  }
+  const asking = `export default (pi) => pi.on('session_start', async (_, ctx) => {
+    const picked = await ctx.ui.select('Pick', ['a'], { timeout: 5 })
+    const sure = await ctx.ui.confirm('Sure?', 'really', { signal: AbortSignal.timeout(5) })
+    ctx.ui.notify('got ' + picked + ' ' + sure)
+  })`
+
+  await converse({ extensions: [extension(asking)], ui: waiting })
+
+  expect(said.join('\n')).toContain('got undefined false')
+})
+
+test('lists the keys the extensions add, and runs them, after forgetting too', async () => {
+  replying()
+  const keyed = `export default (pi) => pi.registerShortcut('ctrl+t', { description: 'Does a thing', handler: async (ctx) => ctx.ui.notify('did it') })`
+  const { conversation } = await converse({ extensions: [extension(keyed)] })
+  const [shortcut] = conversation.shortcuts()
+  expect(shortcut).toMatchObject({ key: 'ctrl+t', description: 'Does a thing' })
+
+  conversation.reset()
+  await conversation.shortcuts()[0]!.run()
+
+  expect(said.join('\n')).toContain('did it')
 })
 
 test('asks for the answer when the model ends without it', async () => {

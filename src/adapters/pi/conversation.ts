@@ -24,6 +24,8 @@ export interface PiConversation extends SwitchableConversation {
   commands(): ReturnType<PiSession['commands']>
   /** Runs one of them. */
   runCommand(name: string, args: string): Promise<void>
+  /** The keys that the extensions add. */
+  shortcuts(): ReturnType<PiSession['shortcuts']>
   /** Tells the extensions that it ends, so what they started is closed. */
   close(): Promise<void>
 }
@@ -37,22 +39,34 @@ export async function createPiConversation(options: PiOptions): Promise<PiConver
   const open = () => openPiSession({ ...options, ...wanted, tools: options.tools(actions) })
 
   let current: PiSession = await open()
+  /** The session of this conversation, or the one being started. None once it is forgotten, until one is needed. */
+  let live: Promise<PiSession> | undefined = Promise.resolve(current)
+  /** Whether `current` is one that was forgotten. */
   let forgotten = false
   let closing = Promise.resolve()
-  const forget = () => {
-    if (forgotten) return
-    forgotten = true
-    const old = current
-    closing = closing.then(() => old.close()).catch(() => {})
+
+  function session(): Promise<PiSession> {
+    if (live) return live
+    const starting: Promise<PiSession> = closing.then(open).then(
+      (next) => {
+        if (live === starting) [current, forgotten] = [next, false]
+        return next
+      },
+      (error: unknown) => {
+        if (live === starting) live = undefined
+        throw error
+      },
+    )
+    live = starting
+    return starting
   }
-  /** The session in use: a new one once the conversation was forgotten. */
-  async function session(): Promise<PiSession> {
-    await closing
-    if (forgotten) {
-      current = await open()
-      forgotten = false
-    }
-    return current
+  function forget(): void {
+    const old = live
+    if (!old) return
+    live = undefined
+    forgotten = true
+    // One forgotten while it starts is closed once it has.
+    closing = closing.then(async () => (await old).close()).catch(() => {})
   }
 
   return {
@@ -79,7 +93,14 @@ export async function createPiConversation(options: PiOptions): Promise<PiConver
     // The same extensions add the same ones, so those of a session forgotten still stand.
     commands: () => current.commands(),
     runCommand: async (name, args) => (await session()).runCommand(name, args),
-    reset: forget,
+    // Each runs in the session in use when its key is pressed.
+    shortcuts: () =>
+      current.shortcuts().map((shortcut) => ({ ...shortcut, run: async () => (await session()).shortcuts().find(({ key }) => key === shortcut.key)?.run() })),
+    reset() {
+      forget()
+      // With a screen to draw on, the extensions start again at once, so what they keep on it comes back.
+      if (options.stage) void session().catch(() => {})
+    },
     async close() {
       forget()
       await closing

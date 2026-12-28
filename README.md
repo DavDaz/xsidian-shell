@@ -87,7 +87,7 @@ To keep the cost down:
 | `/resume [feature]` | Continues a large change |
 | `/exit` | Leaves |
 
-The [extensions](#extensions) of your packages can add commands of their own, which `/help` lists.
+The [extensions](#extensions) of your packages can add commands and keys of their own, which `/help` lists.
 
 **What the agent can do.** It reads any file that may not hold secrets, ignored or outside the project included; edits and writes files of the project; runs commands under [the same rules](#commands) as the rest of xsidian-shell; keeps a task list; asks you questions, with options or your own answer; and reads the skills of your [packages](#packages-beta). It is given the same project notes as the other agents.
 
@@ -107,7 +107,7 @@ After a plan, or `/resume`, the agent is told what was done and reads the files 
 - **Esc stops** the message, with its command, its checks or its review, and also a plan, a task or `/resume`: nothing more is committed, and `/resume` goes on with it. What was already changed stays in the tree.
 - Enter sends, Alt+Enter or Ctrl-J adds a line, and the up arrow brings back an earlier message. One word is a message too, unless it is the name of a command.
 - Esc cancels a question, which says no or stops. In a question with several answers, space marks and Enter sends.
-- Ctrl-C cancels a question, clears the message, or leaves when there is none. While xsidian-shell works it closes xsidian-shell and stops the command that runs.
+- Ctrl-C cancels a question, closes a window of an extension, clears the message, or leaves when there is none. While xsidian-shell works it closes xsidian-shell and stops the command that runs.
 - What you type while it works is discarded, so it cannot answer a question you have not seen.
 - After each answer you see its tokens and how much of the model's window the conversation takes. Near the end of the window the older messages are summarized. Nothing is saved when you leave.
 - Without a terminal, `xsidian-shell` shows the help.
@@ -262,10 +262,11 @@ xsidian-shell remove @dietrichgebert/ponytail
 
 With a package that has extensions, [the screen](#the-screen) runs its conversation on [Pi](https://pi.dev), which is what they are written for, and says so as it opens: `Extensions: pi-claude-bridge`. Without one, nothing changes. Outside the conversation they run only when [you choose a model that one adds](#choosing-the-model): every agent of that model loads that extension, in requests and `resume` too.
 
-- **Works:** the tools an extension adds, its handlers of the events of a conversation, the models it adds, its commands, and its questions and notices on the screen.
+- **Works:** the tools an extension adds, its handlers of the events of a conversation, the models it adds, its commands and keys, and on the screen its questions, notices, windows, panels and status.
+- **Windows, panels and keys:** a window takes the keys until it closes, Esc included, and Ctrl-C always closes it. Panels sit over or under your message, and the status on one line. Of what they draw, only colors and links reach the terminal, and images are not drawn. A key of an extension works while you write, and never one that xsidian-shell or the editor uses. `/new` takes all of it off and the extensions start again.
 - **Commands:** `/help` lists them and `/name text` runs one. A command of the screen wins over one with its name. A command is code of the extension, run with all your permissions, past the checks. Esc stops waiting for it, but it may go on by itself.
 - **Messages an extension sends** to the agent are shown as `[extension] >` and go the way of yours: checks, review of a risk, and a commit only with `/commit`. The agent and the reviewer are told an extension sent them. They spend tokens without you writing anything; Esc stops the one in course and drops those waiting. What an extension says to correct a turn in course stays in that turn.
-- **Not yet:** the shortcuts of an extension, and anything that draws its own panel or window. It says so when one tries. What would start or change a saved session is answered as cancelled.
+- **Not shown:** another head, foot or editor, themes, completion, an extension's own drawing of messages and tools, and listening to every key. It says so when one tries to change the head, foot or editor. What would start or change a saved session is answered as cancelled, and said.
 - **Not promised:** extensions that build on the screen or the saved sessions of Pi.
 - The model keeps the tools of xsidian-shell, with the same [rules](#commands); Pi's own are off. An extension's tool with the name of one of them is left out, and the agents other than the conversation get none of an extension's tools. What an extension does in its own code is not checked.
 - To use a model an extension adds, choose it with [`/model`](#choosing-the-model), for every step, or name it as `provider/model` in `models`, for the steps you want. Extensions keep their settings in `~/.xsidian-shell/pi/`; nothing of a Pi of yours is read.
@@ -336,7 +337,7 @@ A terminal option wins over this file, which wins over what was chosen with `/mo
 - [x] **Phase 6:** large work: task document, commits and `resume`. Tried on a real project; gentle-shell can resume the document too.
 - [x] **Phase 7:** a separate verifier for high-risk changes. It caught a permission check removed on purpose, with the tests passing.
 - [x] **Probes:** the verifier runs its own cases in a temporary copy, and the project keeps its tests. In its trial, a review of a large feature used 19 of its 20 turns.
-- [ ] **Packages (beta):** the skills of Pi packages. The model read the skill that fitted on some changes and not on others, and no benefit was seen yet. Their extensions and commands run on the screen; their panels, windows and shortcuts are a later step.
+- [ ] **Packages (beta):** the skills of Pi packages. The model read the skill that fitted on some changes and not on others, and no benefit was seen yet. Their extensions run on the screen, with their commands, keys, windows and panels.
 
 Details in [PLAN.md](PLAN.md).
 

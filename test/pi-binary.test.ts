@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import pkg from '../package.json'
-import { tempDirectory } from './temp-repo.ts'
+import { tempDirectory, write } from './temp-repo.ts'
 
 // Pi loads parts of itself in ways a compiled program cannot follow, which only shows once it is compiled.
 test(
@@ -10,6 +10,14 @@ test(
   async () => {
     const folder = tempDirectory()
     const binary = join(folder, 'pi-binary')
+    const extension = join(folder, 'window.ts')
+    // What Pi gives extensions to draw with reads its theme, which the program has no files of.
+    write(
+      folder,
+      'window.ts',
+      `import { getMarkdownTheme } from '@earendil-works/pi-coding-agent'
+export default (pi) => pi.on('session_start', (_, ctx) => ctx.ui.custom(() => ({ render: () => [getMarkdownTheme().heading('themed')], invalidate() {} })))`,
+    )
     const asked: string[] = []
     const server = Bun.serve({
       port: 0,
@@ -24,7 +32,7 @@ test(
       const built = Bun.spawnSync([process.execPath, 'build', '--compile', ...flags, '--outfile', binary, join(import.meta.dir, 'pi-binary.ts')])
       expect(built.exitCode).toBe(0)
 
-      const run = Bun.spawn([binary, folder, folder], {
+      const run = Bun.spawn([binary, folder, folder, extension], {
         cwd: folder,
         env: {
           HOME: folder,
@@ -41,6 +49,7 @@ test(
       const said = await new Response(run.stdout).text()
 
       expect(said).toContain('refused by the fake Bedrock')
+      expect(said).toMatch(/\x1b\[[0-9;]*mthemed/)
       expect(asked[0]).toContain('/converse-stream')
     } finally {
       await server.stop(true)

@@ -19,6 +19,7 @@ function fakeActions(overrides: Partial<Actions> = {}) {
     model: async (query) => void done.push(`model ${query ?? ''}`.trim()),
     doctor: async () => void done.push('doctor'),
     commands: () => [],
+    shortcuts: () => [],
     command: async (name, args) => void done.push(`command ${name} ${args}`.trim()),
     ...overrides,
   }
@@ -118,6 +119,15 @@ test('a command of an extension is run with what was written after it, and /help
 
   expect(done).toEqual(['command gentle:status all of it'])
   expect(screen.printed.join('\n')).toContain('/gentle:status  Shows the status')
+})
+
+test('/help lists the keys that extensions add', async () => {
+  const screen = fakeScreen('/help')
+  const { actions } = fakeActions({ shortcuts: () => [{ key: 'ctrl+t', description: 'Does a thing' }] })
+
+  await runSession(screen, actions)
+
+  expect(screen.printed.join('\n')).toContain('ctrl+t  Does a thing')
 })
 
 test('a message an extension sends is shown as its own, and said to be one', async () => {

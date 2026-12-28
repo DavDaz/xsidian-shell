@@ -21,6 +21,8 @@ export interface Actions {
   commands(): { name: string; description?: string }[]
   /** Runs one of them. */
   command(name: string, args: string): Promise<unknown>
+  /** The keys that extensions add. */
+  shortcuts(): { key: string; description?: string }[]
 }
 
 /** Said before a message an extension sends, so it is not taken for something the person wrote. */
@@ -39,13 +41,16 @@ const HELP = `
 Enter sends, Alt+Enter adds a line and the up arrow brings back an earlier message.
 Anything else is a message: it calls Bedrock and spends tokens. It is remembered until
 /new or leaving. A large task is offered as a plan in tasks before anything is changed.
-Esc stops it, or cancels a question. Ctrl-C clears the text, leaves when there is none,
-and quits while xsidian-shell works.`
+Esc stops it, or cancels a question. Ctrl-C closes a window of an extension, clears the
+text, leaves when there is none, and quits while xsidian-shell works.`
 
-function help(added: ReturnType<Actions['commands']>): string {
-  const names = added.map((command) => `/${command.name}`)
-  const width = Math.max(0, ...names.map((name) => name.length))
-  const lines = added.map(({ description }, index) => `${clean(names[index]!).padEnd(width)}  ${clean(description ?? '')}`.trimEnd())
+function help(actions: Actions): string {
+  const added: [string, string | undefined][] = [
+    ...actions.commands().map(({ name, description }): [string, string | undefined] => [`/${name}`, description]),
+    ...actions.shortcuts().map(({ key, description }): [string, string | undefined] => [key, description]),
+  ]
+  const width = Math.max(0, ...added.map(([name]) => name.length))
+  const lines = added.map(([name, description]) => `${clean(name).padEnd(width)}  ${clean(description ?? '')}`.trimEnd())
   return lines.length > 0 ? `${HELP}\n\nAdded by extensions:\n${lines.join('\n')}` : HELP
 }
 
@@ -68,7 +73,7 @@ async function answer(input: Input, print: Screen['print'], actions: Actions): P
     print('The conversation is forgotten.')
   } else if (input.name === 'resume') await actions.resume(input.feature)
   else if (input.name === 'doctor') await actions.doctor()
-  else if (input.name === 'help') print(help(actions.commands()))
+  else if (input.name === 'help') print(help(actions))
   else if (input.name === 'unknown') print(`Unknown command: ${input.input}. /help shows the commands.`)
 }
 

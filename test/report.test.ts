@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { formatBaseline, formatCall, formatChange, formatCommit, formatContext, formatError, formatExtensions, formatFinal, formatHeader, formatInstalled, formatLarge, formatOffered, formatPackages, formatReply, formatReport, formatSpent, formatStep, formatTask, formatTokens } from '../src/adapters/report.ts'
+import { colorsOnly, plain, formatBaseline, formatCall, formatChange, formatCommit, formatContext, formatError, formatExtensions, formatFinal, formatHeader, formatInstalled, formatLarge, formatOffered, formatPackages, formatReply, formatReport, formatSpent, formatStep, formatTask, formatTokens } from '../src/adapters/report.ts'
 import type { Skill } from '../src/adapters/skills.ts'
 import { AgentError, XsidianError } from '../src/core/errors.ts'
 import type { FlowResult } from '../src/core/flow.ts'
@@ -679,4 +679,13 @@ test('names the skills a run is given, and the ones that did not fit', () => {
 
   const long = [made('a', 'demo', { description: 'x'.repeat(5000) }), made('b', 'demo', { description: 'y'.repeat(5000) })]
   expect(formatOffered(long, ['odd'])).toBe('Skills: a\nToo many to list them all, so these are left out: b\nA package cannot be read: odd')
+})
+
+test('keeps the colors and links of what an extension draws, and nothing else the terminal would obey', () => {
+  const link = '\x1b]8;;https://pi.dev\x07pi\x1b]8;;\x07'
+  const colored = `\x1b[38;5;5m\x1b[2mok\x1b[0m ${link}\x1b_pi:c\x07`
+
+  expect(colorsOnly(colored)).toBe(colored)
+  expect(colorsOnly('a\x1b]52;c;aGk=\x07b\x1b[2J\x1b[?1049hc\x1bPq\x1b\\d\x1bce\rf\x1b')).toBe('abcdef')
+  expect(plain(`${colored}\x1b[2J`)).toBe('ok pi')
 })

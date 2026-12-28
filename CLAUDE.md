@@ -54,7 +54,7 @@ These never justify complexity ahead of need: the over-engineering limit above d
 - `src/core/` holds the rules. It may import only its own files and `zod`; everything else arrives as a parameter. `test/architecture.test.ts` enforces it, and also rejects the text `process.`, `Bun.` or `console.` anywhere in core, comments included.
 - `src/adapters/` touches the outside world: Git, disk, shell, terminal, Strands.
 - `src/cli.ts` only wires the adapters into core and sets the exit code.
-- `src/adapters/tui/` is the screen `xsidian-shell` opens without a request. Its messages are one conversation (`core/chat.ts`). It asks through the same functions of `adapters/terminal.ts` as the command line: they receive a `Front` (printer and prompts). While the screen is open nothing may write to the console. Commands of extensions run from it, and what an extension sends to the agent comes back to it as a message, so it is checked like one typed. Its tests press keys on `test/fake-terminal.ts`.
+- `src/adapters/tui/` is the screen `xsidian-shell` opens without a request. Its messages are one conversation (`core/chat.ts`). It asks through the same functions of `adapters/terminal.ts` as the command line: they receive a `Front` (printer and prompts). While the screen is open nothing may write to the console. Commands of extensions run from it, and what an extension sends to the agent comes back to it as a message, so it is checked like one typed. Extensions draw on it through its `Stage`, which only the conversation is given, and what they draw is fenced (`extension-parts.ts`). Its tests press keys on `test/fake-terminal.ts`.
 
 ### Flow
 

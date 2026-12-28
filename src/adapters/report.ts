@@ -18,6 +18,24 @@ export function clean(text: string): string {
   return text.replace(/\s+/g, ' ').replace(/\p{Cc}/gu, '')
 }
 
+// Control sequences, the strings that set links, titles or the clipboard, and any other escape.
+const ESCAPES = /(\x1b(?:\[[0-?]*[ -/]*[@-~]|[\]_P^X][^\x07\x1b]*(?:\x07|\x1b\\)|[\s\S])?)/
+/** Colors, links and where pi-tui puts the cursor. */
+const HARMLESS = /^\x1b(\[[0-9;:]*m|\]8;[^\x07\x1b]*(\x07|\x1b\\)|_pi:c\x07)$/
+
+const unpainted = (text: string, keep: (sequence: string) => boolean) =>
+  text
+    .split(new RegExp(ESCAPES, 'g'))
+    // Every other part is an escape.
+    .map((part, index) => (index % 2 ? (keep(part) ? part : '') : part.replace(/\t/g, '  ').replace(/[^\P{Cc}\n]/gu, '')))
+    .join('')
+
+/** Without any escape sequence: for what an extension says, which is shown as plain text. */
+export const plain = (text: string) => unpainted(text, () => false)
+
+/** Keeps the colors of what an extension draws, and nothing else that a terminal would obey. */
+export const colorsOnly = (text: string) => unpainted(text, (sequence) => HARMLESS.test(sequence))
+
 /** Every character of a command must be seen, so control and invisible ones are escaped, not removed. */
 export function visible(command: string): string {
   return command.replace(/[^\P{C}\n\t]|[\p{Zl}\p{Zp}]/gu, (char) => `\\u{${char.codePointAt(0)!.toString(16)}}`)
