@@ -19,6 +19,8 @@ const Config = z.strictObject({
   format: text.optional(),
   // Folders of coding tools: not part of the application, and they may hold private notes.
   exclude: z.array(text).default(['.agents', '.claude', '.engram', '.codegraph']),
+  /** A smaller window than the models have, in tokens. */
+  contextWindow: z.number().int().positive().optional(),
   limits: z
     .strictObject({ triageTurns: turns(4), exploreTurns: turns(15), planTurns: turns(8), workTurns: turns(40), verifyTurns: turns(12), probeTurns: turns(20) })
     .prefault({}),
@@ -68,5 +70,6 @@ export function resolveModel(config: Config, flags: ModelFlags, phase: keyof Con
     model: flags.model ?? config.models[phase],
     region: flags.region ?? config.aws.region,
     profile: flags.profile ?? config.aws.profile,
+    ...(config.contextWindow ? { contextWindow: config.contextWindow } : {}),
   }
 }

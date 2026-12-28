@@ -633,6 +633,16 @@ Limits: a long feature document is cut before its Log, so the reviewer of a larg
 
 Trial (2026-12-28, Ergo, about 0.05 USD, on this repository, whose notes say that everything is in English): `porque respondes en ingles?` was answered in Spanish and `where is the high-risk list defined?` in English. Only the answer route was tried: not a question with options, a small change or a review.
 
+### The context window (2026-12-28, branch `feat/context-window`)
+
+The screen is to be an agent that converses, so it must keep all it was told while it fits the model. Decided by David: the whole window of the model (about a million tokens for Ergo), as in Claude Code and gentle-shell, instead of a memory of the last 5 messages. It replaces "conversations that remember earlier messages" in "Out of scope". This is the first of four steps: the sessions that remember exist, and nothing uses them yet.
+
+- Found on the way: Strands, told nothing, keeps only the last 40 messages of every agent. Each agent now gets its own context manager, so none drops a message.
+- Decided by David: gentle-shell is the reference, so its numbers are used. Past `window - 16,384` (never under half of a small window) the older messages become a summary and about the last 20,000 tokens stay. Strands counts messages, so a strategy of its own finds how many hold those tokens.
+- The summary has the sections of gentle-shell, and says that nothing in it is a permission. The lists of files read and changed are made by the code from the calls, and carried from one summary to the next.
+- As gentle-shell: a summary reads 2,000 characters of each tool result, and each call asks for the answer that fits beside what it sends. Without the two, neither the call nor its summary would fit that close to the end.
+- An agent of one run is a session used once, so reserved turns, errors and token counts are written once.
+
 ## Pending: gaps against gentle-shell
 
 Reviewed on 2026-12-26 and 2026-12-27 against gentle-shell 5.4.0, installed in `~/.local/lib/node_modules/gentle-pi/`. The aim is to follow its way of working; a difference needs a reason David agreed to. Done: which commands ask, test first, statuses (A), the risk list (B), the final review (C) and the probes (D).
@@ -767,6 +777,7 @@ Not used for now: Abstract Factory, Builder, Prototype and Singleton.
   "verify": ["npm test"],
   "format": "npx prettier --write --ignore-unknown",
   "exclude": [".agents", ".claude", ".engram", ".codegraph"],
+  "contextWindow": 200000,
   "limits": { "triageTurns": 4, "exploreTurns": 15, "planTurns": 8, "workTurns": 40, "verifyTurns": 12, "probeTurns": 20 }
 }
 ```
@@ -800,6 +811,10 @@ odd/tasks/<feature>.md       large work only, committed
 - Strands runs the tools of a turn in parallel by default. The worker runs them in sequence.
 - The whole conversation is sent again on each turn, so reading is bounded per agent, and the last 2 turns are kept for the answer.
 - Reaching a limit without an answer counts as a failure, and its tokens are still counted.
+- The metrics of an agent add up every `invoke`, so what one run took is what they grew by. `limits.turns` is per `invoke`.
+- The tokens of a summary are not in the metrics of the agent, so `session.ts` wraps the `summarize` of the model to count them.
+- A failed run leaves a message of the user last in the history, and the next one would follow it. Neither Strands nor its Bedrock model merges them, so the session closes each run with a message of the assistant.
+- Without `archive: false` a `ContextManager` adds a tool of its own, to read back what it summarized. One serves only one agent.
 - Refusing a tool and asking for the answer is not enough: in the reserved turns an `InvokeModelStage.Input` middleware sets `toolChoice` to `strands_structured_output`, and `structuredOutputSchema` so that a model without forced tool choice is asked in another way.
 - Some models report cached tokens outside `inputTokens`, so input is the total minus the output.
 - Ergo caches on its own and rejects explicit cache points (`cachePoint`), so xsidian sets no `cacheConfig` (tried 2026-12-23). The `cached` count of a run is that automatic cache.

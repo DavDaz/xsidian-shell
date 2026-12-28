@@ -80,7 +80,25 @@ export function toolTurns(maxTurns: number): number {
   return Math.max(1, maxTurns - 2)
 }
 
-/** Runs one phase on a fresh agent and returns schema-validated data. */
+/** Runs an agent and returns schema-validated data. A phase gets a fresh one on each run. */
 export interface AgentRunner {
   run<T extends z.ZodType>(request: AgentRequest<T>): Promise<AgentResponse<z.infer<T>>>
+}
+
+/** The tokens a conversation takes of the context window of its model. */
+export interface ContextUse {
+  used: number
+  window: number
+}
+
+/**
+ * An AgentRunner that remembers: each run goes on from the ones before it. Its tools and its limits of reading are its
+ * own, so of a request it takes the instructions, the prompt, the schema and the turns.
+ */
+export interface Conversation extends AgentRunner {
+  context(): ContextUse
+  /** Summarizes the older messages now. What it spent, or undefined when none is old enough. */
+  compact(): Promise<Tokens | undefined>
+  /** Forgets everything. */
+  reset(): void
 }

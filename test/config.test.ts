@@ -62,3 +62,11 @@ test('the format command is optional, and cannot be empty', async () => {
   expect((await loadConfig(directoryWith('{"format":"npx prettier --write"}'))).config.format).toBe('npx prettier --write')
   expect(loadConfig(directoryWith('{"format":""}'))).rejects.toThrow('format')
 })
+
+test('the context window is optional, and reaches the model', async () => {
+  const capped = (await loadConfig(directoryWith('{"contextWindow":200000}'))).config
+
+  expect((await loadConfig(tempDirectory())).config.contextWindow).toBeUndefined()
+  expect(resolveModel(capped, {}, 'work').contextWindow).toBe(200_000)
+  expect(loadConfig(directoryWith('{"contextWindow":0}'))).rejects.toThrow('contextWindow')
+})

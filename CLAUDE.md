@@ -66,7 +66,7 @@ These never justify complexity ahead of need: the over-engineering limit above d
 
 ### Agents
 
-Each step calls `AgentRunner.run()` (`core/agent-runner.ts`) with a fresh agent, an access level (`none`, `read`, `probe`, `write`), a turn limit and a reading budget. `adapters/strands/agent.ts` is the only implementation outside the tests. It enforces what asking the model did not achieve: the last 2 turns are reserved for the answer, and a worker that has not tried to edit after `writeBy` turns loses its reading tools.
+Each step calls `AgentRunner.run()` (`core/agent-runner.ts`) with a fresh agent, an access level (`none`, `read`, `probe`, `write`), a turn limit and a reading budget. `adapters/strands/agent.ts` is the only implementation outside the tests; it also gives a `Conversation`, a runner that remembers until it is reset. Both are a session of `adapters/strands/session.ts`, whose window (`window.ts`) summarizes the older messages near the limit of the model. The session enforces what asking the model did not achieve: the last 2 turns are reserved for the answer, and a worker that has not tried to edit after `writeBy` turns loses its reading tools.
 
 A failed run throws `AgentError`, which carries the tokens spent: catch it where the flow can go on, and still count them. `XsidianError` is for messages meant for the person.
 

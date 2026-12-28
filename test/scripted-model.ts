@@ -7,7 +7,11 @@ export interface Call {
   text?: string
   /** The answer is cut at the output limit, so its tool calls must not run. */
   cut?: boolean
+  /** What the model says it was given, 100 by default. Strands measures the context from it. */
+  inputTokens?: number
 }
+
+const usage = (inputTokens = 100) => ({ inputTokens, outputTokens: 10, totalTokens: inputTokens + 10 })
 
 /** A Strands model that asks for the tool calls of `next` on each turn and spends no tokens. */
 export class ScriptedModel extends Model {
@@ -16,11 +20,17 @@ export class ScriptedModel extends Model {
   results: string[] = []
   /** The tool each turn was forced to call, if any. */
   forced: (string | undefined)[] = []
+  /** The messages of each turn, as they were sent. */
+  sent: Message[][] = []
+  /** The system prompt of each turn. */
+  prompts: unknown[] = []
 
   constructor(
     private readonly next: (model: ScriptedModel) => Call,
     /** How many times each tool call is asked in one turn. */
     private readonly copies = 1,
+    /** The context window, far from what a test sends unless it says otherwise. */
+    private readonly window = 1_000_000,
   ) {
     super()
   }
@@ -28,11 +38,13 @@ export class ScriptedModel extends Model {
   override updateConfig(): void {}
 
   override getConfig(): BaseModelConfig {
-    return { modelId: 'scripted' }
+    return { modelId: 'scripted', contextWindowLimit: this.window }
   }
 
   override async *stream(messages: Message[], options?: StreamOptions): AsyncIterable<ModelStreamEvent> {
     this.turns++
+    this.sent.push([...messages])
+    this.prompts.push(options?.systemPrompt)
     const choice = options?.toolChoice
     this.forced.push(choice && 'tool' in choice ? choice.tool.name : undefined)
     for (const block of messages.at(-1)?.content ?? []) {
@@ -40,7 +52,7 @@ export class ScriptedModel extends Model {
       this.results.push(block.content.map((part) => (part.type === 'textBlock' ? part.text : '')).join(''))
     }
 
-    const { name, input, cut, text } = this.next(this)
+    const { name, input, cut, text, inputTokens } = this.next(this)
     if (text !== undefined) {
       yield* [
         { type: 'modelMessageStartEvent', role: 'assistant' },
@@ -48,7 +60,7 @@ export class ScriptedModel extends Model {
         { type: 'modelContentBlockDeltaEvent', delta: { type: 'textDelta', text } },
         { type: 'modelContentBlockStopEvent' },
         { type: 'modelMessageStopEvent', stopReason: 'endTurn' },
-        { type: 'modelMetadataEvent', usage: { inputTokens: 100, outputTokens: 10, totalTokens: 110 } },
+        { type: 'modelMetadataEvent', usage: usage(inputTokens) },
       ] as ModelStreamEvent[]
       return
     }
@@ -61,7 +73,7 @@ export class ScriptedModel extends Model {
         { type: 'modelContentBlockStopEvent' },
       ]).flat(),
       { type: 'modelMessageStopEvent', stopReason: cut ? 'maxTokens' : 'toolUse' },
-      { type: 'modelMetadataEvent', usage: { inputTokens: 100, outputTokens: 10, totalTokens: 110 } },
+      { type: 'modelMetadataEvent', usage: usage(inputTokens) },
     ]
     yield* events as ModelStreamEvent[]
   }

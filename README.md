@@ -215,6 +215,7 @@ It needs a clean tree. A review not made, because you stopped or it failed, is m
   "verify": ["npm test"],
   "format": "npx prettier --write --ignore-unknown",
   "exclude": [".agents", ".claude", ".engram", ".codegraph"],
+  "contextWindow": 200000,
   "limits": { "triageTurns": 4, "exploreTurns": 15, "planTurns": 8, "workTurns": 40, "verifyTurns": 12, "probeTurns": 20 }
 }
 ```
@@ -226,6 +227,7 @@ It needs a clean tree. A review not made, because you stopped or it failed, is m
 | `verify` | Commands that check a change. They run without asking, unless one is delicate | None: the worker proposes them on a small change, the planner on a large one |
 | `format` | A command that takes file names, run on the changed files before the checks | None: nothing is formatted |
 | `exclude` | Folders or files xsidian never reads. A name matches at any depth; a value with `/` is a path from the root. It replaces the default list | `.agents`, `.claude`, `.engram`, `.codegraph` |
+| `contextWindow` | Tokens an agent keeps in mind. Near that size its older messages are summarized. Each call sends all of it again, so a smaller one costs less | The window of the model, about a million for Ergo |
 | `limits` | Maximum model turns per agent | `triageTurns` 4, `exploreTurns` 15, `planTurns` 8, `workTurns` 40, `verifyTurns` 12 (a review that only reads), `probeTurns` 20 (a review that runs things in its copy) |
 
 A terminal option wins over this file, which wins over the default. Never put credentials here.

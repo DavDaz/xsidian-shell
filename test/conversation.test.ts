@@ -1,0 +1,319 @@
+import { tool, type InvokableTool, type Message } from '@strands-agents/sdk'
+import { expect, test } from 'bun:test'
+import { z } from 'zod'
+import { DEFAULT_MODEL } from '../src/adapters/config.ts'
+import { bedrock, createStrandsConversation, runAgent } from '../src/adapters/strands/agent.ts'
+import { answerRoom, compactAt, windowOf } from '../src/adapters/strands/window.ts'
+import type { Actions } from '../src/core/agent-runner.ts'
+import { AgentError } from '../src/core/errors.ts'
+import { ScriptedModel, type Call } from './scripted-model.ts'
+
+const ANSWER = 'strands_structured_output'
+const report: Call = { name: ANSWER, input: { done: true } }
+const add: Call = { name: 'add', input: {} }
+const schema = z.object({ done: z.boolean() })
+
+// A summary is kept in a block of its own type, with its text.
+const textOf = (message: Message) => message.content.map((block) => ('text' in block ? block.text : '')).join('')
+const history = (messages: Message[]) => messages.map(textOf).join('\n')
+const roles = (messages: Message[]) => messages.map((message) => message.role)
+/** Whether the two roles take turns, which providers ask for. */
+const takeTurns = (messages: Message[]) => roles(messages).every((role, index) => role !== roles(messages)[index - 1])
+const isSummary = (model: ScriptedModel) => textOf(model.sent.at(-1)!.at(-1)!).includes('checkpoint summary')
+/** A message of about this many tokens. */
+const long = (name: string, tokens: number) => `${name} ${'x'.repeat(tokens * 4)}`
+
+/** A model that answers at once, and writes a summary when asked for one. */
+const answering = (window?: number, next: (model: ScriptedModel) => Call = () => report) =>
+  new ScriptedModel((model) => (isSummary(model) ? { name: '', input: {}, text: 'SUMMARY OF THE EARLIER WORK' } : next(model)), 1, window)
+
+function converse(model: ScriptedModel, tools: (actions: Actions) => InvokableTool<never, unknown>[] = () => []) {
+  const conversation = createStrandsConversation({ model: 'unused' }, tools, model)
+  const say = (prompt: string, maxTurns = 10) => conversation.run({ instructions: 'You converse.', prompt, schema, maxTurns })
+  return { conversation, say }
+}
+
+const addTool = (actions: Actions) =>
+  tool({
+    name: 'add',
+    description: 'Adds.',
+    inputSchema: z.object({}),
+    callback: () => {
+      actions.edits++
+      actions.commands.push({ command: 'test', exitCode: 0, edits: actions.edits })
+      return 'ok'
+    },
+  })
+
+test('a message is read with the ones before it', async () => {
+  const model = answering()
+  const { say } = converse(model)
+
+  await say('first message')
+  await say('second message')
+
+  expect(history(model.sent.at(-1)!)).toContain('first message')
+  expect(history(model.sent.at(-1)!)).toContain('second message')
+  expect(model.prompts.at(-1)).toBe('You converse.')
+})
+
+test('the two roles take turns, after an answer and after a failure', async () => {
+  let broken = false
+  const model = answering(undefined, () => {
+    if (broken) throw new Error('throttled')
+    return report
+  })
+  const { say } = converse(model)
+
+  await say('one')
+  broken = true
+  await expect(say('two')).rejects.toBeInstanceOf(AgentError)
+  broken = false
+  await say('three')
+
+  expect(takeTurns(model.sent.at(-1)!)).toBe(true)
+  expect(history(model.sent.at(-1)!)).toContain('two')
+  expect(history(model.sent.at(-1)!)).toContain('did not finish')
+})
+
+test('nothing is dropped after forty messages', async () => {
+  const model = answering()
+  const { say } = converse(model)
+
+  for (let number = 1; number <= 15; number++) await say(`message ${number}.`)
+
+  expect(model.sent.at(-1)!.length).toBeGreaterThan(40)
+  expect(history(model.sent.at(-1)!)).toContain('message 1.')
+  expect(history(model.sent.at(-1)!)).toContain('message 2.')
+})
+
+test('an agent on its own keeps all its turns too', async () => {
+  const model = new ScriptedModel((self) => (self.results.length >= 30 ? report : add))
+
+  await runAgent({ model: 'unused', instructions: 'i', prompt: 'the task', schema, tools: [addTool({ edits: 0, commands: [] })], maxTurns: 40 }, model)
+
+  expect(model.sent.at(-1)!.length).toBeGreaterThan(40)
+  expect(history(model.sent.at(-1)!)).toContain('the task')
+})
+
+/** Five messages, the last one with a context as large as the window allows. */
+async function filled(window: number, full: boolean, tokens: number) {
+  let size = 100
+  const model = answering(window, () => ({ ...report, inputTokens: size }))
+  const { conversation, say } = converse(model)
+  for (let number = 1; number <= 5; number++) {
+    if (full && number === 5) size = window
+    await say(long(`message ${number}.`, tokens))
+  }
+  size = 100
+  return { conversation, say, model }
+}
+
+test('the older messages are summarized when the window fills, and the summary is paid for', async () => {
+  const { say, model } = await filled(2_000, true, 200)
+
+  const { tokens } = await say('message 6.')
+
+  const sent = history(model.sent.at(-1)!)
+  expect(sent).toContain('SUMMARY OF THE EARLIER WORK')
+  expect(sent).not.toContain('message 2.')
+  expect(sent).toContain('message 1.')
+  expect(sent).toContain('message 6.')
+  expect(takeTurns(model.sent.at(-1)!)).toBe(true)
+  expect(tokens.total).toBe(220)
+})
+
+test('the older messages can be summarized on demand', async () => {
+  const { conversation, say, model } = await filled(1_000_000, false, 8_000)
+  const before = conversation.context().used
+
+  const spent = await conversation.compact()
+  await say('message 6.')
+
+  expect(spent?.total).toBe(110)
+  expect(history(model.sent.at(-1)!)).toContain('SUMMARY OF THE EARLIER WORK')
+  expect(history(model.sent.at(-1)!)).not.toContain('message 2.')
+  expect(before).toBeGreaterThan(0)
+})
+
+test('with little to remember there is nothing to summarize', async () => {
+  const { conversation, say } = converse(answering())
+
+  await say('hello there')
+
+  expect(await conversation.compact()).toBeUndefined()
+})
+
+test('says how much of the window is used', async () => {
+  const { conversation, say } = converse(answering(50_000, () => ({ ...report, inputTokens: 1_000 })))
+
+  expect(conversation.context()).toEqual({ used: 0, window: 50_000 })
+  await say('hello there')
+
+  expect(conversation.context()).toEqual({ used: 1_010, window: 50_000 })
+})
+
+test('reset forgets the earlier messages', async () => {
+  const model = answering()
+  const { conversation, say } = converse(model)
+
+  await say('first message')
+  conversation.reset()
+  await say('second message')
+
+  expect(history(model.sent.at(-1)!)).not.toContain('first message')
+  expect(conversation.context().used).toBeGreaterThan(0)
+})
+
+test('each message says only what it spent and did', async () => {
+  let asked = false
+  const model = answering(undefined, (self) => {
+    if (self.results.length > 0 || asked) return report
+    asked = true
+    return add
+  })
+  const { say } = converse(model, (actions) => [addTool(actions)])
+
+  const first = await say('change it')
+  const second = await say('explain it')
+
+  expect(first).toMatchObject({ turns: 2, tools: { add: 1 }, edits: 1, tokens: { total: 220 } })
+  expect(first.commands).toHaveLength(1)
+  expect(second).toMatchObject({ turns: 1, tools: {}, edits: 0, commands: [], tokens: { total: 110 } })
+})
+
+test('each message has its own turns, the last two kept for the answer', async () => {
+  const model = answering(undefined, (self) => (self.forced.at(-1) === ANSWER ? report : add))
+  const { say } = converse(model, (actions) => [addTool(actions)])
+
+  await say('one', 3)
+  await say('two', 3)
+
+  expect(model.forced).toEqual([undefined, ANSWER, undefined, ANSWER])
+})
+
+test('a writing turn limit of another route does not take reading from a conversation', async () => {
+  const model = answering(undefined, (self) => (self.results.length > 1 ? report : add))
+  const { conversation } = converse(model, (actions) => [addTool(actions)])
+
+  const { tools } = await conversation.run({ instructions: 'i', prompt: 'p', schema, maxTurns: 10, writeBy: 0 })
+
+  expect(tools).toEqual({ add: 2 })
+})
+
+test('the window of the default model is about a million tokens, and can be capped', () => {
+  expect(windowOf(bedrock({ model: DEFAULT_MODEL }))).toBe(1_048_568)
+  expect(windowOf(bedrock({ model: DEFAULT_MODEL, contextWindow: 100_000 }))).toBe(100_000)
+  expect(windowOf(bedrock({ model: DEFAULT_MODEL, contextWindow: 5_000_000 }))).toBe(1_048_568)
+  expect(windowOf(bedrock({ model: 'some.unknown-model' }))).toBe(200_000)
+})
+
+test('the older messages are summarized close to the end of the window, as gentle-shell does', () => {
+  expect(compactAt(1_048_568)).toBe(1_032_184)
+  expect(compactAt(200_000)).toBe(183_616)
+  expect(compactAt(2_000)).toBe(1_000)
+})
+
+test('each call asks for the answer that fits beside what it sends', () => {
+  expect(answerRoom(1_048_568, 100_000)).toBe(64_000)
+  expect(answerRoom(200_000, 150_000)).toBe(32_768)
+  expect(answerRoom(200_000, 190_000)).toBe(5_904)
+  expect(answerRoom(200_000, 250_000)).toBe(1)
+})
+
+/** Every call of a tool has its result in the next message, which providers ask for. */
+function paired(messages: Message[]): boolean {
+  const ids = (message: Message | undefined, type: 'toolUseBlock' | 'toolResultBlock') =>
+    (message?.content ?? []).flatMap((block) => (block.type === type ? [(block as { toolUseId: string }).toolUseId] : []))
+
+  return messages.every(
+    (message, index) =>
+      ids(message, 'toolUseBlock').every((id) => ids(messages[index + 1], 'toolResultBlock').includes(id)) &&
+      ids(message, 'toolResultBlock').every((id) => ids(messages[index - 1], 'toolUseBlock').includes(id)),
+  )
+}
+
+test.each([
+  ['the turns run out', { ...add }, 3],
+  ['the answer is cut', { ...add, cut: true }, 1],
+  ['the model says it in text', { name: '', input: {}, text: 'here it is' }, 3],
+])('the history is still valid after %s', async (_, failing, maxTurns) => {
+  let broken = true
+  const model = answering(undefined, () => (broken ? failing : report))
+  const { say } = converse(model, (actions) => [addTool(actions)])
+
+  await say('one', maxTurns).catch(() => {})
+  broken = false
+  await say('two')
+
+  expect(paired(model.sent.at(-1)!)).toBe(true)
+  expect(takeTurns(model.sent.at(-1)!)).toBe(true)
+})
+
+test('a summary does not part a tool call from its result', async () => {
+  let size = 100
+  let step = 0
+  // Every message calls a tool and then answers, so the history is mostly tools.
+  const model = answering(2_000, () => (step++ % 2 === 0 ? add : { ...report, inputTokens: size }))
+  const { say } = converse(model, (actions) => [addTool(actions)])
+  for (let number = 1; number <= 8; number++) {
+    if (number === 7) size = 2_000
+    await say(long(`message ${number}.`, 200))
+  }
+
+  const sent = model.sent.at(-1)!
+  expect(history(sent)).toContain('SUMMARY OF THE EARLIER WORK')
+  expect(paired(sent)).toBe(true)
+  expect(takeTurns(sent)).toBe(true)
+})
+
+/** Tools that say a path, under the names of the ones of a conversation. */
+const onPath = (name: string) => () => tool({ name, description: name, inputSchema: z.object({ path: z.string() }), callback: () => 'y'.repeat(5_000) })
+
+/** Each message makes the calls given, then answers. */
+async function worked(window: number, messages: Call[][]) {
+  const queue: Call[] = []
+  const model = answering(window, () => queue.shift() ?? report)
+  const { conversation, say } = converse(model, () => [onPath('read')(), onPath('edit')(), onPath('write')()])
+  const run = async (calls: Call[], number: number) => {
+    queue.push(...calls)
+    await say(long(`message ${number}.`, 8_000))
+  }
+  for (const [index, calls] of messages.entries()) await run(calls, index + 1)
+  return { conversation, model, run }
+}
+
+const on = (name: string, path: string): Call => ({ name, input: { path } })
+
+/** What the summary requests were given, apart from their instructions. */
+const summarized = (model: ScriptedModel) => model.sent.filter((messages) => textOf(messages.at(-1)!).includes('checkpoint summary'))
+const results = (messages: Message[]) =>
+  messages.flatMap((message) => message.content.flatMap((block) => (block.type === 'toolResultBlock' ? block.content : [])))
+
+test('a long tool result is cut short in what is summarized', async () => {
+  const { conversation, model } = await worked(1_000_000, [[], [on('read', 'a.ts')], [], [], []])
+
+  await conversation.compact()
+
+  const cut = results(summarized(model)[0]!).map((block) => (block.type === 'textBlock' ? block.text : ''))
+  expect(cut.some((text) => text.endsWith('[... 3000 more characters truncated]'))).toBe(true)
+  expect(Math.max(...cut.map((text) => text.length))).toBeLessThan(2_100)
+})
+
+test('a summary lists the files read and changed, and keeps them for the next one', async () => {
+  const { conversation, model, run } = await worked(1_000_000, [[], [on('read', 'b.ts'), on('read', 'a.ts'), on('edit', 'b.ts')], [], [], []])
+
+  await conversation.compact()
+  await run([on('write', 'c.ts')], 6)
+
+  const listed = '<read-files>\na.ts\n</read-files>\n\n<modified-files>\nb.ts\n</modified-files>'
+  expect(history(model.sent.at(-1)!)).toContain(listed)
+
+  for (let number = 7; number <= 10; number++) await run([], number)
+  await conversation.compact()
+  await run([], 11)
+
+  const sent = history(model.sent.at(-1)!)
+  expect(sent).toContain('<modified-files>\nb.ts\nc.ts\n</modified-files>')
+  expect(sent.match(/<modified-files>/g)).toHaveLength(1)
+})
