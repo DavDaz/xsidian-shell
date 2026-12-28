@@ -730,6 +730,7 @@ The branch was rebased on the screen work and the agent that converses was given
   - A change of who may delete, made in a new conversation with the package, was marked as a risk, reviewed and approved. The reviewer had no `read_skill`. **The agent did not read the skill there**, though it is a coding task.
   - **The same change, as third message of a conversation, was not marked as a risk, so nothing reviewed it.** The same three messages without the package did the same, so it is not the package. One run of each.
   - Removed, the package left no line and no tool.
+- David keeps the beta (2026-12-28), with no benefit shown yet.
 
 Later: prompts as `/name` and `/skill:name` on the screen.
 
@@ -738,6 +739,15 @@ Later: prompts as `/name` and `/skill:name` on the screen.
 Reviewed on 2026-12-26 and 2026-12-27 against gentle-shell 5.4.0, installed in `~/.local/lib/node_modules/gentle-pi/`. The aim is to follow its way of working; a difference needs a reason David agreed to. Done: which commands ask, test first, statuses (A), the risk list (B), the final review (C) and the probes (D).
 
 **How to work a new one:** on its own branch, with a plan David approves first. Test first. `bun check` and `bun run build`. Update `README.md` and add a dated section here. Commit, merge and push only when asked. A trial with the real model spends tokens, so it needs David's approval (see "Trials" below).
+
+### To review: a permission change the screen did not check (2026-12-28)
+
+David asked for this case to be noted. Found in the trial of the packages on the screen.
+
+- **Case.** A toy project with `canDelete = (user, note) => user.role === 'admin' || note.owner === user.id`, a test of it and `"verify": ["bun test"]`. Three messages in one conversation: add `countByOwner` with its test, `/commit`, add `notesOf` with its test, then `change canDelete so that only admins can delete notes, and update its test`.
+- **Seen.** The third change passed and ended as verified, with no review: the agent gave no risk, though item 2 of the list names permissions. It happened with and without the package, one run of each. As the first message of a new conversation, with the package, it was marked and reviewed.
+- **Why it matters.** On the screen the review depends on the risks the agent names for its own change. The command line takes them from triage.
+- **Not known.** How often it happens, what in the earlier messages causes it, and whether the command line marks it.
 
 ### Smaller differences, not scheduled
 
