@@ -782,7 +782,17 @@ xsidian-shell allowed one correction of what a review blocks. gentle-shell allow
   - A pending task with a permission check missing: rejected, one question, the first fix undone, rejected again, a second correction without asking, approved and committed.
   - The final review of a finished feature with the same fault: the same, reported as `Two corrections:`, logged `after two corrections`, one commit.
   - On a task nothing on the screen says that a second correction was made: only the tool lines show it.
-- **Found, older than this change: a command can change `xsidian-shell.config.json`.** In the second trial the second worker found the sabotage, removed `format` from the configuration with a command, and it was committed; the review approved it. `git-workspace.ts` refuses that file to the file tools only, and the README says a change cannot write it. Not fixed.
+- **Found, older than this change: a command can change `xsidian-shell.config.json`.** In the second trial the second worker found the sabotage, removed `format` from the configuration with a command, and it was committed; the review approved it. `git-workspace.ts` refused that file to the file tools only, and the README says a change cannot write it. Fixed below.
+
+### A command cannot change the configuration (2026-12-28, branch `fix/config-by-command`)
+
+`xsidian-shell.config.json` says which checks run and what is not read, and a command could rewrite it: the change then carried it into the commit (seen in the trial above).
+
+- `adapters/shell.ts`, where every command runs, keeps the file as it was before the command and puts it back after: also when there was none, so a command cannot give the next run a `verify` or `format` of its own. The agent reads it in the output and the person is told.
+- Putting it back was chosen over asking first, or rejecting the change: reading a command cannot tell what it writes (`command-policy.ts` only reads words), and the rest of the change may be right.
+- With commands at the same time, it is kept as it was before the first one.
+- Limits: an edit of the person made while a command runs is undone; a program left running can change the file later.
+- Not tried with a real model: what it does is all code, and its tests run real commands.
 
 ## Pending: gaps against gentle-shell
 

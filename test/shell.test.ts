@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { existsSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { createShell, outsidePaths } from '../src/adapters/shell.ts'
@@ -254,4 +254,67 @@ test('where it is allowed, removing a temporary folder the command made is not a
 
   expect(result).toEqual({ approved: true, exitCode: 0, output: 'gone\n' })
   expect(asked).toEqual([])
+})
+
+const CONFIG = 'xsidian-shell.config.json'
+const configured = () => {
+  const root = tempDirectory()
+  write(root, CONFIG, '{"verify":["bun test"]}')
+  return root
+}
+
+test.each([
+  ['rewrites', `echo '{}' > ${CONFIG}`],
+  ['removes', `rm ${CONFIG}`],
+  ['moves', `mv ${CONFIG} old.json`],
+  ['replaces with a link', `echo '{}' > other.json && ln -sf other.json ${CONFIG}`],
+])('a command that %s the configuration has it put back, and it is said', async (_, command) => {
+  const root = configured()
+  const restored: string[] = []
+  const shell = createShell(root, yes, { onRestored: (ran) => restored.push(ran) })
+
+  const result = await shell.run(command)
+
+  expect(result).toMatchObject({ approved: true, exitCode: 0, output: expect.stringContaining(`${CONFIG} was changed`) })
+  expect(lstatSync(join(root, CONFIG)).isSymbolicLink()).toBe(false)
+  expect(readFileSync(join(root, CONFIG), 'utf8')).toBe('{"verify":["bun test"]}')
+  expect(restored).toEqual([command])
+})
+
+test('a configuration a command creates where there was none is removed', async () => {
+  const root = tempDirectory()
+
+  const result = await createShell(root, yes).run(`echo '{"format":"true"}' > ${CONFIG}`)
+
+  expect(result).toMatchObject({ output: expect.stringContaining('put back') })
+  expect(existsSync(join(root, CONFIG))).toBe(false)
+})
+
+test('what the person changes in it between commands is kept', async () => {
+  const root = configured()
+  const shell = createShell(root, yes)
+  await shell.run('true')
+  write(root, CONFIG, '{}')
+
+  expect(await shell.run('true')).toEqual({ approved: true, exitCode: 0, output: '' })
+  expect(readFileSync(join(root, CONFIG), 'utf8')).toBe('{}')
+})
+
+test('commands that run at the same time leave it as it was before the first', async () => {
+  const root = configured()
+  const shell = createShell(root, yes)
+
+  // The second starts after the first changed it, and ends after the first put it back.
+  await Promise.all([shell.run(`echo '{}' > ${CONFIG}; sleep 0.3`), shell.run(`sleep 0.1; cat ${CONFIG}; sleep 0.5`)])
+
+  expect(readFileSync(join(root, CONFIG), 'utf8')).toBe('{"verify":["bun test"]}')
+})
+
+test('who reads the output as it comes is told too', async () => {
+  let heard = ''
+  const shell = createShell(configured(), yes)
+
+  await shell.run(`rm ${CONFIG}`, { live: { onOutput: (chunk) => (heard += chunk) } })
+
+  expect(heard).toContain('put back')
 })

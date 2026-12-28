@@ -1,16 +1,19 @@
 // The only module that runs commands. What `command-policy.ts` finds delicate needs an approval, for it or for the run.
+// No command changes the configuration of xsidian-shell: what one does to it is undone.
 import { spawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import type { CommandResult, Live, Shell } from '../core/project.ts'
 import { judgeCommand } from './command-policy.ts'
+import { CONFIG_FILE } from './config.ts'
 
 const TIMEOUT_MS = 5 * 60 * 1000
 const MAX_OUTPUT = 10_000
 /** How long a live command that ended is waited for, when what it left running keeps the output open and says nothing. */
 const LEFTOVER_QUIET_MS = 100
 const CUT = '(cut: start not shown)\n'
+const PUT_BACK = `\n(${CONFIG_FILE} was changed by this command and was put back: a change cannot write it)`
 
 export type Approval = 'no' | 'once' | 'run'
 
@@ -81,6 +84,29 @@ function names(root: string, command: string, folder: string): boolean {
   return [...namedOutside(root, command).values()].some((path) => path === folder || path.startsWith(`${folder}${sep}`))
 }
 
+/** What is at a path: where it leads, when it is a link, and the bytes it holds. */
+function at(path: string): { link?: string; bytes?: string } {
+  const read = (run: () => string) => {
+    try {
+      return run()
+    } catch {
+      return undefined
+    }
+  }
+  return { link: read(() => readlinkSync(path)), bytes: read(() => readFileSync(path, 'latin1')) }
+}
+
+/** Leaves the path as it was, and says whether it had changed. */
+function putBack(path: string, before: ReturnType<typeof at>): boolean {
+  const now = at(path)
+  if (now.link === before.link && now.bytes === before.bytes) return false
+
+  rmSync(path, { recursive: true, force: true })
+  if (before.link !== undefined) symlinkSync(before.link, path)
+  if (before.bytes !== undefined) writeFileSync(path, before.bytes, 'latin1')
+  return true
+}
+
 export function createShell(
   root: string,
   approve: Approve,
@@ -90,6 +116,8 @@ export function createShell(
     /** A command of the program, such as a check, that runs without a question. */
     onRun = (_command: string) => {},
     onBlocked = (_command: string, _reason: string) => {},
+    /** A command changed the configuration, which was put back. */
+    onRestored = (_command: string) => {},
     /** The whole environment of a command. Unset: the one of xsidian-shell. */
     env = undefined as NodeJS.ProcessEnv | undefined,
     /** A folder no command may name: the real project, when this shell runs in a copy of it. */
@@ -104,6 +132,10 @@ export function createShell(
 ): Shell {
   /** What was approved for the whole run. It is kept in memory only. */
   const approved = new Set<string>()
+  const config = join(root, CONFIG_FILE)
+  /** Commands may run at the same time, so the file is kept as it was before the first of them. */
+  let running = 0
+  let kept: ReturnType<typeof at> = {}
 
   return {
     async run(command, { remember, live, signal } = {}) {
@@ -123,7 +155,19 @@ export function createShell(
         if (answer === 'no') return { approved: false }
         if (answer === 'run' && remember !== undefined) approved.add(remember)
       }
-      return { approved: true, ...(await execute(root, command, { timeoutMs, maxOutput, env, stopLeftovers, live, signal: live?.signal ?? signal })) }
+      if (running++ === 0) kept = at(config)
+      const restore = () => putBack(config, kept)
+      try {
+        const options = { timeoutMs, maxOutput, env, stopLeftovers, live, signal: live?.signal ?? signal, onInterrupt: restore }
+        const result = await execute(root, command, options)
+        if (!restore()) return { approved: true, ...result }
+
+        live?.onOutput(PUT_BACK)
+        onRestored(command)
+        return { approved: true, ...result, output: `${result.output}${PUT_BACK}` }
+      } finally {
+        running--
+      }
     },
   }
 }
@@ -138,7 +182,17 @@ function execute(
     stopLeftovers,
     live,
     signal,
-  }: { timeoutMs: number; maxOutput: number; env?: NodeJS.ProcessEnv; stopLeftovers: boolean; live?: Live; signal?: AbortSignal },
+    onInterrupt,
+  }: {
+    timeoutMs: number
+    maxOutput: number
+    env?: NodeJS.ProcessEnv
+    stopLeftovers: boolean
+    live?: Live
+    signal?: AbortSignal
+    /** Run before the program ends, when the terminal stops it with the command running. */
+    onInterrupt(): void
+  },
 ): Promise<Omit<Extract<CommandResult, { approved: true }>, 'approved'>> {
   // Cancelled while the person was being asked.
   if (signal?.aborted) return Promise.resolve({ exitCode: 130, output: '', stopped: 'cancelled' })
@@ -183,6 +237,7 @@ function execute(
     // A detached group does not get the Ctrl-C of the terminal, so it is passed on.
     const interrupted = (signal: NodeJS.Signals) => {
       kill()
+      onInterrupt()
       process.exit(signal === 'SIGINT' ? 130 : 143)
     }
     process.once('SIGINT', interrupted).once('SIGTERM', interrupted)

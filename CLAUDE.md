@@ -86,7 +86,7 @@ The interfaces in `core/project.ts` are split by permission, and each has one ad
 |---|---|---|
 | `Project` | `git-project.ts` | Read only. Never shows ignored, excluded or sensitive files |
 | `Workspace` | `git-workspace.ts` | The only one that edits files for an agent. Checks every path first |
-| `Shell` | `shell.ts` | The only one that runs commands. `command-policy.ts` decides which run, which ask and which are blocked |
+| `Shell` | `shell.ts` | The only one that runs commands. `command-policy.ts` decides which run, which ask and which are blocked. What one does to the configuration is undone |
 | `History` | `git-history.ts` | The only one that branches and commits. Never pushes, deletes or rewrites |
 
 - The agent of the screen has its own tools (`adapters/strands/coding-tools/`) and reads through `adapters/open-files.ts`, not `Project`: any file, ignored or outside the project, but no secrets and nothing in `exclude`. It never writes there, and `bash` goes through `Shell`.

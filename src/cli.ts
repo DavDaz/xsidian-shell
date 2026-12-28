@@ -2,7 +2,7 @@
 import { homedir } from 'node:os'
 import { parseArgs } from 'node:util'
 import { parseCommand, type Command } from './adapters/arguments.ts'
-import { loadConfig, resolveModel, type Config, type ModelFlags } from './adapters/config.ts'
+import { CONFIG_FILE, loadConfig, resolveModel, type Config, type ModelFlags } from './adapters/config.ts'
 import { GitHistory } from './adapters/git-history.ts'
 import { GitProject } from './adapters/git-project.ts'
 import { GitWorkspace } from './adapters/git-workspace.ts'
@@ -102,6 +102,8 @@ async function loadSkills(print: Front['print']) {
   return skills
 }
 
+const putBack = (command: string) => `\nPut back ${CONFIG_FILE}, which this command changed: ${visible(command)}`
+
 /** What a run that may write is made of. `known`: the skills, when they were already read. */
 async function openRun(flags: ModelFlags, { print, prompts, interactive }: Front, known?: Skill[]) {
   const project = await openProject()
@@ -112,6 +114,7 @@ async function openRun(flags: ModelFlags, { print, prompts, interactive }: Front
     askDownloads: skills.length > 0,
     onRun: (command) => print(`\nRunning: ${visible(command)}`),
     onBlocked: (command, reason) => print(`\nBlocked, not run (${reason}): ${visible(command)}`),
+    onRestored: (command) => print(putBack(command)),
   })
   const runner = (phase: keyof Config['models']) => createStrandsRunner(resolveModel(config, flags, phase), project)
   // The planner and the worker may read skills. The reviewer may not, so no package has a say in its judgment.
@@ -254,6 +257,7 @@ function openConversation(project: GitProject, config: Config, flags: ModelFlags
   const shell = createShell(project.root, createApprove(project.root, true, prompts), {
     askDownloads: skills.length > 0,
     onBlocked: (command, reason) => print(`\nBlocked, not run (${reason}): ${visible(command)}`),
+    onRestored: (command) => print(putBack(command)),
   })
   const ask = createQuestions(prompts, (question, answer) => chat.answered(question, answer))
   let todo = createTodoList()
