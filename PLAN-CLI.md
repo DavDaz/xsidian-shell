@@ -669,6 +669,19 @@ Third of the four steps. A message of the screen goes to one agent that remember
 - **Known limits.** A message stopped or cut by an error leaves its changes unchecked until the next one. A commit made by hand between messages is only noticed through the files that stop being changed. A file of the person that the agent also edited is committed whole, after asking.
 - Trial (2026-12-28, Ergo, about 0.13 USD, a toy repository): a question, a change with its test seen to fail, a follow-up of one word, a permission change with a question with options and a review in a copy that added its test, `/commit` twice, Esc during `sleep 60`, the task list and, with `contextWindow` 30000, `/compact`. All worked. Found: the first requirement of a review showed an internal sentence (fixed). Left: `/commit` proposes the message of the last change only; the context shown right after `/compact` is an estimate that can read higher than before (8k to 9k, then 6k on the next call). Not tried: a failed check sent back, a blocked review, `/new` and `/resume`.
 
+### Large changes from the conversation (2026-12-28, branch `feat/context-window`)
+
+Last of the four steps. A task the agent of the screen finds large can become a plan in tasks.
+
+- Decided by David: large only when the resume test of gentle-shell fails. Touching several parts is not enough, which is a difference with the command line, whose rule does not change.
+- The model says so (`ChatTurn.large`) and changes nothing; the code asks the person, and only when no file changed. The plan is offered only on a clean tree. "Do it here" sends the same message again with that decision.
+- The planner is given the words of the person since the last message that changed files, and the answers to the agent's questions, never a summary by the agent as the request.
+- The large route needed only the summary, the open questions and the risks of triage, so its input asks for no more.
+- The agent is told what a large change or `/resume` did with the next message, also when it failed half way, and the checks run again: after its commits the tree can look as before.
+- Decided by David: Esc stops a task too. The signal moved from the author of `work()` to its dependencies, and `core/stoppable.ts` wraps the agents, commands and reviewer. A stopped run is `paused`; it asks, writes and commits nothing more, and a commit already started finishes.
+- **Known limits.** The request of a plan includes earlier questions that changed nothing. A change the agent leaves half done is not offered as a plan. Tests of a reviewer that run in its copy are not stopped, as before.
+- Trial (2026-12-28, Ergo, about 0.13 USD, a toy repository): a request for two deliveries was found large with nothing changed; a plan of 2 tasks was approved; Esc during the first left it pending and uncommitted; `/resume` did both, a commit each; a follow-up question was answered from the files; after `/new`, with an uncommitted file, two questions with options were asked and no plan was offered. Fixed from it: the notice of uncommitted changes named `/commit`, which does not commit a file of the person, and a stopped attempt ended in two full stops.
+
 ## Pending: gaps against gentle-shell
 
 Reviewed on 2026-12-26 and 2026-12-27 against gentle-shell 5.4.0, installed in `~/.local/lib/node_modules/gentle-pi/`. The aim is to follow its way of working; a difference needs a reason David agreed to. Done: which commands ask, test first, statuses (A), the risk list (B), the final review (C) and the probes (D).
@@ -699,7 +712,7 @@ David wants to operate xsidian from a screen, as with Claude Code or Pi, startin
 - Tried with the built binary and no tokens: the commands, several lines, a long paste, zoom and leaving; with a scripted model, an approval and Ctrl-C during `sleep`.
 - pi-tui writes a space where it leaves the cursor on stopping, which overwrote the first letter of the last line. The screen leaves the cursor on an empty line.
 - Tried with Ergo on a toy repository (2026-12-27): a question, and a small change committed on a new branch; about 0.011 USD. Not tried on the screen with Bedrock: a large change, `/resume` and a delicate command.
-- Next, each with its own plan: large changes from the conversation; completion, switching models, Markdown and colors.
+- Next, each with its own plan: completion, switching models, Markdown and colors.
 
 ## Resume a document in gentle-shell
 

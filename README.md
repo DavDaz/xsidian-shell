@@ -87,12 +87,20 @@ To keep the cost down:
 
 **What the agent can do.** It reads any file that may not hold secrets, ignored or outside the project included; edits and writes files of the project; runs commands under [the same rules](#commands) as the rest of xsidian; keeps a task list; and asks you questions, with options or your own answer. It is given the same project notes as the other agents.
 
+**A large task.** When the agent finds that a task could not be finished from your message and `git diff` alone (work for several sessions, a wait on something outside, parts you want delivered apart), it looks at the code, asks what only you can decide and, before changing anything, you are asked how to go on. Touching several parts is not enough.
+
+- **Plan it in tasks** follows [Large changes](#large-changes): the document, your approval, one commit per task. The request written in it is what you said since the last change, in your words. It needs a clean tree, so with uncommitted changes it is not offered.
+- **Do it here** has the agent do it in the conversation, with no plan.
+- **Leave it** changes nothing.
+
+After a plan, or `/resume`, the agent is told what was done and reads the files again.
+
 **What happens after a message that changed files.** The `verify` commands run, or the ones it proposes. When one fails it goes back to the agent **without asking**, 3 attempts in all. When the change carries a [high risk](#review-of-risky-changes), a separate agent reviews it, reading what you wrote and not what the agent says it did; if it blocks the change, you are asked whether to spend a correction.
 
 - With `verify` set, its commands also run before your first message, and again when the files changed in between. One that already fails is not tried again.
 - You can converse on a tree with uncommitted changes: each message is judged by what it changed. The review compares with the last commit.
 - `/commit` commits only the files xsidian changed, and asks first about one that already had changes of yours. It refuses while something a review blocks is not fixed, or after a change that did not end well. It offers the same branches as a [small change](#small-changes).
-- **Esc stops** the message, with its command, its checks or its review. What was already changed stays in the tree.
+- **Esc stops** the message, with its command, its checks or its review, and also a plan, a task or `/resume`: nothing more is committed, and `/resume` goes on with it. What was already changed stays in the tree.
 - Enter sends, Alt+Enter or Ctrl-J adds a line, and the up arrow brings back an earlier message. One word is a message too, unless it is the name of a command.
 - Esc cancels a question, which says no or stops. In a question with several answers, space marks and Enter sends.
 - Ctrl-C cancels a question, clears the message, or leaves when there is none. While xsidian works it closes xsidian and stops the command that runs.
@@ -145,6 +153,8 @@ A large change touches two or more layers, such as a database and an API, or cou
 xsidian resume            # the feature with pending tasks on this branch
 xsidian resume budgets    # odd/tasks/budgets.md
 ```
+
+On [the screen](#the-screen) it is `/resume [feature]`, and a large change also starts from the conversation, when the agent finds the task large, whatever it touches.
 
 - The checks a task leaves are where the next one starts, so they are not run again in between. A check that was already failing cannot tell you about a new failure inside it: read the end of its output. With uncommitted changes there is no clean tree to compare with, so nothing runs before them.
 - A task whose checks fail, or that is not finished, is not committed: its changes stay in the tree and the document is untouched.

@@ -1336,3 +1336,94 @@ test('a change that rewrites a task left aside brings it back', async () => {
   // Not asked before the blocked task, which has its own question.
   expect(state.next).toEqual(['T3', 'T3'])
 })
+
+/** Stops the run while the agent is at work, as Esc does. */
+const stopping = (stop: AbortController): AgentRunner => ({
+  run: async () => {
+    stop.abort()
+    throw new AgentError('Stopped.', FAKE_TOKENS)
+  },
+})
+
+function stoppable(options: Parameters<typeof setup>[0] = {}) {
+  const stop = new AbortController()
+  const all = setup(options)
+  all.dependencies.signal = stop.signal
+  return { ...all, stop }
+}
+
+test('stopped while planning, nothing is written', async () => {
+  const { start, stop, state, dependencies } = stoppable()
+  dependencies.planner = stopping(stop)
+
+  const result = await start()
+
+  expect(result).toMatchObject({ status: 'paused', reason: 'Stopped.', tokens: FAKE_TOKENS })
+  expect([state.documents.size, state.branch]).toEqual([0, 'main'])
+})
+
+test('stopped during the checks before a task, nothing is asked and no worker runs', async () => {
+  const { start, stop, state, dependencies, worker } = stoppable({ planned: ['bun test'] })
+  dependencies.shell = {
+    run: async (_, options) => {
+      expect(options?.signal).toBe(stop.signal)
+      stop.abort()
+      return { approved: true, exitCode: 130, output: '' }
+    },
+  }
+
+  expect(await start()).toMatchObject({ status: 'paused', reason: 'Stopped.' })
+  expect([state.asked, state.replacing, worker.requests]).toEqual([[], [], []])
+})
+
+test('stopped during a task, it is not committed, and resume does it', async () => {
+  const { start, resume, stop, state, dependencies, worker, statuses } = stoppable()
+  dependencies.worker = stopping(stop)
+
+  const result = await start()
+
+  expect(result).toMatchObject({ status: 'paused', reason: 'Stopped.' })
+  expect(result.tokens.total).toBe(FAKE_TOKENS.total * 2)
+  expect(state.tasks).toEqual(['T1 incomplete'])
+  expect(state.asked).toEqual([])
+  expect(state.commits).toHaveLength(1)
+  expect(statuses()).toEqual(['pending', 'pending'])
+
+  dependencies.signal = undefined
+  dependencies.worker = worker.runner
+  expect((await resume()).status).toBe('finished')
+})
+
+test('stopped while the plan is changed, it stays as it was', async () => {
+  const { start, stop, state, dependencies, planner } = stoppable({ nexts: [{ kind: 'change', comment: 'by date' }] })
+  let plans = 0
+  dependencies.planner = { run: (request) => (plans++ ? stopping(stop).run(request) : planner.runner.run(request)) }
+
+  const result = await start()
+
+  expect(result).toMatchObject({ status: 'paused', reason: 'Stopped.' })
+  expect(result.tokens.total).toBe(FAKE_TOKENS.total * 3)
+  expect(state.changed).toEqual([])
+})
+
+test('stopped during the final review, the feature is not closed', async () => {
+  const { start, stop, state, dependencies, verifier } = stoppable({ risks: risky })
+  let reviews = 0
+  dependencies.verifier = {
+    ...dependencies.verifier,
+    runner: { run: (request) => (++reviews < 3 ? verifier.runner.run(request) : stopping(stop).run(request)) },
+  }
+
+  expect(await start()).toMatchObject({ status: 'paused', reason: 'Stopped.' })
+  expect(state.asked).toEqual([])
+  expect(state.documents.get('budgets')).not.toContain('final review')
+})
+
+test('the agents of each step are given the signal', async () => {
+  const { start, stop, planner, worker, verifier } = stoppable({ risks: risky })
+
+  expect((await start()).status).toBe('finished')
+
+  const requests = [...planner.requests, ...worker.requests, ...verifier.requests]
+  expect(requests.map((request) => request.signal === stop.signal)).toEqual(requests.map(() => true))
+})

@@ -16,7 +16,7 @@ import { createTodoList } from './adapters/strands/coding-tools/todo.ts'
 import { createShell } from './adapters/shell.ts'
 import { TaskDocuments } from './adapters/task-documents.ts'
 import { saveFindings } from './adapters/task-store.ts'
-import { consoleFront, createApprove, createAsk, createBlocked, createConfirm, createCorrect, createLeftovers, createNewCommand, createNext, createOffer, createQuestions, createRetry, createReview, type Front } from './adapters/terminal.ts'
+import { consoleFront, createApprove, createAsk, createBlocked, createConfirm, createCorrect, createLeftovers, createNewCommand, createNext, createOffer, createPlanOffer, createQuestions, createRetry, createReview, type Front } from './adapters/terminal.ts'
 import { createScreen, type Screen } from './adapters/tui/screen.ts'
 import { runSession } from './adapters/tui/session.ts'
 import { createChat } from './core/chat.ts'
@@ -38,7 +38,9 @@ Usage:
 
 With no request it opens a screen with an agent that remembers the conversation: it
 reads any file that holds no secrets, edits the project and runs commands. What it
-changes is checked, and committed only when you write /commit. Esc stops it.
+changes is checked, and committed only when you write /commit. A task it could not
+finish from your message and the diff alone is offered as a plan in tasks, as a
+large change below. Esc stops it.
 doctor checks Git, the configuration and the visible files. It does not call a model.
 A request calls Bedrock: xsidian sizes it, asks what only you can decide, explores
 the code when needed and answers questions. Changes need a clean Git tree: files
@@ -192,13 +194,14 @@ async function request(text: string, flags: ModelFlags, front: Front): Promise<b
   return !bad && committed?.status !== 'failed'
 }
 
-async function resume(feature: string | undefined, flags: ModelFlags, front: Front): Promise<boolean> {
+/** `signal`: given by the screen, where Esc stops it. */
+async function resume(feature: string | undefined, flags: ModelFlags, front: Front, signal?: AbortSignal): Promise<LargeResult> {
   const { large, meter } = await openRun(flags, front)
-  const result = await resumeLarge(large, feature)
+  const result = await resumeLarge({ ...large, signal }, feature)
 
-  front.print(`\n${formatLarge(result)}`)
+  front.print(`\n${formatLarge(result, signal !== undefined)}`)
   front.print(`\nTokens:   ${formatTokens(result.tokens, meter.total())}`)
-  return !stopped(result)
+  return result
 }
 
 /** The agent that converses on the screen, with its tools. It lasts as long as the screen. */
@@ -249,12 +252,16 @@ async function converse({ chat, conversation }: ReturnType<typeof openConversati
         newCommand,
         onBaseline,
         onStep,
+        offerPlan: createPlanOffer(front.prompts, print),
+        large: (input, signal) => startLarge({ ...large, signal }, input),
       },
       signal,
     ),
   )
 
-  print(`\n${formatReply(reply)}`)
+  if (reply.large) print(`\n${formatLarge(reply.large, true)}`)
+  else if (reply.left) print('\nLeft as it is. Nothing was changed.')
+  else print(`\n${formatReply(reply)}`)
   print(`\nTokens:   ${formatTokens(reply.tokens, meter.total())}`)
   print(formatContext(conversation.context()))
 }
@@ -286,7 +293,7 @@ async function screen(flags: ModelFlags) {
         print(`\nSummarized.\nTokens:   ${formatTokens(spent, estimateCost(spent, model))}\n${formatContext(conversation.context())}`)
       },
       reset: () => chat.reset(),
-      resume: (feature) => resume(feature, flags, front),
+      resume: (feature) => chat.large(() => front.interruptible((signal) => resume(feature, flags, front, signal))),
       doctor: () => doctor(front),
     })
   } finally {
@@ -318,7 +325,7 @@ async function main() {
         ? await doctor(front)
         : command.name === 'request'
           ? await request(command.request, values, front)
-          : await resume(command.feature, values, front)
+          : !stopped(await resume(command.feature, values, front))
     if (!ok) process.exitCode = 1
     return
   }

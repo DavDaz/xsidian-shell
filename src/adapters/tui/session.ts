@@ -28,8 +28,9 @@ const HELP = `
 
 Enter sends, Alt+Enter adds a line and the up arrow brings back an earlier message.
 Anything else is a message: it calls Bedrock and spends tokens. It is remembered until
-/new or leaving. Esc stops it, or cancels a question. Ctrl-C clears the text, leaves when
-there is none, and quits while xsidian works.`
+/new or leaving. A large task is offered as a plan in tasks before anything is changed.
+Esc stops it, or cancels a question. Ctrl-C clears the text, leaves when there is none,
+and quits while xsidian works.`
 
 /** One word that names a command is more likely a forgotten slash than a message. */
 async function oneWord(word: string, print: Screen['print'], actions: Actions): Promise<void> {

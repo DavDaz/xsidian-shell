@@ -12,6 +12,7 @@ import { reviewFeature, type FinalReview } from './phases/final.ts'
 import { featureBrief, featureAsked, taskBrief, taskReview, work, type Leftovers, type Outcome, type WorkDependencies } from './phases/work.ts'
 import type { Documents, History, Project } from './project.ts'
 import type { Triage } from './schemas.ts'
+import { STOPPED, stoppableRunner, stoppableShell, stoppableVerifier } from './stoppable.ts'
 import {
   amendDocument,
   closeReview,
@@ -74,6 +75,8 @@ export interface LargeDependencies extends Pick<WorkDependencies, 'worker' | 'wo
   onTask(task: Task, outcome: Outcome): void
   /** What the review of the whole feature found, and did. */
   onFinal(review: FinalReview): void
+  /** When the person stops it: what is running ends, and nothing more is asked, written or committed. */
+  signal?: AbortSignal
 }
 
 export interface LargeInput {
@@ -81,7 +84,8 @@ export interface LargeInput {
   context: string
   answers: Answer[]
   explorations: Exploration[]
-  triage: Triage
+  /** What was seen of the change before planning it. */
+  triage: Pick<Triage, 'summary' | 'openQuestions' | 'risks'>
 }
 
 export interface LargeResult {
@@ -110,6 +114,9 @@ const waits = ({ note }: Task) => (note ? ` (${note})` : '')
 
 type Chosen = { task: Task; end?: undefined } | { task?: undefined; end: End }
 
+/** Thrown where a stopped run has to go no further. */
+class Halt extends Error {}
+
 /** Whether a feature with every task closed still has to be reviewed whole. */
 function awaitsReview(document: TaskDocument): boolean {
   const done = document.tasks.some((task) => task.status === 'done')
@@ -129,7 +136,37 @@ class Run {
   private readonly unblocked = new Set<string>()
   private readonly aside = new Set<string>()
 
-  constructor(private readonly dependencies: LargeDependencies) {}
+  private readonly dependencies: LargeDependencies
+
+  constructor(dependencies: LargeDependencies) {
+    const { signal, planner, shell, verifier, correct, newCommand } = dependencies
+    this.dependencies = signal
+      ? {
+          ...dependencies,
+          planner: stoppableRunner(planner, signal),
+          shell: stoppableShell(shell, signal),
+          verifier: stoppableVerifier(verifier, signal),
+          // A command or a review that was stopped says nothing to ask about.
+          correct: async (verdict) => !signal.aborted && correct(verdict),
+          newCommand: async (check) => (signal.aborted ? undefined : newCommand(check)),
+        }
+      : dependencies
+  }
+
+  private halt(): void {
+    if (this.dependencies.signal?.aborted) throw new Halt()
+  }
+
+  /** A run the person stops is left paused, whatever stopping it made fail. What it spent is kept. */
+  private async stoppably(run: () => Promise<LargeResult>): Promise<LargeResult> {
+    try {
+      return await run()
+    } catch (error) {
+      if (!this.dependencies.signal?.aborted) throw error
+      if (error instanceof AgentError) this.spent.push(error.tokens)
+      return this.end({ status: 'paused', reason: STOPPED })
+    }
+  }
 
   async end({ status, reason }: End): Promise<LargeResult> {
     return {
@@ -187,7 +224,15 @@ class Run {
     }
   }
 
-  async start({ request, context, answers, explorations, triage }: LargeInput): Promise<LargeResult> {
+  start(input: LargeInput): Promise<LargeResult> {
+    return this.stoppably(() => this.started(input))
+  }
+
+  resume(wanted?: string): Promise<LargeResult> {
+    return this.stoppably(() => this.resumed(wanted))
+  }
+
+  private async started({ request, context, answers, explorations, triage }: LargeInput): Promise<LargeResult> {
     const { history, documents, verify, interactive, today, planner, limits } = this.dependencies
     if (!interactive) return this.end({ status: 'blocked', reason: NO_TERMINAL })
     const blocker = await history.blocker()
@@ -195,6 +240,7 @@ class Run {
 
     const brief = planBrief({ request, context, answers, explorations, triage, ...(await this.surroundings()) })
     const planned = await this.planned(plan(planner, brief, limits.planTurns))
+    this.halt()
 
     const name = await this.freeName(slug(planned.feature))
     const current = await history.branch()
@@ -209,7 +255,7 @@ class Run {
     return this.run(name, context)
   }
 
-  async resume(wanted?: string): Promise<LargeResult> {
+  private async resumed(wanted?: string): Promise<LargeResult> {
     const { project, history, documents, workspace, interactive, leftovers } = this.dependencies
     const blocked = (reason: string) => this.end({ status: 'blocked', reason })
 
@@ -291,10 +337,13 @@ class Run {
     let amended: Amendment
     try {
       const brief = revisionBrief({ context, document: text, comment, ...(await this.surroundings()) })
-      amended = amendDocument(text, await this.planned(planChange(planner, brief, limits.planTurns)), comment, today)
+      const rewritten = await this.planned(planChange(planner, brief, limits.planTurns))
+      this.halt()
+      amended = amendDocument(text, rewritten, comment, today)
     } catch (error) {
       if (!(error instanceof XsidianError)) throw error
       if (error instanceof AgentError) this.spent.push(error.tokens)
+      this.halt()
       return left(error.message)
     }
 
@@ -400,6 +449,7 @@ class Run {
       }
       checks.push(check)
     }
+    this.halt()
     for (const check of checks) this.checked.set(check.command, check)
     onBaseline(checks)
 
@@ -450,6 +500,7 @@ class Run {
 
       const brief = revisionBrief({ context, document: text, comment: decision.comment, ...(await this.surroundings()) })
       const planned = await this.planned(plan(planner, brief, limits.planTurns))
+      this.halt()
       text = reviseDocument(text, planned, decision.comment, today, this.dependencies.verify)
       await documents.write(name, text)
     }
@@ -461,7 +512,7 @@ class Run {
 
   /** What the worker writes with, and what checks and reviews what it wrote. */
   private writing(commands: string[]): WorkDependencies {
-    const { project, worker, workspace, shell, format, retry, verifier, correct, limits, onStep } = this.dependencies
+    const { project, worker, workspace, shell, format, retry, verifier, correct, limits, onStep, signal } = this.dependencies
     return {
       project,
       worker,
@@ -475,6 +526,7 @@ class Run {
       verifier,
       correct,
       onReview: (tokens, turns, tools, ms) => onStep({ name: 'verify', tokens, turns: [turns], tools, ms }),
+      signal,
     }
   }
 
@@ -521,6 +573,7 @@ class Run {
     for (const check of await baseline(shell, commands.filter((command) => !this.checked.has(command)))) {
       this.checked.set(check.command, check)
     }
+    this.halt()
     const left = await uncommitted('The checks changed these files')
     if (left) return left
 
@@ -546,6 +599,7 @@ class Run {
     this.spent.push(result.tokens)
     for (const check of made?.checks ?? []) this.checked.set(check.command, check)
     onFinal(result)
+    this.halt()
 
     const changed = made?.files ?? []
     const kept = changed.length > 0 ? ` ${what} is left in the tree` : ''
@@ -594,6 +648,8 @@ class Run {
   private async task(name: string, context: string, leftovers?: Leftovers): Promise<End | undefined> {
     const { workspace, documents, history, today, confirm, onTask } = this.dependencies
     const { leftovers: askLeftovers } = this.dependencies
+    // Stopped while the one before was committed.
+    this.halt()
     const path = documents.path(name)
     let text = await documents.read(name)
     this.document = parseDocument(text)
@@ -636,6 +692,7 @@ class Run {
     for (const check of outcome.checks) this.checked.set(check.command, check)
     this.spent.push(tokens)
     onTask(task, outcome)
+    this.halt()
 
     const { status } = outcome
     if (status === 'failed' || status === 'incomplete' || status === 'rejected') {
@@ -675,6 +732,7 @@ class Run {
     const next = nextTask(this.document, this.aside)
     // With nothing left, or a blocked task ahead, choosing the next one says so or asks.
     if (!next || next.status === 'blocked') return
+    this.halt()
     return this.proceed(name, context, next)
   }
 }

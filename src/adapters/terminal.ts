@@ -1,5 +1,6 @@
 // Questions to the person at the terminal.
 import * as clack from '@clack/prompts'
+import type { ChatRun, PlanChoice } from '../core/chat.ts'
 import type { Choice, CommitDependencies } from '../core/commit.ts'
 import type { BlockedChoice, Decision, LargeDependencies, Next } from '../core/large.ts'
 import type { Question } from '../core/schemas.ts'
@@ -167,6 +168,28 @@ export function createReview(
 
     const comment = await askChange(prompts)
     return comment === undefined ? { kind: 'stop' } : { kind: 'change', comment }
+  }
+}
+
+/** Shows what the agent found too large to do in one go and asks how to go on. A plan needs a clean tree. */
+export function createPlanOffer(prompts: Pick<ReviewPrompts, 'select' | 'isCancel'>, print: (text: string) => void): ChatRun['offerPlan'] {
+  return async (reply, uncommitted) => {
+    const blocked = uncommitted.length > 0
+    print(`\n${cleanLines(reply)}`)
+    if (blocked) {
+      print(`\nThere are uncommitted changes (${uncommitted.map(clean).join(', ')}), so no plan can start. For one, commit them (/commit for what xsidian changed) or discard them, and ask again.`)
+    }
+
+    const choice = await prompts.select<PlanChoice>({
+      message: 'This is a large task. How should it be done?',
+      options: [
+        ...(blocked ? [] : [{ value: 'plan' as const, label: 'Plan it in tasks', hint: 'you approve the plan; one commit each' }]),
+        { value: 'here', label: 'Do it here, without a plan' },
+        { value: 'leave', label: 'Leave it', hint: 'nothing is changed' },
+      ],
+      initialValue: blocked ? 'leave' : 'plan',
+    })
+    return prompts.isCancel(choice) ? 'leave' : choice
   }
 }
 

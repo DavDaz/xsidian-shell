@@ -59,7 +59,8 @@ export interface PlanBriefInput {
   context: string
   answers: Answer[]
   explorations: Exploration[]
-  triage: Triage
+  /** What was seen of the change before planning it. */
+  triage: Pick<Triage, 'summary' | 'openQuestions' | 'risks'>
   files: string[]
   /** Files that list numbered ones, from `sequenceLists`. */
   sequences?: string

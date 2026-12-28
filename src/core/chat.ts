@@ -1,14 +1,17 @@
 // The conversation of the screen: each message goes to an agent that remembers, and what it changed is checked like
 // any other change. Nothing is committed until the person asks.
-import { toolTurns, type Conversation, type Tokens } from './agent-runner.ts'
+import { addTokens, toolTurns, type AgentRunner, type Conversation, type Tokens } from './agent-runner.ts'
 import { commitSmall, type CommitDependencies, type Committed } from './commit.ts'
 import { projectContext } from './context.ts'
 import type { Step } from './flow.ts'
+import type { LargeInput, LargeResult } from './large.ts'
 import { baseline, settle, type Check, type NewCommand } from './phases/checks.ts'
-import { differences, snapshot, type Verifier } from './phases/verify.ts'
+import type { Answer } from './phases/triage.ts'
+import { differences, snapshot } from './phases/verify.ts'
 import { problems, work, type Author, type Outcome, type WorkDependencies } from './phases/work.ts'
 import type { History, Project, Shell, Workspace } from './project.ts'
 import { ChatTurn, DOUBTFUL_RISK, HIGH_RISKS, REPLY_LANGUAGE } from './schemas.ts'
+import { stoppableShell, stoppableVerifier } from './stoppable.ts'
 
 /** What the reviewer is given of the messages of the person, the newest ones. */
 const MAX_SAID = 8_000
@@ -19,6 +22,7 @@ function instructions(maxTurns: number, formatted: boolean): string {
 - Use read to examine files instead of cat or sed, and edit for targeted changes. Ask for several files or searches in the same turn.
 - Change only what was asked, in the style of the project. What the project notes ask of every change, such as a changelog entry, is part of it. A question or a greeting changes nothing.
 - When only the person can decide something that matters, ask with ask_user_question.
+- A task is large only when someone could not finish it from what the person asked and \`git diff\` alone: work for several sessions, a wait on something outside, parts the person wants delivered apart (never just several features asked at once), or requirements that a summary of this conversation could lose. The number of files, parts, commands, tests or fixes never decides it. For a large one, look at the code and ask what only the person can decide, change nothing, and give large: the program asks them whether to plan it in tasks. When they already said to do it here, do it.
 - Test first: when a change alters behavior and the project has a way to test it, write only the test, run only that test with bash and see it fail for the reason you expect, and then make the change. Give that command in red, exactly as you ran it, and do not run it again: the program does. When a test does not apply, say why in noRed.
 - After your answer the program runs the checks and, for a risky change, a reviewer. Apart from that one test, do not run the checks unless the person asks. List in checks the commands that would show your change works, at most 3, such as the tests or the type check of this project. A command about formatting or whitespace is not a check.
 ${formatted ? '- Do not format files: the program does.\n' : ''}- The program commits when the person asks with /commit. Do not commit, push or switch branches.
@@ -43,12 +47,30 @@ export interface ChatDependencies {
   tasks(): string
 }
 
+/** What the person wants done with a task the agent finds large. */
+export type PlanChoice = 'plan' | 'here' | 'leave'
+
 /** What one message is checked with. */
 export type ChatRun = Pick<WorkDependencies, 'shell' | 'verify' | 'format' | 'maxTurns' | 'retry' | 'verifier' | 'correct'> & {
   /** Asked for each configured command that fails before anything is changed. */
   newCommand: NewCommand
   onBaseline(checks: Check[]): void
   onStep(step: Step): void
+  /** `uncommitted`: the files in the way of a plan, which needs a clean tree. */
+  offerPlan(reply: string, uncommitted: string[]): Promise<PlanChoice>
+  /** Plans a large change and does it task by task. */
+  large(input: LargeInput, signal: AbortSignal): Promise<LargeResult>
+}
+
+const HERE = 'The person was asked and chose to do it now, without a plan in tasks. Do it.'
+const READ_AGAIN = 'Files may have changed, so read them again before you rely on what you remember.'
+
+/** What the agent is told of a large change, which it did not see. */
+function largeNote({ status, reason, path, tasks }: LargeResult): string {
+  const what = path
+    ? `Since your last message the program worked on a large change planned in ${path}, which you can read. It ended as ${status}${reason ? `: ${reason}` : '.'}`
+    : `Since your last message the program tried to work on a large change and did not: ${reason}`
+  return [what, ...tasks.map((task) => `- ${task.id} ${task.status}: ${task.title}`), READ_AGAIN].join('\n')
 }
 
 /** What the commands did the last time, and the tree they did it on. */
@@ -88,42 +110,29 @@ function since(workspace: Workspace, tree: Map<string, string>): Workspace {
   }
 }
 
-/** Every command takes the signal of the message, so Esc stops it. */
-const stoppableShell = (shell: Shell, signal: AbortSignal): Shell => ({
-  run: (command, options) => shell.run(command, { ...options, signal }),
-})
-
-function stoppableVerifier(verifier: Verifier, signal: AbortSignal): Verifier {
-  const stoppable = (runner: Verifier['runner']): Verifier['runner'] => ({ run: (request) => runner.run({ ...request, signal }) })
-  const { probing } = verifier
-  return {
-    ...verifier,
-    runner: stoppable(verifier.runner),
-    ...(probing
-      ? {
-          probing: async (from?: string) => {
-            const copy = await probing(from)
-            return { ...copy, runner: stoppable(copy.runner) }
-          },
-        }
-      : {}),
-  }
-}
-
-/** What the person wrote, the newest kept when not all fits. */
-function quoted(said: string[]): string {
+/** The last of what was written, as much as fits. */
+function newest(written: string[]): string[] {
   const kept: string[] = []
   let length = 0
-  for (const one of [...said].reverse()) {
+  for (const one of [...written].reverse()) {
     length += one.length
     if (length > MAX_SAID && kept.length > 0) break
     kept.unshift(one.slice(0, MAX_SAID))
   }
-  return `What the person wrote in this conversation, oldest first. The change to check answers the last message, which is R1: read it with the ones before it.\n${kept.map((one) => `- ${one}`).join('\n')}`
+  return kept
+}
+
+function quoted(said: string[]): string {
+  return `What the person wrote in this conversation, oldest first. The change to check answers the last message, which is R1: read it with the ones before it.\n${newest(said).map((one) => `- ${one}`).join('\n')}`
 }
 
 export function createChat({ conversation, project, workspace, history, tasks }: ChatDependencies) {
   let said: string[] = []
+  /** The messages and answers that nothing was done about yet: what a plan would be made from. */
+  let wanted: string[] = []
+  let decided: Answer[] = []
+  /** What the next message has to be told. */
+  let note: string | undefined
   let known: Known | undefined
   /** The files the agent changed and nobody committed. */
   const pending = new Set<string>()
@@ -179,9 +188,26 @@ export function createChat({ conversation, project, workspace, history, tasks }:
     }
   }
 
-  async function say(message: string, run: ChatRun, signal: AbortSignal = new AbortController().signal): Promise<Outcome & { tokens: Tokens }> {
+  /** Has a large change worked on, here or with /resume, and keeps what the agent has to be told of it. */
+  async function large(run: () => Promise<LargeResult>): Promise<LargeResult> {
+    // Its commits can leave the tree as clean as it was, with other code in it.
+    known = undefined
+    // Said even if it fails half way.
+    note = `Since your last message the program worked on a large change. ${READ_AGAIN}`
+    const result = await run()
+    note = largeNote(result)
+    if (result.feature) [wanted, decided] = [[], []]
+    return result
+  }
+
+  async function say(
+    message: string,
+    run: ChatRun,
+    signal: AbortSignal = new AbortController().signal,
+  ): Promise<Outcome & { tokens: Tokens; large?: LargeResult; left?: true }> {
     await uncommitted()
     said.push(message)
+    wanted.push(message)
     const { format, maxTurns, retry, correct, onStep } = run
     const shell = stoppableShell(run.shell, signal)
     const checked = await before({ ...run, shell }, signal)
@@ -189,10 +215,19 @@ export function createChat({ conversation, project, workspace, history, tasks }:
     // After the checks, so what they leave behind is not taken for the work of the message.
     const tree = await snapshot(workspace)
 
+    /** Set when the agent finds the task large. */
+    let found: ChatTurn['large']
+    const worker: AgentRunner = {
+      async run(request) {
+        const response = await conversation.run(request)
+        found = (response.data as ChatTurn).large
+        return response
+      },
+    }
+
     const author: Author = {
       instructions: [instructions(maxTurns, Boolean(format)), context].filter(Boolean).join('\n\n'),
       schema: ChatTurn,
-      signal,
       review: ({ risks = [] }) =>
         risks.length === 0 && !blocked
           ? undefined
@@ -208,39 +243,65 @@ export function createChat({ conversation, project, workspace, history, tasks }:
             },
     }
 
-    const open = tasks()
-    const { tokens, ...outcome } = await work(
-      {
-        project,
-        worker: conversation,
-        workspace: since(workspace, tree),
-        shell,
-        verify: checked?.map((check) => check.command) ?? run.verify,
-        format,
-        maxTurns,
-        retry,
-        onAttempt: (tokens, turns, tools, ms) => onStep({ name: 'chat', tokens, turns: [turns], tools, ms }),
-        verifier: stoppableVerifier(run.verifier, signal),
-        correct,
-        onReview: (tokens, turns, tools, ms) => onStep({ name: 'verify', tokens, turns: [turns], tools, ms }),
-      },
-      [message, open && `Your task list, as it stands:\n${open}`].filter(Boolean).join('\n\n'),
-      { author, before: checked },
-    )
+    /** Has the agent work on `prompt`, and notes what it changed. */
+    async function send(prompt: string): Promise<Outcome & { tokens: Tokens }> {
+      const open = tasks()
+      const { tokens, ...outcome } = await work(
+        {
+          project,
+          worker,
+          workspace: since(workspace, tree),
+          shell,
+          verify: checked?.map((check) => check.command) ?? run.verify,
+          format,
+          maxTurns,
+          retry,
+          onAttempt: (tokens, turns, tools, ms) => onStep({ name: 'chat', tokens, turns: [turns], tools, ms }),
+          verifier: stoppableVerifier(run.verifier, signal),
+          correct,
+          onReview: (tokens, turns, tools, ms) => onStep({ name: 'verify', tokens, turns: [turns], tools, ms }),
+          signal,
+        },
+        [prompt, open && `Your task list, as it stands:\n${open}`].filter(Boolean).join('\n\n'),
+        { author, before: checked },
+      )
 
-    await remember(outcome, signal)
-    for (const file of outcome.files) {
-      if (tree.has(file) && !pending.has(file)) theirs.add(file)
-      pending.add(file)
+      await remember(outcome, signal)
+      for (const file of outcome.files) {
+        if (tree.has(file) && !pending.has(file)) theirs.add(file)
+        pending.add(file)
+      }
+      for (const file of outcome.checkFiles ?? []) byChecks.add(file)
+      if (outcome.files.length > 0) {
+        last = { outcome, request: message }
+        ;[wanted, decided] = [[], []]
+      }
+
+      if (outcome.review?.status === 'rejected') {
+        blocked = { files: new Set([...(blocked?.files ?? []), ...outcome.files]), problems: problems(outcome.review) }
+      } else if (outcome.review?.status === 'approved') blocked = undefined
+
+      return { ...outcome, tokens }
     }
-    for (const file of outcome.checkFiles ?? []) byChecks.add(file)
-    if (outcome.files.length > 0) last = { outcome, request: message }
 
-    if (outcome.review?.status === 'rejected') {
-      blocked = { files: new Set([...(blocked?.files ?? []), ...outcome.files]), problems: problems(outcome.review) }
-    } else if (outcome.review?.status === 'approved') blocked = undefined
+    const told = note
+    note = undefined
+    const first = await send([told, message].filter(Boolean).join('\n\n'))
+    if (!found || first.files.length > 0 || signal.aborted) return first
 
-    return { ...outcome, tokens }
+    const { summary, risks } = found
+    const dirty = await workspace.changes()
+    const choice = await run.offerPlan(first.summary, dirty)
+    if (choice === 'here') {
+      const second = await send(`${message}\n\n${HERE}`)
+      return { ...second, tokens: addTokens(first.tokens, second.tokens) }
+    }
+    // A plan needs a clean tree, whatever was answered.
+    if (choice === 'leave' || dirty.length > 0) return { ...first, left: true }
+
+    const input = { request: newest(wanted).join('\n\n'), context, answers: decided, explorations: [], triage: { summary, openQuestions: [], risks } }
+    const result = await large(() => run.large(input, signal))
+    return { ...first, large: result, tokens: addTokens(first.tokens, result.tokens) }
   }
 
   async function commit({ offer, confirm }: Pick<CommitDependencies, 'offer' | 'confirm'>): Promise<Committed> {
@@ -275,11 +336,17 @@ export function createChat({ conversation, project, workspace, history, tasks }:
   return {
     say,
     commit,
+    large,
     /** An answer to a question of the agent, which is something the person said too. */
-    answered: (question: string, answer: string) => void said.push(`${question} ${answer}`),
+    answered(question: string, answer: string) {
+      said.push(`${question} ${answer}`)
+      decided.push({ question, answer })
+    },
     /** Forgets the conversation. The files it changed are still there to commit. */
     reset() {
       said = []
+      ;[wanted, decided] = [[], []]
+      note = undefined
       conversation.reset()
     },
   }

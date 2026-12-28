@@ -34,6 +34,7 @@ function setup({
   before = undefined as Check[] | undefined,
   format = undefined as string | undefined,
   author = undefined as Author | undefined,
+  signal = undefined as AbortSignal | undefined,
 } = {}) {
   const fake = fakeRunner(...replies)
   const commands: string[] = []
@@ -70,6 +71,7 @@ function setup({
     verifier: { runner: verifier.runner, maxTurns: 12 },
     correct: async (verdict) => (corrections.push(verdict.status), corrects),
     onReview: (_, turns) => reviewed.push(turns),
+    signal,
   }
   const input: WorkInput = {
     request: 'add an alias',
@@ -957,7 +959,7 @@ test('once stopped, nothing is checked', async () => {
       throw new AgentError('Stopped.', FAKE_TOKENS)
     },
   }
-  const { run, commands } = setup({ worker, verify: ['bun test'], author: authored({ signal: stop.signal }) })
+  const { run, commands } = setup({ worker, verify: ['bun test'], signal: stop.signal })
 
   const outcome = await run()
 
@@ -971,7 +973,7 @@ test('stopped during a check, it is not tried again', async () => {
   const { run, offered } = setup({
     worker: fake.runner,
     results: [{ approved: true, get exitCode() { stop.abort(); return 130 }, output: '' }],
-    author: authored({ signal: stop.signal }),
+    signal: stop.signal,
   })
 
   const outcome = await run()
@@ -979,4 +981,19 @@ test('stopped during a check, it is not tried again', async () => {
   expect(outcome).toMatchObject({ status: 'incomplete', error: 'Stopped.' })
   expect(fake.requests).toHaveLength(1)
   expect(offered).toEqual([])
+})
+
+test('once stopped, the reviewer is not asked for a correction', async () => {
+  const stop = new AbortController()
+  const fake = fakeRunner(done)
+  const { run, corrections } = setup({
+    worker: fake.runner,
+    review: true,
+    reviews: [refusal],
+    signal: stop.signal,
+    results: [{ approved: true, get exitCode() { stop.abort(); return 0 }, output: '' }],
+  })
+
+  expect(await run()).toMatchObject({ status: 'incomplete', error: 'Stopped.' })
+  expect(corrections).toEqual([])
 })

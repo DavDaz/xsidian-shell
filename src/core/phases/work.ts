@@ -5,6 +5,7 @@ import { AgentError } from '../errors.ts'
 import type { Project, Shell, Workspace } from '../project.ts'
 import { REPLY_LANGUAGE, Work, type Triage } from '../schemas.ts'
 import { doneBefore, type Task } from '../task-document.ts'
+import { STOPPED } from '../stoppable.ts'
 import { NOT_STARTED, runChecks, type Check } from './checks.ts'
 import type { Exploration } from './explore.ts'
 import { findings, listAnswers, openDecisions, type Answer } from './triage.ts'
@@ -75,6 +76,8 @@ export interface WorkDependencies {
   /** Whether to spend a correction on what blocks the change. */
   correct(verdict: Verdict): Promise<boolean>
   onReview(tokens: Tokens, turns: number, tools?: Record<string, number>, ms?: number): void
+  /** When the person stops it: nothing more is run or asked. */
+  signal?: AbortSignal
 }
 
 /** What a risky change is reviewed against. The code adds what it did. */
@@ -86,11 +89,7 @@ export interface Author {
   schema: z.ZodType<Work>
   /** What its change is reviewed against, when what it says of it names a risk. */
   review?(said: Work & Partial<Pick<Triage, 'risks'>>): ReviewRequest | undefined
-  /** When the person stops it: nothing more is run or asked. */
-  signal?: AbortSignal
 }
-
-const STOPPED = 'Stopped.'
 
 export interface WorkOptions {
   author?: Author
@@ -391,7 +390,7 @@ export async function work(
   brief: string,
   { author, leftovers, expected = [], review, before = [], proofs: given = [] }: WorkOptions = {},
 ): Promise<Outcome & { tokens: Tokens }> {
-  const { project, worker, workspace, shell, verify, format, maxTurns, retry: mayRetry, onAttempt, verifier, correct, onReview } = dependencies
+  const { project, worker, workspace, shell, verify, format, maxTurns, retry: mayRetry, onAttempt, verifier, correct, onReview, signal } = dependencies
   const spent: Tokens[] = []
   let failure: Failure | undefined
   let summary = ''
@@ -408,7 +407,7 @@ export async function work(
   let tested: Outcome['testFirst']
   /** What the change is reviewed against, which an author says after writing it. */
   let against = review
-  const stopped = () => author?.signal?.aborted === true
+  const stopped = () => signal?.aborted === true
   const failing = new Set(before.filter((check) => check.status === 'failed').map((check) => check.command))
 
   /** Runs commands and notes the files that were not there before them, such as reports. */
@@ -477,7 +476,7 @@ export async function work(
           instructions: author?.instructions ?? instructions(maxTurns, Boolean(format)),
           prompt: retry(corrected ?? brief, failure) + given.text,
           schema: author?.schema ?? Work,
-          ...(author?.signal ? { signal: author.signal } : {}),
+          ...(signal ? { signal } : {}),
           access: 'write',
           maxTurns,
           readBudget: READ_BUDGET - given.length,

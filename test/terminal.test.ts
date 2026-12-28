@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { createApprove, createAsk, createBlocked, createConfirm, createCorrect, createLeftovers, createNewCommand, createNext, createOffer, createQuestions, createRetry, createReview, type ApprovePrompts, type Prompts, type ReviewPrompts } from '../src/adapters/terminal.ts'
+import { createApprove, createAsk, createBlocked, createConfirm, createCorrect, createLeftovers, createNewCommand, createNext, createOffer, createPlanOffer, createQuestions, createRetry, createReview, type ApprovePrompts, type Prompts, type ReviewPrompts } from '../src/adapters/terminal.ts'
 
 const cancelled = Symbol('cancelled')
 
@@ -497,4 +497,42 @@ test('cancelling one question cancels them all', async () => {
 
   expect(await createQuestions(prompts, () => {})(asked)).toBeUndefined()
   expect(shown).toHaveLength(1)
+})
+
+function fakePlan(choice: string | symbol) {
+  const printed: string[] = []
+  const asked: { message: string; initialValue?: string; options: { value: string; label: string }[] }[] = []
+  const prompts = {
+    select: async (options: (typeof asked)[number]) => (asked.push(options), choice),
+    isCancel: (value: unknown) => value === cancelled,
+  } as unknown as ReviewPrompts
+  return { printed, asked, offer: createPlanOffer(prompts, (text) => printed.push(text)) }
+}
+
+test('offers to plan a large task, after showing what the agent said', async () => {
+  const { offer, printed, asked } = fakePlan('plan')
+
+  expect(await offer('It takes \u001b[2Jdays.', [])).toBe('plan')
+
+  expect(printed).toHaveLength(1)
+  expect(printed[0]).toContain('It takes')
+  expect(printed[0]).not.toContain('\u001b')
+  expect(asked[0]?.options.map((option) => option.value)).toEqual(['plan', 'here', 'leave'])
+  expect(asked[0]?.initialValue).toBe('plan')
+})
+
+test('with uncommitted changes it says why there is no plan', async () => {
+  const { offer, printed, asked } = fakePlan('here')
+
+  expect(await offer('It takes days.', ['a.ts'])).toBe('here')
+
+  expect(printed.join('\n')).toContain('a.ts')
+  expect(printed.join('\n')).toContain('/commit for what xsidian changed')
+  expect(printed.join('\n')).toContain('discard')
+  expect(asked[0]?.options.map((option) => option.value)).toEqual(['here', 'leave'])
+  expect(asked[0]?.initialValue).toBe('leave')
+})
+
+test('cancelling the offer leaves it', async () => {
+  expect(await fakePlan(cancelled).offer('It takes days.', [])).toBe('leave')
 })

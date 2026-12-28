@@ -155,7 +155,7 @@ function verdict({ status, checks, error }: Outcome): string {
     case 'rejected':
       return 'REJECTED: the review blocks it. The changes are left for you to review.'
     case 'incomplete':
-      return `INCOMPLETE: the worker did not finish${error ? `: ${clean(error)}` : ''}. Review any change before keeping it.`
+      return `INCOMPLETE: the worker did not finish${error ? `: ${clean(error).replace(/\.$/, '')}` : ''}. Review any change before keeping it.`
   }
 }
 
@@ -279,12 +279,13 @@ function notPassed(checks: Check[]): string[] {
 }
 
 /** How a large change was left. */
-export function formatLarge({ status, reason, feature, path, tasks, unpassed, skippedHooks }: LargeResult): string {
+/** `onScreen`: how to continue is said with the command of the screen. */
+export function formatLarge({ status, reason, feature, path, tasks, unpassed, skippedHooks }: LargeResult, onScreen = false): string {
   if (!feature) return clean(reason ?? '')
 
   const list = tasks.map((task) => `- ${task.id} ${task.status}${task.note ? ` (${clean(task.note)})` : ''}: ${clean(task.title)}`)
   const all = tasks.some((task) => task.status === 'dropped') ? 'All tasks are done or dropped.' : 'All tasks are done.'
-  const resume = `\`xsidian resume ${clean(feature)}\``
+  const resume = `\`${onScreen ? '/resume' : 'xsidian resume'} ${clean(feature)}\``
   const next = status === 'finished' ? `${all} To change something, run ${resume} on this branch.` : `Run ${resume} to continue.`
 
   return [

@@ -87,3 +87,11 @@ test('/new, /compact and /commit act on the conversation', async () => {
 
   expect(done).toEqual(['reset', 'compact', 'compact the test names', 'commit'])
 })
+
+test('the help says that a large task is offered as a plan', async () => {
+  const screen = fakeScreen('/help')
+
+  await runSession(screen, fakeActions().actions)
+
+  expect(screen.printed.join('\n')).toContain('plan in tasks')
+})

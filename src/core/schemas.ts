@@ -79,6 +79,13 @@ export const ChatTurn = Work.extend({
   done: z.boolean().describe('false: you could not finish what the person asked'),
   summary: z.string().describe('Your answer to the person'),
   risks: Triage.shape.risks.describe('High-risk items that apply to what you changed for this message'),
+  large: z
+    .object({
+      summary: z.string().min(1).describe('What will be done, the files that matter and the conventions to keep'),
+      risks: Triage.shape.risks.describe('High-risk items that apply to the whole task'),
+    })
+    .optional()
+    .describe('Only for a large task, of which you changed nothing: the program then offers to plan it in tasks'),
 })
 
 export type ChatTurn = z.infer<typeof ChatTurn>

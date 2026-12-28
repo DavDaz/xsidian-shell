@@ -43,7 +43,7 @@ type Large = NonNullable<FlowResult['large']>
 
 const task = { specs: ['S1'], files: [], commit: 'feat: x' }
 
-function large(overrides: Partial<Large> = {}): string {
+function large(overrides: Partial<Large> = {}, onScreen = false): string {
   const result_: Large = {
     status: 'paused',
     feature: 'budgets',
@@ -58,7 +58,7 @@ function large(overrides: Partial<Large> = {}): string {
     tokens: FAKE_TOKENS,
     ...overrides,
   }
-  return formatLarge(result_)
+  return formatLarge(result_, onScreen)
 }
 
 test('a paused feature lists its tasks and how to continue', () => {
@@ -563,4 +563,15 @@ test('a stopped message says so', () => {
 test('says how much of the window the conversation takes', () => {
   expect(formatContext({ used: 45_300, window: 1_048_568 })).toBe('Context: 45k of 1,048k (4%)')
   expect(formatContext({ used: 0, window: 200_000 })).toBe('Context: 0k of 200k (0%)')
+})
+
+test('on the screen a feature is continued with its command', () => {
+  expect(large({}, true)).toContain('Run `/resume budgets` to continue.')
+  expect(large({ status: 'finished' }, true)).toContain('run `/resume budgets` on this branch')
+})
+
+test('the reason an attempt was not finished ends in one full stop', () => {
+  const report = formatReply({ status: 'incomplete', summary: '', checks: [], files: ['a.ts'], diff: '', error: 'limitTurns.' })
+
+  expect(report).toContain('did not finish: limitTurns. Review')
 })

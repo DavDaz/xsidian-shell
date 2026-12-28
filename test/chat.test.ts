@@ -7,7 +7,8 @@ import { GitProject } from '../src/adapters/git-project.ts'
 import { GitWorkspace } from '../src/adapters/git-workspace.ts'
 import { createShell } from '../src/adapters/shell.ts'
 import type { AgentRequest, Conversation } from '../src/core/agent-runner.ts'
-import { createChat, type ChatRun } from '../src/core/chat.ts'
+import { createChat, type ChatRun, type PlanChoice } from '../src/core/chat.ts'
+import type { LargeInput, LargeResult } from '../src/core/large.ts'
 import type { Offer } from '../src/core/commit.ts'
 import { AgentError } from '../src/core/errors.ts'
 import type { Step } from '../src/core/flow.ts'
@@ -31,6 +32,8 @@ async function setup({
   corrects = false,
   another = async (): Promise<string | undefined> => undefined,
   tasks = (): string => '',
+  choice = 'leave' as PlanChoice,
+  planning = async (): Promise<LargeResult> => planned(),
 } = {}) {
   const root = tempRepo({ 'a.ts': '1\n', 'b.ts': '1\n', 'AGENTS.md': 'Use tabs.\n' })
   git(root, 'symbolic-ref', 'HEAD', 'refs/heads/main')
@@ -56,7 +59,11 @@ async function setup({
   const baselines: number[] = []
   const steps: Step['name'][] = []
   const shell = createShell(root, async () => 'once', { onRun: (command) => commands.push(command) })
+  const offered: { reply: string; uncommitted: string[] }[] = []
+  const inputs: LargeInput[] = []
   const run: ChatRun = {
+    offerPlan: async (reply, uncommitted) => (offered.push({ reply, uncommitted }), choice),
+    large: async (input) => (inputs.push(input), planning()),
     shell,
     verify,
     maxTurns: 20,
@@ -84,8 +91,23 @@ async function setup({
     })
   const say = (message: string, signal?: AbortSignal) => chat.say(message, run, signal)
 
-  return { root, chat, run, say, commit, requests, reviews: reviewer.requests, commands, baselines, steps, offers, asked, log, resets: () => resets }
+  return { root, chat, run, say, commit, offered, inputs, requests, reviews: reviewer.requests, commands, baselines, steps, offers, asked, log, resets: () => resets }
 }
+
+const planned = (): LargeResult => ({
+  status: 'paused',
+  reason: 'Stopped here.',
+  feature: 'budgets',
+  path: 'odd/tasks/budgets.md',
+  tasks: [
+    { id: 'T1', specs: ['S1'], title: 'Add the table', files: [], commit: 'feat: a', status: 'done' },
+    { id: 'T2', specs: ['S1'], title: 'List them', files: [], commit: 'feat: b', status: 'pending' },
+  ],
+  unpassed: [],
+  skippedHooks: [],
+  tokens: FAKE_TOKENS,
+})
+const big: Turn = () => answer('It takes several sessions.', { large: { summary: 'Add budgets, as in a.ts.', risks: [{ item: 1, reason: 'a migration' }] } })
 
 const changing =
   (file: string, content: string, extra: object = {}): Turn =>
@@ -283,5 +305,135 @@ test('the checks run again when the configured commands change', async () => {
   await chat.say('one', run)
   await chat.say('two', { ...run, verify: ['test -f b.ts'] })
 
+  expect(baselines).toEqual([1, 1])
+})
+
+test('a large task is offered as a plan, and left when the person says so', async () => {
+  const { say, offered, inputs, requests } = await setup({ turns: [big] })
+
+  const outcome = await say('add budgets')
+
+  expect(offered).toEqual([{ reply: 'It takes several sessions.', uncommitted: [] }])
+  expect(outcome).toMatchObject({ status: 'unchanged', left: true })
+  expect([inputs, requests.length]).toEqual([[], 1])
+  expect(requests[0]?.instructions).toContain('several sessions')
+})
+
+test('a plan is made from the words of the person, not those of the agent', async () => {
+  const { say, chat, inputs } = await setup({ turns: [talking, big], choice: 'plan' })
+  await say('I want budgets, by month')
+  chat.answered('Which currency?', 'EUR')
+
+  const outcome = await say('do it')
+
+  expect(inputs).toEqual([
+    {
+      request: 'I want budgets, by month\n\ndo it',
+      context: expect.stringContaining('Use tabs.'),
+      answers: [{ question: 'Which currency?', answer: 'EUR' }],
+      explorations: [],
+      triage: { summary: 'Add budgets, as in a.ts.', openQuestions: [], risks: [{ item: 1, reason: 'a migration' }] },
+    },
+  ])
+  expect(outcome.large?.feature).toBe('budgets')
+  expect(outcome.tokens.total).toBe(FAKE_TOKENS.total * 2)
+})
+
+test('the request of a plan starts after the last message that changed files', async () => {
+  const { say, chat, inputs } = await setup({ turns: [changing('a.ts', '2\n'), big], choice: 'plan' })
+  chat.answered('Which number?', '2')
+  await say('make it two')
+  await chat.commit({ offer: async () => ({ kind: 'here' }), confirm: async () => true })
+
+  await say('now add budgets')
+
+  expect(inputs[0]).toMatchObject({ request: 'now add budgets', answers: [] })
+})
+
+test('told to do it here, the agent gets the same message and is not asked about again', async () => {
+  const { say, offered, requests, inputs } = await setup({
+    turns: [big, changing('a.ts', '2\n', { large: { summary: 'still large', risks: [] } })],
+    choice: 'here',
+    verify: ['test -f a.ts'],
+  })
+
+  const outcome = await say('add budgets')
+
+  expect(requests[1]?.prompt).toContain('add budgets')
+  expect(requests[1]?.prompt).toContain('without a plan')
+  expect(outcome).toMatchObject({ status: 'verified', files: ['a.ts'] })
+  expect(outcome.tokens.total).toBe(FAKE_TOKENS.total * 2)
+  expect([offered.length, inputs.length]).toEqual([1, 0])
+})
+
+test('with uncommitted changes no plan is made', async () => {
+  const { root, say, offered, inputs } = await setup({ turns: [big], choice: 'plan' })
+  write(root, 'b.ts', 'mine\n')
+
+  const outcome = await say('add budgets')
+
+  expect(offered[0]?.uncommitted).toEqual(['b.ts'])
+  expect(outcome.left).toBe(true)
+  expect(inputs).toEqual([])
+})
+
+test('nothing is offered when the message changed files, or was stopped', async () => {
+  const changed = await setup({ turns: [changing('a.ts', '2\n', { large: { summary: 's', risks: [] } })] })
+  await changed.say('add budgets')
+  expect(changed.offered).toEqual([])
+
+  const stop = new AbortController()
+  const stopped = await setup({ turns: [(root, request) => (stop.abort(), big(root, request))] })
+  await stopped.say('add budgets', stop.signal)
+  expect(stopped.offered).toEqual([])
+})
+
+test('after a large change the next message says what happened, and the checks run again', async () => {
+  const { say, requests, baselines } = await setup({ turns: [big, talking], choice: 'plan', verify: ['test -f a.ts'] })
+  await say('add budgets')
+
+  await say('what did you do?')
+  await say('thanks')
+
+  for (const part of ['odd/tasks/budgets.md', 'paused', 'Stopped here.', 'T1 done: Add the table', 'T2 pending: List them', 'read them again']) {
+    expect(requests[1]?.prompt).toContain(part)
+  }
+  expect(requests[2]?.prompt).toStartWith('thanks')
+  expect(requests[2]?.prompt).not.toContain('odd/tasks')
+  expect(baselines).toEqual([1, 1])
+})
+
+test('a large change resumed by hand is told to the agent too', async () => {
+  const { chat, say, requests } = await setup({ turns: [talking] })
+
+  expect(await chat.large(async () => planned())).toEqual(planned())
+  await say('what did you do?')
+
+  expect(requests[0]?.prompt).toContain('odd/tasks/budgets.md')
+})
+
+test('a large change that fails is not forgotten', async () => {
+  const { say, requests } = await setup({
+    turns: [big, talking],
+    choice: 'plan',
+    planning: async () => {
+      throw new AgentError('limitTurns', FAKE_TOKENS)
+    },
+  })
+
+  await expect(say('add budgets')).rejects.toThrow('limitTurns')
+  await say('what happened?')
+
+  expect(requests[1]?.prompt).toContain('read them again')
+})
+
+test('a resume that fails is not forgotten either', async () => {
+  const { chat, say, requests, baselines } = await setup({ turns: [talking], verify: ['test -f a.ts'] })
+  await say('one')
+
+  await expect(chat.large(async () => Promise.reject(new Error('cut')))).rejects.toThrow('cut')
+  await say('two')
+
+  expect(requests[1]?.prompt).toContain('read them again')
   expect(baselines).toEqual([1, 1])
 })

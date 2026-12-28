@@ -5,8 +5,9 @@ import { GitHistory } from '../src/adapters/git-history.ts'
 import { GitProject } from '../src/adapters/git-project.ts'
 import { GitWorkspace } from '../src/adapters/git-workspace.ts'
 import { createShell } from '../src/adapters/shell.ts'
-import { createStrandsRunner } from '../src/adapters/strands/agent.ts'
+import { createStrandsConversation, createStrandsRunner } from '../src/adapters/strands/agent.ts'
 import { TaskDocuments } from '../src/adapters/task-documents.ts'
+import { createChat } from '../src/core/chat.ts'
 import { resumeLarge, startLarge, type LargeDependencies, type Next } from '../src/core/large.ts'
 import { renderDocument } from '../src/core/task-document.ts'
 import { ScriptedModel } from './scripted-model.ts'
@@ -426,4 +427,93 @@ test('a change asked in the middle, and another once finished, redo only the tas
   expect(document).toContain('change requested): "say uno"')
   expect(document).toContain('plan changed): S1 rewritten; T1 reopened')
   expect(shown).toHaveLength(2)
+})
+
+test('a conversation turns a large task into a plan, does it and goes on knowing what happened', async () => {
+  const root = tempRepo({ 'a.ts': 'a\n', '.gitignore': '.xsidian/\n' })
+  git(root, 'symbolic-ref', 'HEAD', 'refs/heads/main')
+  git(root, 'config', 'user.name', 't')
+  git(root, 'config', 'user.email', 't@t')
+  git(root, 'commit', '--quiet', '-m', 'init')
+
+  const planned = {
+    feature: 'two files',
+    title: 'Two files',
+    objective: 'Add two files.',
+    specs: ['Both files exist'],
+    checks: ['test -f a.ts'],
+    tasks: ['one', 'two'].map((name) => ({ title: `Add ${name}`, specs: [1], files: [`${name}.ts`], commit: `feat: add ${name}` })),
+  }
+  const planner = new ScriptedModel(() => ({ name: 'strands_structured_output', input: planned }))
+  const worker = new ScriptedModel((self) => {
+    const name = self.turns <= 2 ? 'one' : 'two'
+    return self.turns % 2 === 1
+      ? { name: 'create_file', input: { path: `${name}.ts`, content: `${name}\n` } }
+      : { name: 'strands_structured_output', input: { done: true, summary: `Added ${name}`, checks: [] } }
+  })
+  const answered = (summary: string, extra: object = {}) => ({ done: true, summary, checks: [], risks: [], ...extra })
+  const talker = new ScriptedModel((self) => ({
+    name: 'strands_structured_output',
+    input: self.turns === 1 ? answered('It takes days.', { large: { summary: 'Add two files.', risks: [] } }) : answered('Both are there.'),
+  }))
+
+  const load = async () => []
+  const project = await GitProject.open(root, load)
+  const workspace = new GitWorkspace(project.root, load)
+  const shell = createShell(project.root, async () => 'once')
+  const history = new GitHistory(project.root)
+  const verifier = { runner: createStrandsRunner({ model: 'unused' }, project, planner), maxTurns: 6 }
+  const large: LargeDependencies = {
+    project,
+    planner: createStrandsRunner({ model: 'unused' }, project, planner),
+    worker: createStrandsRunner({ model: 'unused' }, project, worker, { workspace, shell }),
+    workspace,
+    shell,
+    history,
+    documents: new TaskDocuments(project.root),
+    verify: [],
+    limits: { planTurns: 4, workTurns: 6 },
+    interactive: true,
+    today: '2026-12-28',
+    review: async () => ({ kind: 'approve' }),
+    confirm: async () => true,
+    next: async () => ({ kind: 'continue' }),
+    onChange: () => {},
+    retry: async () => true,
+    leftovers: async () => 'stop',
+    blocked: async () => 'stop',
+    newCommand: async () => undefined,
+    verifier,
+    correct: async () => false,
+    onStep: () => {},
+    onTask: () => {},
+    onBaseline: () => {},
+    onFinal: () => {},
+  }
+  const conversation = createStrandsConversation({ model: 'unused' }, () => [], talker)
+  const chat = createChat({ conversation, project, workspace, history, tasks: () => '' })
+  const run = {
+    shell,
+    verify: [],
+    maxTurns: 6,
+    retry: async () => true,
+    newCommand: async () => undefined,
+    onBaseline: () => {},
+    onStep: () => {},
+    verifier,
+    correct: async () => false,
+    offerPlan: async () => 'plan' as const,
+    large: (input: Parameters<typeof startLarge>[1], signal: AbortSignal) => startLarge({ ...large, signal }, input),
+  }
+
+  const first = await chat.say('add two files', run)
+
+  expect(first.large).toMatchObject({ status: 'finished', feature: 'two-files' })
+  expect(show(root, 'log', '--reverse', '--format=%s', 'main..HEAD').split('\n')).toEqual(['docs(odd): plan two-files', 'feat: add one', 'feat: add two'])
+  expect(show(root, 'show', 'HEAD:odd/tasks/two-files.md')).toContain('"add two files"')
+
+  const second = await chat.say('did it work?', run)
+
+  expect(second).toMatchObject({ status: 'unchanged', summary: 'Both are there.' })
+  expect(JSON.stringify(talker.sent.at(-1))).toContain('odd/tasks/two-files.md')
 })
