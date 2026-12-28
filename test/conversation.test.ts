@@ -1,4 +1,4 @@
-import { tool, type InvokableTool, type Message } from '@strands-agents/sdk'
+import { ReasoningBlock, tool, type InvokableTool, type Message } from '@strands-agents/sdk'
 import { expect, test } from 'bun:test'
 import { z } from 'zod'
 import { DEFAULT_MODEL } from '../src/adapters/config.ts'
@@ -389,4 +389,27 @@ test('with nothing said there is nothing to summarize either', async () => {
   const { conversation } = converse(answering())
 
   expect(await conversation.compact()).toBeUndefined()
+})
+
+test('goes on with another model, which is not given the reasoning of the one before', async () => {
+  const first = answering()
+  const second = answering()
+  const { conversation, say } = converse(first)
+  await say('first message')
+  // As a model that thinks leaves it in the history.
+  first.sent.at(-1)!.at(-1)!.content.push(new ReasoningBlock({ text: 'private thought' }))
+
+  await conversation.use({ model: 'other' }, second)
+  await say('second message')
+
+  const sent = second.sent.at(-1)!
+  expect(history(sent)).toContain('first message')
+  expect(sent.flatMap((message) => message.content).some((block) => block.type === 'reasoningBlock')).toBe(false)
+  expect(takeTurns(sent)).toBe(true)
+  expect(first.turns).toBe(1)
+
+  conversation.reset()
+  await say('third message')
+  expect(second.turns).toBe(2)
+  expect(history(second.sent.at(-1)!)).not.toContain('first message')
 })

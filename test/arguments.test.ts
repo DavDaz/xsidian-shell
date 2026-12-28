@@ -30,6 +30,8 @@ test.each([
   ['/commit', { name: 'commit' }],
   ['/compact', { name: 'compact' }],
   ['/compact  the names of the tests ', { name: 'compact', focus: 'the names of the tests' }],
+  ['/model', { name: 'model' }],
+  ['/model  claude sonnet ', { name: 'model', query: 'claude sonnet' }],
   ['add a budgets screen', { name: 'request', request: 'add a budgets screen' }],
   ['  fix this:\nthe total is wrong ', { name: 'request', request: 'fix this:\nthe total is wrong' }],
   // A path is not a command.
@@ -43,7 +45,7 @@ test.each(['/', '/resum', '/exit now', '/resume a b'])('does not take %p as a co
   expect(parseInput(text)).toEqual({ name: 'unknown', input: text })
 })
 
-test.each(['exit', 'help', 'hola', '/tmp/a.txt'])('does not send the single word %p', (text) => {
+test.each(['exit', 'help', 'model', 'hola', '/tmp/a.txt'])('does not send the single word %p', (text) => {
   expect(parseInput(text)).toEqual({ name: 'short', input: text })
 })
 

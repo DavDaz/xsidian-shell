@@ -1,9 +1,10 @@
 // The only module that creates Bedrock models, and what gives the program its agents.
 import { BedrockRuntimeClient } from '@aws-sdk/client-bedrock-runtime'
-import { BedrockModel, configureLogging, type InvokableTool, type Model } from '@strands-agents/sdk'
+import { BedrockModel, configureLogging, Message, TextBlock, type InvokableTool, type Model } from '@strands-agents/sdk'
 import type { z } from 'zod'
 import type { Access, Actions, AgentRequest, AgentResponse, AgentRunner, Conversation, ToolCall } from '../../core/agent-runner.ts'
 import type { Project } from '../../core/project.ts'
+import { catalogModel } from '../catalog.ts'
 import { clean } from '../report.ts'
 import { openSession } from './session.ts'
 import { withSkills, type Skill } from '../skills.ts'
@@ -48,6 +49,26 @@ export function createStrandsRunner(
   }
 }
 
+/** A conversation that can go on with another model. What was said stays. */
+export interface SwitchableConversation extends Conversation {
+  use(options: ModelOptions): Promise<void>
+}
+
+export interface StrandsConversation extends SwitchableConversation {
+  /** Tests pass their own model. */
+  use(options: ModelOptions, model?: Model): Promise<void>
+}
+
+/** The reasoning of a model is signed by it, and another one refuses it. */
+function withoutReasoning(messages: Message[]): Message[] {
+  return messages.map((message) => {
+    const content = message.content.filter((block) => block.type !== 'reasoningBlock')
+    if (content.length === message.content.length) return message
+    // A message cannot be empty.
+    return new Message({ role: message.role, content: content.length > 0 ? content : [new TextBlock('(no answer)')] })
+  })
+}
+
 /** An AgentRunner that remembers: one session until it is reset. Its tools say in `actions` what they did. */
 export function createStrandsConversation(
   options: ModelOptions,
@@ -56,10 +77,12 @@ export function createStrandsConversation(
   onToolCall?: (call: ToolCall) => void,
   /** Guides it is told of. Reading them is one of its tools. */
   skills: Skill[] = [],
-): Conversation {
+): StrandsConversation {
   const actions: Actions = { edits: 0, commands: [] }
+  let current = model
+  let own = tools(actions)
   // Edits and approvals must not overlap.
-  const open = () => openSession(model, tools(actions), { sequential: true, onToolCall })
+  const open = (history?: { messages: Message[]; used: number }) => openSession(current, own, { sequential: true, onToolCall, history })
   let session = open()
 
   return {
@@ -72,7 +95,16 @@ export function createStrandsConversation(
     },
     context: () => session.context(),
     compact: (focus) => session.compact(focus),
-    reset: () => void (session = open()),
+    reset: () => {
+      // With new tools: what they keep, such as the list of tasks, is forgotten too.
+      own = tools(actions)
+      session = open()
+    },
+    // With the same tools, as the conversation goes on.
+    use: async (options, next = bedrock(options)) => {
+      current = next
+      session = open({ messages: withoutReasoning(session.history()), used: session.context().used })
+    },
   }
 }
 
@@ -83,17 +115,22 @@ export function logWarningsTo(write: (text: string) => void): void {
 }
 
 export function bedrock({ model, region, profile, contextWindow }: ModelOptions): Model {
+  const listed = catalogModel(model)
+  // Bedrock refuses a call that asks for a longer answer than the model gives.
+  const most = Math.min(MAX_OUTPUT_TOKENS, listed?.maxTokens ?? MAX_OUTPUT_TOKENS)
   const created = new BedrockModel({
     modelId: model,
     // Only what is written is paid.
-    maxTokens: MAX_OUTPUT_TOKENS,
+    maxTokens: most,
     ...(region ? { region } : {}),
     ...(profile ? { clientConfig: { profile } } : {}),
   })
-  const known = created.modelInfo.limits?.contextWindow
+  // Strands does not know every model, and when both know one the smaller window is the safe one.
+  const windows = [created.modelInfo.limits?.contextWindow, listed?.contextWindow].filter((size) => size !== undefined)
+  const known = windows.length > 0 ? Math.min(...windows) : undefined
   // Without a window, Strands would warn and assume one.
   created.updateConfig({ contextWindowLimit: known ? Math.min(contextWindow ?? known, known) : (contextWindow ?? DEFAULT_WINDOW) })
-  if (known) fitAnswers(created, known)
+  if (known) fitAnswers(created, known, most)
   return created
 }
 
@@ -107,10 +144,10 @@ export async function bedrockRegion({ region, profile }: ModelOptions): Promise<
 }
 
 /** Near the end of the window a full answer would not fit, and the call would be refused. */
-function fitAnswers(model: BedrockModel, window: number): void {
+function fitAnswers(model: BedrockModel, window: number, most: number): void {
   const stream = model.stream.bind(model)
   model.stream = async function* (messages, options) {
-    model.updateConfig({ maxTokens: answerRoom(window, await model.countTokens(messages, options)) })
+    model.updateConfig({ maxTokens: Math.min(most, answerRoom(window, await model.countTokens(messages, options))) })
     yield* stream(messages, options)
   }
 }

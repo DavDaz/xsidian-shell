@@ -70,6 +70,8 @@ These never justify complexity ahead of need: the over-engineering limit above d
 
 Each step calls `AgentRunner.run()` (`core/agent-runner.ts`) with a fresh agent, an access level (`none`, `read`, `probe`, `write`), a turn limit and a reading budget. `adapters/strands/agent.ts` is the only implementation of `AgentRunner` outside the tests; it also gives a `Conversation`, a runner that remembers until it is reset. The other `Conversation` is `adapters/pi/conversation.ts`, used by the screen only when a package with extensions is installed: a session of Pi with our tools, loaded lazily. Both are a session of `adapters/strands/session.ts`, whose window (`window.ts`) summarizes the older messages near the limit of the model. The session enforces what asking the model did not achieve: the last 2 turns are reserved for the answer, and a worker that has not tried to edit after `writeBy` turns loses its reading tools.
 
+The model of each step comes from `resolveModel` (`adapters/config.ts`): the `/model` of this session, `--model`, the project file, the saved choice, the default. `adapters/catalog.ts` knows the limits of the Bedrock models; a new call to Bedrock must respect them.
+
 A failed run throws `AgentError`, which carries the tokens spent: catch it where the flow can go on, and still count them. `XsidianError` is for messages meant for the person.
 
 The budgets and turn constants come from measured real runs, noted beside them or in `PLAN.md`. Do not adjust them by guess.

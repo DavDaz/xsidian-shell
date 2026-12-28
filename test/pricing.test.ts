@@ -10,6 +10,10 @@ test('prices what was read from the cache, written to it, sent plain and answere
   expect(estimateCost({ input: 1_000_000, output: 0, total: 1_000_000, cached: 0, cacheWrite: 0 }, ERGO)).toBe(1)
 })
 
+test('prices a model of the catalog that has no price of its own here', () => {
+  expect(estimateCost({ input: 1_000_000, output: 1_000_000, total: 2_000_000, cached: 0, cacheWrite: 0 }, 'global.anthropic.claude-sonnet-5-6')).toBe(12)
+})
+
 test('does not guess the price of another model', () => {
   expect(estimateCost(tokens, 'some.other-model')).toBeUndefined()
 })

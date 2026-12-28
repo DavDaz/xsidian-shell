@@ -13,6 +13,8 @@ export interface Actions {
   compact(focus: string | undefined): Promise<unknown>
   /** Forgets the conversation. */
   reset(): void
+  /** Chooses the model, with what was written after the command. */
+  model(query: string | undefined): Promise<unknown>
   resume(feature: string | undefined): Promise<unknown>
   doctor(): Promise<unknown>
 }
@@ -21,6 +23,7 @@ const HELP = `
 /help             shows this
 /new              forgets the conversation
 /compact [focus]  summarizes the older messages now, so each one sends less
+/model [text]     chooses the model of every agent, from a list to search
 /commit           commits what xsidian-shell changed
 /doctor           checks Git, the configuration and the visible files; calls no model
 /resume [name]    continues the large change of this branch, or changes it
@@ -44,6 +47,7 @@ async function answer(input: Input, print: Screen['print'], actions: Actions): P
   else if (input.name === 'short') await oneWord(input.input, print, actions)
   else if (input.name === 'commit') await actions.commit()
   else if (input.name === 'compact') await actions.compact(input.focus)
+  else if (input.name === 'model') await actions.model(input.query)
   else if (input.name === 'new') {
     actions.reset()
     print('The conversation is forgotten.')

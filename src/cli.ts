@@ -2,19 +2,21 @@
 import { homedir } from 'node:os'
 import { parseArgs } from 'node:util'
 import { parseCommand, type Command } from './adapters/arguments.ts'
-import { CONFIG_FILE, loadConfig, resolveModel, type Config, type ModelFlags } from './adapters/config.ts'
+import { CONFIG_FILE, loadConfig, PHASES, resolveModel, type Config, type ModelFlags, type Phase } from './adapters/config.ts'
 import { GitHistory } from './adapters/git-history.ts'
 import { GitProject } from './adapters/git-project.ts'
 import { GitWorkspace } from './adapters/git-workspace.ts'
+import { chooseModel, listBedrockModels } from './adapters/models.ts'
 import { createOpenFiles } from './adapters/open-files.ts'
 import { installDependencies, installPackage, listPackages, removePackage, type Code } from './adapters/packages.ts'
 import { createMeter, estimateCost } from './adapters/pricing.ts'
 import { clean, cleanLines, formatBaseline, formatCall, formatChange, formatCodeWarning, formatCommit, formatContext, formatError, formatExtensions, formatFinal, formatHeader, formatInstalled, formatLarge, formatOffered, formatPackages, formatReply, formatReport, formatStep, formatTask, formatTokens, outputTail, visible } from './adapters/report.ts'
 import { openProbe } from './adapters/probe.ts'
-import { createStrandsConversation, createStrandsRunner, logWarningsTo } from './adapters/strands/agent.ts'
+import { createStrandsConversation, createStrandsRunner, logWarningsTo, type SwitchableConversation } from './adapters/strands/agent.ts'
 import { createCodingTools } from './adapters/strands/coding-tools/index.ts'
 import { createTodoList } from './adapters/strands/coding-tools/todo.ts'
 import { createShell } from './adapters/shell.ts'
+import { loadSettings, saveSettings } from './adapters/settings.ts'
 import { offered, type Skill } from './adapters/skills.ts'
 import { TaskDocuments } from './adapters/task-documents.ts'
 import { saveFindings } from './adapters/task-store.ts'
@@ -25,7 +27,7 @@ import { createChat } from './core/chat.ts'
 import { commitSmall } from './core/commit.ts'
 import { runDoctor } from './core/doctor.ts'
 import { runFlow } from './core/flow.ts'
-import type { Actions, Conversation, ToolCall } from './core/agent-runner.ts'
+import type { Actions, ToolCall } from './core/agent-runner.ts'
 import type { Project, Shell } from './core/project.ts'
 import { resumeLarge, startLarge, type LargeResult } from './core/large.ts'
 import pkg from '../package.json'
@@ -77,6 +79,9 @@ brings extensions, add asks before it saves its code and dependencies; no script
 theirs is run to install them. The screen runs the extensions, on the engine of Pi,
 with all your permissions; models.chat may then name a model that one of them adds,
 as claude-bridge/claude-opus-5-6.
+/model on the screen chooses the Bedrock model of every agent, from those your
+account offers, and saves it in ~/.xsidian-shell/settings.json for every project,
+commands included. --model and the configuration of a project come before it.
 With skills installed, a command that would download a program and run it asks
 first.
 It sends data to your AWS account and spends its tokens.`
@@ -110,6 +115,11 @@ async function loadPackages(print: Front['print']) {
 
 type Packages = Awaited<ReturnType<typeof loadPackages>>
 
+/** A choice made with /model counts for the commands too, and it is said, as it may cost more than the usual one. */
+function noteSaved(config: Config, flags: ModelFlags, print: Front['print']): void {
+  if (flags.saved && PHASES.some((phase) => resolveModel(config, flags, phase).model === flags.saved)) print(`Model: ${clean(flags.saved)}, chosen with /model.\n`)
+}
+
 const putBack = (command: string) => `\nPut back ${CONFIG_FILE}, which this command changed: ${visible(command)}`
 
 /** What a run that may write is made of. `known`: the skills, when they were already read. */
@@ -124,7 +134,7 @@ async function openRun(flags: ModelFlags, { print, prompts, interactive }: Front
     onBlocked: (command, reason) => print(`\nBlocked, not run (${reason}): ${visible(command)}`),
     onRestored: (command) => print(putBack(command)),
   })
-  const runner = (phase: keyof Config['models']) => createStrandsRunner(resolveModel(config, flags, phase), project)
+  const runner = (phase: Phase) => createStrandsRunner(resolveModel(config, flags, phase), project)
   // The planner and the worker may read skills. The reviewer may not, so no package has a say in its judgment.
   const planner = createStrandsRunner(
     resolveModel(config, flags, 'plan'),
@@ -206,6 +216,7 @@ async function request(text: string, flags: ModelFlags, front: Front): Promise<b
   const { print, prompts } = front
   const { project, config, interactive, workspace, shell, worker, runner, retry, newCommand, verifier, correct, meter, onStep, onBaseline, large } =
     await openRun(flags, front)
+  noteSaved(config, flags, print)
 
   // Said before spending tokens. The flow checks again before it writes.
   if (interactive && (await new GitWorkspace(project.root, loadExclusions).changes()).length > 0) {
@@ -242,7 +253,9 @@ async function request(text: string, flags: ModelFlags, front: Front): Promise<b
 
 /** `signal`: given by the screen, where Esc stops it. */
 async function resume(feature: string | undefined, flags: ModelFlags, front: Front, signal?: AbortSignal, skills?: Skill[]): Promise<LargeResult> {
-  const { large, meter } = await openRun(flags, front, skills)
+  const { config, large, meter } = await openRun(flags, front, skills)
+  // The screen says it as it opens.
+  if (!signal) noteSaved(config, flags, front.print)
   const result = await resumeLarge({ ...large, signal }, feature)
 
   front.print(`\n${formatLarge(result, signal !== undefined)}`)
@@ -274,7 +287,9 @@ async function packagesCommand(command: Extract<Command, { name: 'add' | 'packag
  */
 async function openConversation(project: GitProject, config: Config, flags: ModelFlags, front: Screen, { skills, extensions }: Packages) {
   const { print, prompts } = front
-  const options = resolveModel(config, flags, 'chat')
+  // Started on the usual model, and then moved to the saved one, which may be gone.
+  const usual = resolveModel(config, { ...flags, saved: undefined }, 'chat')
+  const options = usual
   const files = createOpenFiles(project.root, loadExclusions)
   const workspace = new GitWorkspace(project.root, loadExclusions)
   const shell = createShell(project.root, createApprove(project.root, true, prompts), {
@@ -290,7 +305,7 @@ async function openConversation(project: GitProject, config: Config, flags: Mode
   }
   const onToolCall = (call: ToolCall) => print(formatCall(call))
 
-  let conversation: Conversation
+  let conversation: SwitchableConversation
   let close = async () => {}
   if (extensions.length === 0) conversation = createStrandsConversation(options, tools, undefined, onToolCall, skills)
   else {
@@ -310,9 +325,37 @@ async function openConversation(project: GitProject, config: Config, flags: Mode
     conversation = pi
     close = () => pi.close()
   }
+  const saved = resolveModel(config, flags, 'chat')
+  if (saved.model !== usual.model) {
+    await conversation.use(saved).catch((error: unknown) => {
+      flags.saved = undefined
+      print(`\n${formatError(error)}\nUsing ${clean(usual.model)}.`)
+    })
+  }
   const chat = createChat({ conversation, project, workspace, history: new GitHistory(project.root), tasks: () => todo.open() })
 
-  return { chat, conversation, model: options.model, skills, close }
+  return { chat, conversation, skills, close }
+}
+
+/** `/model`: chooses one, moves the conversation to it and saves it for next time. */
+async function changeModel(query: string | undefined, conversation: SwitchableConversation, config: Config, flags: ModelFlags, { print, prompts }: Screen) {
+  const current = () => resolveModel(config, flags, 'chat')
+  const picked = await chooseModel(query, current().model, {
+    list: () => listBedrockModels(current()),
+    pick: prompts.pick,
+    isCancel: prompts.isCancel,
+    print,
+  })
+  if (picked === undefined) return print('\nThe model stays.')
+
+  const chosen = picked === 'default' ? undefined : picked
+  await conversation.use(resolveModel(config, { ...flags, picked: chosen, saved: chosen }, 'chat'))
+  Object.assign(flags, { picked: chosen, saved: chosen })
+  await saveSettings(homedir(), chosen ? { model: chosen } : {})
+
+  if (!chosen) return print(`\nModel: ${clean(current().model)}, as without /model.`)
+  print(`\nModel: ${clean(chosen)}. Every agent uses it.`)
+  if (PHASES.some((phase) => config.models[phase])) print('The configuration of this project names models: they are used again the next time you open it.')
 }
 
 /** Extensions write to the console, which would break the screen. Gives back what puts it as it was. */
@@ -367,21 +410,20 @@ async function screen(flags: ModelFlags) {
   // Before the screen opens: outside a repository, or with a broken configuration, there is nothing to do in it.
   const project = await openProject()
   const { config } = await loadConfig(project.root)
-  const phases = Object.keys(config.models) as (keyof Config['models'])[]
   const front = createScreen()
   logWarningsTo(front.print)
   const restoreConsole = consoleTo(front.print)
   let close = async () => {}
 
   try {
-    front.print(formatHeader(pkg.version, project.root, homedir(), phases.map((phase) => resolveModel(config, flags, phase).model)))
+    front.print(formatHeader(pkg.version, project.root, homedir(), PHASES.map((phase) => resolveModel(config, flags, phase).model)))
     // Read once: a package added while the screen is open counts from the next time.
     const packages = await loadPackages(front.print)
     // What an extension starts may keep the program from ending on its own.
     leftRunning = packages.extensions.length > 0
     const open = await openConversation(project, config, flags, front, packages)
     close = open.close
-    const { chat, conversation, model } = open
+    const { chat, conversation } = open
     const { print, prompts } = front
 
     await runSession(front, {
@@ -393,9 +435,11 @@ async function screen(flags: ModelFlags) {
       compact: async (focus) => {
         const spent = await conversation.compact(focus)
         if (!spent) return print('\nNothing old enough to summarize.')
-        print(`\nSummarized.\nTokens:   ${formatTokens(spent, estimateCost(spent, model))}\n${formatContext(conversation.context())}`)
+        const cost = estimateCost(spent, resolveModel(config, flags, 'chat').model)
+        print(`\nSummarized.\nTokens:   ${formatTokens(spent, cost)}\n${formatContext(conversation.context())}`)
       },
       reset: () => chat.reset(),
+      model: (query) => changeModel(query, conversation, config, flags, front),
       resume: (feature) => chat.large(() => front.interruptible((signal) => resume(feature, flags, front, signal, open.skills))),
       doctor: () => doctor(front),
     })
@@ -422,7 +466,9 @@ async function main() {
   if (values.version) return console.log(pkg.version)
   // Without a terminal there is no screen to open.
   if (values.help || (command.name === 'screen' && !isInteractive())) return console.log(HELP)
-  if (command.name === 'screen') return screen(values)
+  // With what was chosen with /model, which only the commands that call a model need.
+  const flags = async (): Promise<ModelFlags> => ({ ...values, saved: (await loadSettings(homedir())).model })
+  if (command.name === 'screen') return screen(await flags())
   if (command.name === 'add' || command.name === 'packages' || command.name === 'remove') return packagesCommand(command, consoleFront())
   if (command.name !== 'unknown') {
     const front = consoleFront()
@@ -430,8 +476,8 @@ async function main() {
       command.name === 'doctor'
         ? await doctor(front)
         : command.name === 'request'
-          ? await request(command.request, values, front)
-          : !stopped(await resume(command.feature, values, front))
+          ? await request(command.request, await flags(), front)
+          : !stopped(await resume(command.feature, await flags(), front))
     if (!ok) process.exitCode = 1
     return
   }

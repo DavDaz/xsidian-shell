@@ -17,11 +17,11 @@ import {
 } from '@earendil-works/pi-coding-agent'
 import type { InvokableTool } from '@strands-agents/sdk'
 import { z } from 'zod'
-import { addTokens, toolTurns, type Actions, type AgentRequest, type AgentResponse, type Conversation, type Tokens, type ToolCall } from '../../core/agent-runner.ts'
+import { addTokens, toolTurns, type Actions, type AgentRequest, type AgentResponse, type Tokens, type ToolCall } from '../../core/agent-runner.ts'
 import { AgentError, XsidianError } from '../../core/errors.ts'
 import { clean, visible } from '../report.ts'
 import { withSkills, type Skill } from '../skills.ts'
-import { bedrockRegion, type ModelOptions } from '../strands/agent.ts'
+import { bedrockRegion, type ModelOptions, type SwitchableConversation } from '../strands/agent.ts'
 import { DATA_FOLDER, folder } from '../task-store.ts'
 import type { Front } from '../terminal.ts'
 import { toPiTool } from './tools.ts'
@@ -44,7 +44,7 @@ export interface PiOptions extends ModelOptions {
   skills?: Skill[]
 }
 
-export interface PiConversation extends Conversation {
+export interface PiConversation extends SwitchableConversation {
   /** The model it runs on, as `provider/id`. */
   readonly model: string
   /** The extensions that did not load, and why. */
@@ -137,6 +137,26 @@ export async function createPiConversation(options: PiOptions): Promise<PiConver
   let problems: string[] = []
   let model = ''
   let window = 0
+  /** The model to run on, as written: a Bedrock id, or `provider/id`. */
+  let wanted = options.model
+
+  /** A name is only read as `provider/id` when there is such a provider: a Bedrock id may hold a slash. */
+  function find(name: string) {
+    const slash = name.indexOf('/')
+    const prefix = name.slice(0, slash)
+    const [provider, id] = slash > 0 && modelRuntime.getProvider(prefix) ? [prefix, name.slice(slash + 1)] : [BEDROCK, name]
+    const known = modelRuntime.getModel(provider, id)
+    if (known) return known
+    const why = problems.length > 0 ? `. Not loaded: ${problems.join('; ')}` : ''
+    throw new XsidianError(`No extension nor Pi knows the model ${visible(name)}${why}`)
+  }
+
+  async function runOn(session: AgentSession, name: string): Promise<void> {
+    const known = find(name)
+    window = Math.min(options.contextWindow ?? known.contextWindow, known.contextWindow)
+    await session.setModel({ ...known, contextWindow: window })
+    model = `${known.provider}/${known.id}`
+  }
 
   async function open(): Promise<Open> {
     let api: ExtensionAPI
@@ -190,17 +210,7 @@ export async function createPiConversation(options: PiOptions): Promise<PiConver
     })
 
     // The providers of the extensions are known once the session is bound to them.
-    const slash = options.model.indexOf('/')
-    const prefix = options.model.slice(0, slash)
-    const [provider, id] = slash > 0 && modelRuntime.getProvider(prefix) ? [prefix, options.model.slice(slash + 1)] : [BEDROCK, options.model]
-    const known = modelRuntime.getModel(provider, id)
-    if (!known) {
-      const why = problems.length > 0 ? `. Not loaded: ${problems.join('; ')}` : ''
-      throw new XsidianError(`No extension nor Pi knows the model ${visible(options.model)}${why}`)
-    }
-    window = Math.min(options.contextWindow ?? known.contextWindow, known.contextWindow)
-    await session.setModel({ ...known, contextWindow: window })
-    model = `${provider}/${id}`
+    await runOn(session, wanted)
 
     session.subscribe(watch(session))
 
@@ -322,6 +332,12 @@ export async function createPiConversation(options: PiOptions): Promise<PiConver
         if (/nothing to compact|too small|already compacted/i.test(message)) return undefined
         throw new XsidianError(`Cannot summarize: ${clean(message)}`)
       }
+    },
+    async use({ model: name }) {
+      await closing
+      if (opened) await runOn(opened.session, name)
+      else find(name)
+      wanted = name
     },
     reset: forget,
     async close() {

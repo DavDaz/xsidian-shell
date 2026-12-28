@@ -1,6 +1,7 @@
 // What a run costs, estimated from its tokens. Only models with a known price get a figure.
 import type { Tokens } from '../core/agent-runner.ts'
 import type { Step } from '../core/flow.ts'
+import { catalogModel } from './catalog.ts'
 
 /** USD per million tokens, on demand, from the AWS model card. Read on 2026-12-24. */
 const PRICES: Record<string, { input: number; output: number; cacheRead: number; cacheWrite: number }> = {
@@ -8,7 +9,7 @@ const PRICES: Record<string, { input: number; output: number; cacheRead: number;
 }
 
 export function estimateCost({ input, output, cached, cacheWrite }: Tokens, model: string): number | undefined {
-  const price = PRICES[model]
+  const price = PRICES[model] ?? catalogModel(model)?.cost
   if (!price) return undefined
 
   const plain = Math.max(0, input - cached - cacheWrite)

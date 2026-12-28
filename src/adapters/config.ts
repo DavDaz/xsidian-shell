@@ -9,8 +9,13 @@ export const OLD_CONFIG_FILE = 'xsidian.config.json'
 export const DEFAULT_MODEL = 'global.amazon.ergo-1.0'
 
 const text = z.string().min(1)
-const model = text.default(DEFAULT_MODEL)
+// Optional, so that what a project names can be told from what it leaves to the person.
+const model = text.optional()
 const turns = (fallback: number) => z.number().int().positive().default(fallback)
+
+/** The steps that have a model of their own. */
+export const PHASES = ['triage', 'explore', 'plan', 'work', 'verify', 'chat'] as const
+export type Phase = (typeof PHASES)[number]
 
 // Strict objects: a typo or a pasted credential is reported instead of ignored.
 const Config = z.strictObject({
@@ -80,12 +85,16 @@ export interface ModelFlags {
   model?: string
   region?: string
   profile?: string
+  /** Chosen with /model in this run of the screen. */
+  picked?: string
+  /** Chosen with /model before, and saved. */
+  saved?: string
 }
 
-/** A terminal flag wins over the config file, which wins over the default. */
-export function resolveModel(config: Config, flags: ModelFlags, phase: keyof Config['models'] = 'triage') {
+/** What was just chosen wins over a terminal flag, which wins over the config file, then what was saved, then the default. */
+export function resolveModel(config: Config, flags: ModelFlags, phase: Phase = 'triage') {
   return {
-    model: flags.model ?? config.models[phase],
+    model: flags.picked ?? flags.model ?? config.models[phase] ?? flags.saved ?? DEFAULT_MODEL,
     region: flags.region ?? config.aws.region,
     profile: flags.profile ?? config.aws.profile,
     ...(config.contextWindow ? { contextWindow: config.contextWindow } : {}),

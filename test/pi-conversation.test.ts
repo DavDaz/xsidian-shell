@@ -23,10 +23,10 @@ export default function (pi) {
     baseUrl: 'http://localhost',
     apiKey: 'none',
     api: 'scripted',
-    models: [{ id: 'model', name: 'model', reasoning: false, input: ['text'], cost: free, contextWindow: 100000, maxTokens: 4000 }],
+    models: ['model', 'other'].map((id) => ({ id, name: id, reasoning: false, input: ['text'], cost: free, contextWindow: 100000, maxTokens: 4000 })),
     streamSimple: (model, context) => {
       const stream = createAssistantMessageEventStream()
-      const reply = globalThis.xsidianScript(context)
+      const reply = globalThis.xsidianScript({ ...context, modelUsed: model.id })
       const tools = (reply.calls ?? []).map(({ name, input }) => ({ type: 'toolCall', id: 'call-' + ++calls, name, arguments: input }))
       const message = {
         role: 'assistant',
@@ -315,6 +315,24 @@ test('is told of the skills', async () => {
   await say('go')
 
   expect(sent[0]).toContain('- tidy: Tidies.')
+})
+
+test('goes on with another model, which stays after the conversation is forgotten', async () => {
+  replying()
+  const { conversation, say } = await converse()
+  await say('first message')
+
+  await conversation.use({ model: 'scripted/other' })
+  await say('second message')
+
+  expect(conversation.model).toBe('scripted/other')
+  expect(sent.at(-1)).toContain('"modelUsed":"other"')
+  expect(sent.at(-1)).toContain('first message')
+
+  await expect(conversation.use({ model: 'scripted/nothing' })).rejects.toThrow('scripted/nothing')
+  conversation.reset()
+  await say('third message')
+  expect(sent.at(-1)).toContain('"modelUsed":"other"')
 })
 
 test('takes a Bedrock model without a provider before it, and says which it does not know', async () => {

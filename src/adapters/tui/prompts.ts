@@ -4,9 +4,18 @@ import { Editor, Text, type Component, type EditorTheme, type TUI } from '@earen
 import { cleanLines } from '../report.ts'
 import type { Front } from '../terminal.ts'
 import { createChoice, createChoices } from './choice.ts'
+import { createSearch } from './search.ts'
 
-/** Those of a run, and the one that takes several options, which only the screen asks. */
-export type ScreenPrompts = Front['prompts'] & { multiselect: typeof multiselect }
+/** Those of a run, and the ones only the screen asks: several options, and one of a list to search. */
+export type ScreenPrompts = Front['prompts'] & { multiselect: typeof multiselect; pick: typeof pick }
+
+/** `query`: what is already written in the search. */
+declare function pick(question: {
+  message: string
+  options: { value: string; label: string; hint?: string }[]
+  initialValue?: string
+  query?: string
+}): Promise<string | symbol>
 
 /** What a question puts under its message, and which part takes the keys. */
 export interface Open {
@@ -70,5 +79,12 @@ export function createPrompts(tui: TUI, theme: EditorTheme, hold: Hold): ScreenP
       return { parts: [editor, problem], focus: editor }
     })
 
-  return { select: selectOne, multiselect: selectSeveral, confirm: yesOrNo, text: write, isCancel } as ScreenPrompts
+  const search: ScreenPrompts['pick'] = ({ message, options, initialValue, query = '' }) =>
+    hold<string>(message, (answer) => {
+      const initial = Math.max(0, options.findIndex((option) => option.value === initialValue))
+      const found = createSearch(options, initial, query, (index) => answer(options[index]!.value, options[index]!.label))
+      return { parts: [found], focus: found }
+    })
+
+  return { select: selectOne, multiselect: selectSeveral, confirm: yesOrNo, text: write, pick: search, isCancel } as ScreenPrompts
 }

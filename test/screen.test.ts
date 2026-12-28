@@ -340,3 +340,45 @@ test('Esc in a question cancels only the question', async () => {
   expect(screen.prompts.isCancel(answer)).toBe(true)
   expect(signal?.aborted).toBe(false)
 })
+
+const models = {
+  message: 'Which model?',
+  options: Array.from({ length: 30 }, (_, index) => ({ value: `model-${index}`, label: `Model ${index}`, hint: `vendor.model-${index}` })),
+}
+
+test('a long list is searched, a few of its options at a time', async () => {
+  const { terminal, screen } = open()
+  const picked = screen.prompts.pick({ ...models, initialValue: 'model-3' })
+  await terminal.press()
+  expect(terminal.text()).toContain('→ Model 3')
+  expect(terminal.text()).not.toContain('Model 25')
+
+  await terminal.type('25')
+  await terminal.press(ENTER)
+
+  expect(await picked).toBe('model-25')
+})
+
+test('a search starts from what was written, moves with the arrows and is cancelled with Esc', async () => {
+  const { terminal, screen } = open()
+
+  const second = screen.prompts.pick({ ...models, query: 'model-1' })
+  await terminal.press(DOWN, ENTER)
+  expect(await second).not.toBe('model-1')
+
+  const cancelled = screen.prompts.pick(models)
+  await terminal.press(ESC)
+  expect(screen.prompts.isCancel(await cancelled)).toBe(true)
+})
+
+test('a search that matches nothing picks nothing', async () => {
+  const { terminal, screen } = open()
+  const picked = screen.prompts.pick(models)
+
+  await terminal.type('zzz')
+  await terminal.press(ENTER)
+  expect(terminal.text()).toContain('Nothing matches')
+
+  await terminal.press(ESC)
+  expect(screen.prompts.isCancel(await picked)).toBe(true)
+})

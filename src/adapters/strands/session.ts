@@ -25,12 +25,16 @@ export interface Session {
   context(): ContextUse
   /** Summarizes the older messages now, minding `focus`. What it spent, or undefined when none is old enough. */
   compact(focus?: string): Promise<Tokens | undefined>
+  /** The messages so far, for another session to go on from. */
+  history(): Message[]
 }
 
 export interface SessionOptions {
   /** Runs the tools of a turn one at a time. */
   sequential?: boolean
   onToolCall?: (call: ToolCall) => void
+  /** What another session had said, and the room it took. */
+  history?: { messages: Message[]; used: number }
 }
 
 /** What the hooks of an agent know about the run in course. */
@@ -132,7 +136,7 @@ const ANSWERED = '(end of that answer)'
 const UNFINISHED = '(that did not finish)'
 const STOPPED = 'Stopped.'
 
-export function openSession(model: Model, tools: InvokableTool<never, unknown>[], { sequential, onToolCall }: SessionOptions = {}): Session {
+export function openSession(model: Model, tools: InvokableTool<never, unknown>[], { sequential, onToolCall, history }: SessionOptions = {}): Session {
   const window = createWindow(model)
   const summarized = summariesOf(model)
   const agent = new Agent({
@@ -141,11 +145,12 @@ export function openSession(model: Model, tools: InvokableTool<never, unknown>[]
     printer: false,
     contextManager: window.manager,
     ...(sequential ? { toolExecutor: 'sequential' as const } : {}),
+    ...(history ? { messages: history.messages } : {}),
   })
   const names = new Set(tools.map((tool) => tool.name))
   let run: Run
   /** The tokens the history takes of the window. */
-  let used = 0
+  let used = history?.used ?? 0
 
   agent.addHook(BeforeModelCallEvent, () => {
     run.turn++
@@ -172,6 +177,7 @@ export function openSession(model: Model, tools: InvokableTool<never, unknown>[]
 
   return {
     context: () => ({ used, window: window.size }),
+    history: () => agent.messages,
 
     async compact(focus) {
       const from = summarized.length

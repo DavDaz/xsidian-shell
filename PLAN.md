@@ -846,6 +846,28 @@ Trial of the comparison (2026-12-28, Ergo, a toy project where `add` and `limit`
 
 One run of each and none without the new instruction, so it is not shown that the instruction is what made the reviewer compare.
 
+### Choosing the model (2026-12-28, branch `feat/model-picker`)
+
+The only way to change model was to write its id in the configuration. `/model` on the screen lists them to pick from. David decided that the one picked runs every agent, not only the conversation.
+
+- **Two sources:** what the account offers in the region (`ListInferenceProfiles`, `ListFoundationModels`), crossed with the catalog Pi ships, which keeps the ones that can use tools and gives name, window, longest answer and price. No list of our own to keep up to date.
+- **Precedence:** what is picked in a session wins over everything; on the next start, `--model`, the project file, the saved choice, the default. A project that names its models keeps them, as project settings do in Pi. `models.*` lost its default in the schema so that naming one can be told apart.
+- The conversation keeps what was said. On Strands a new session takes the messages without the reasoning blocks, which another model refuses; on Pi it is `setModel`.
+- **Phase 2, not done:** the models of extensions in the list. They need an `AgentRunner` on Pi for the other agents, and their code would then run in the reviewer.
+
+Found while building and trying it, and fixed:
+
+- A model was asked for a longer answer than it gives (Nova Pro gives 10,000): the catalog caps it.
+- Strands gives no window to DeepSeek and 200,000 was assumed, over the 163,840 it has: the smaller of what Strands and the catalog say is taken.
+- The account lists models it cannot call (Claude and GPT here): `GetFoundationModelAvailability` says so without calling them. They are marked and come last, not left out.
+
+Trial (2026-12-28, about 3 USD, approved by David; the built binary through a pseudo-terminal, a toy project):
+
+- The list showed 120 models, 59 of them enabled, in about 1 s. A conversation went from Kimi K3.1 to Nova Pro and back to the default and kept what it was told.
+- GLM-5, a permission change on the screen: the change, the risk named, a review with its own test, approved.
+- A large change, three runs. With GLM-5 the reviewer rejected a task for having no commit, which the program makes after the review: the request asked that each part be committed, and it became a requirement. With a neutral request GLM-5 sent a tool input that is not JSON and the worker stopped; part of its text also came out in French. `resume --model` with Kimi K3.1 then did the four tasks and the final review (about 2.25 USD).
+- Not known: whether Ergo would do the same with the first request. Not tried: the saved choice on an account without permission to list.
+
 ## Pending: gaps against gentle-shell
 
 Reviewed on 2026-12-26 and 2026-12-27 against gentle-shell 5.4.0, installed in `~/.local/lib/node_modules/gentle-pi/`. The aim is to follow its way of working; a difference needs a reason David agreed to. Done: which commands ask, test first, statuses (A), the risk list (B), the final review (C) and the probes (D).
@@ -876,7 +898,7 @@ David wants to operate xsidian from a screen, as with Claude Code or Pi, startin
 - Tried with the built binary and no tokens: the commands, several lines, a long paste, zoom and leaving; with a scripted model, an approval and Ctrl-C during `sleep`.
 - pi-tui writes a space where it leaves the cursor on stopping, which overwrote the first letter of the last line. The screen leaves the cursor on an empty line.
 - Tried with Ergo on a toy repository (2026-12-27): a question, and a small change committed on a new branch; about 0.011 USD. Not tried on the screen with Bedrock: a large change, `/resume` and a delicate command.
-- Next, each with its own plan: completion, switching models, Markdown and colors.
+- Next, each with its own plan: completion, switching models (done, see "Choosing the model"), Markdown and colors.
 
 ## Resume a document in gentle-shell
 
@@ -937,6 +959,9 @@ src/
     scratch.ts        the temporary copy where a review runs things
     probe.ts          what a reviewer is given to work on that copy
     config.ts         reads and validates xsidian-shell.config.json
+    settings.ts       what was chosen with /model, in the home folder
+    models.ts         lists the Bedrock models of the account
+    catalog.ts        limits and prices of the Bedrock models, as Pi ships them
     packages.ts       the only module that downloads Pi packages; keeps their skill documents, and their code when accepted
     skills.ts         reads a skill and writes the list an agent is given
     arguments.ts      reads the command line
@@ -944,7 +969,7 @@ src/
     pricing.ts        estimates the cost of a run
     task-store.ts     writes .xsidian-shell/
     terminal.ts       questions and approvals
-    tui/              the screen: screen.ts, prompts.ts, choice.ts, session.ts
+    tui/              the screen: screen.ts, prompts.ts, choice.ts, search.ts, session.ts
 test/
 ```
 

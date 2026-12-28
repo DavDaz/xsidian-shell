@@ -16,6 +16,7 @@ function fakeActions(overrides: Partial<Actions> = {}) {
     compact: async (focus) => void done.push(`compact ${focus ?? ''}`.trim()),
     reset: () => void done.push('reset'),
     resume: async (feature) => void done.push(`resume ${feature ?? ''}`.trim()),
+    model: async (query) => void done.push(`model ${query ?? ''}`.trim()),
     doctor: async () => void done.push('doctor'),
     ...overrides,
   }
@@ -30,6 +31,15 @@ test('does what each message asks, showing it, until the person leaves', async (
 
   expect(done).toEqual(['say add a screen', 'doctor', 'resume budgets', 'resume'])
   expect(screen.printed.filter((text) => text.includes('> '))).toEqual(['\n> add a screen', '\n> /doctor', '\n> /resume budgets', '\n> /resume'])
+})
+
+test('/model asks for a model, with what was written after it', async () => {
+  const screen = fakeScreen('/model', '/model sonnet')
+  const { done, actions } = fakeActions()
+
+  await runSession(screen, actions)
+
+  expect(done).toEqual(['model', 'model sonnet'])
 })
 
 test('/exit leaves before reading anything else', async () => {

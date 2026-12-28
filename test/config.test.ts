@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { CONFIG_FILE, DEFAULT_MODEL, loadConfig, resolveModel } from '../src/adapters/config.ts'
+import { CONFIG_FILE, DEFAULT_MODEL, loadConfig, PHASES, resolveModel } from '../src/adapters/config.ts'
 import { tempDirectory, write } from './temp-repo.ts'
 
 function directoryWith(config: string): string {
@@ -12,7 +12,7 @@ test('uses defaults when there is no file', async () => {
   const { config, path } = await loadConfig(tempDirectory())
 
   expect(path).toBeUndefined()
-  expect(config.models.explore).toBe(DEFAULT_MODEL)
+  expect(resolveModel(config, {}, 'explore').model).toBe(DEFAULT_MODEL)
   expect(config.limits).toEqual({ triageTurns: 4, exploreTurns: 15, planTurns: 8, workTurns: 40, verifyTurns: 12, probeTurns: 20, chatTurns: 100 })
   expect(config.verify).toEqual([])
 })
@@ -34,7 +34,7 @@ test('reads the new file when the old one is still there', async () => {
 test('fills what a partial file leaves out', async () => {
   const { config } = await loadConfig(directoryWith('{"models":{"triage":"small"},"limits":{"workTurns":5}}'))
 
-  expect(config.models).toEqual({ triage: 'small', explore: DEFAULT_MODEL, plan: DEFAULT_MODEL, work: DEFAULT_MODEL, verify: DEFAULT_MODEL, chat: DEFAULT_MODEL })
+  expect(PHASES.map((phase) => resolveModel(config, {}, phase).model)).toEqual(['small', DEFAULT_MODEL, DEFAULT_MODEL, DEFAULT_MODEL, DEFAULT_MODEL, DEFAULT_MODEL])
   expect(config.limits.workTurns).toBe(5)
   expect(config.limits.exploreTurns).toBe(15)
 })
@@ -64,6 +64,15 @@ test('each phase uses its own model', async () => {
   expect(resolveModel(config, {}).model).toBe('small')
   expect(resolveModel(config, {}, 'explore').model).toBe('big')
   expect(resolveModel(config, { model: 'flag' }, 'explore').model).toBe('flag')
+})
+
+test('a model chosen on the screen runs every step, and one saved gives way to the flag and the file', async () => {
+  const { config } = await loadConfig(directoryWith('{"models":{"work":"from-file"}}'))
+  const models = (flags: Parameters<typeof resolveModel>[1]) => (['work', 'verify'] as const).map((phase) => resolveModel(config, flags, phase).model)
+
+  expect(models({ saved: 'saved' })).toEqual(['from-file', 'saved'])
+  expect(models({ saved: 'saved', model: 'flag' })).toEqual(['flag', 'flag'])
+  expect(models({ saved: 'saved', model: 'flag', picked: 'picked' })).toEqual(['picked', 'picked'])
 })
 
 test('excludes tool folders by default, and the file can replace the list', async () => {

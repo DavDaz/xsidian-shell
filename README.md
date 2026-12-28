@@ -62,7 +62,7 @@ Add `.xsidian-shell/` to your project's `.gitignore`, then run xsidian-shell fro
 
 xsidian-shell writes to you in the language of your request: answers, questions, exploration findings, the summary of a small change and reviews. What stays in the project is not translated: the feature document of a large change, the summary of each task and the commit messages are in English, and code and documentation follow the language the project already uses. Your request and your decisions are kept in the document word for word. The fixed text around it, such as `Route:` and `Tokens:`, is in English.
 
-Every run prints the tokens, model turns and time of each step, the route and why it was taken. With the default model it also estimates the cost in dollars, from the AWS price per million tokens; with another model it shows tokens only. Questions are asked in the terminal; without one, xsidian-shell says what is missing and stops.
+Every run prints the tokens, model turns and time of each step, the route and why it was taken. For a Bedrock model whose price it knows it also estimates the cost in dollars, from the price per million tokens; with another it shows tokens only. Questions are asked in the terminal; without one, xsidian-shell says what is missing and stops.
 
 The request, your answers, the file names, the start of `AGENTS.md` (or else `CLAUDE.md` or `README.md`), the names and descriptions of your installed skills and the content the agents read are sent to Amazon Bedrock and spend tokens from your account. When the code needs a closer look, one explorer runs per focus, up to 3 in parallel, and what they found is saved in `.xsidian-shell/tasks/<id>/findings.json`; a cited file that does not exist is marked. The terminal shows only the start of each summary.
 
@@ -81,6 +81,7 @@ To keep the cost down:
 | `/help` | Shows the commands and keys |
 | `/new` | Forgets the conversation. The files it changed stay, and `/commit` still knows them |
 | `/compact [focus]` | Summarizes the older messages now, so each later call sends less |
+| `/model [text]` | [Chooses the model](#choosing-the-model), from a list to search |
 | `/commit` | Commits what xsidian-shell changed |
 | `/doctor` | Checks Git, the configuration and the visible files; calls no model |
 | `/resume [feature]` | Continues a large change |
@@ -108,6 +109,18 @@ After a plan, or `/resume`, the agent is told what was done and reads the files 
 - What you type while it works is discarded, so it cannot answer a question you have not seen.
 - After each answer you see its tokens and how much of the model's window the conversation takes. Near the end of the window the older messages are summarized. Nothing is saved when you leave.
 - Without a terminal, `xsidian-shell` shows the help.
+
+### Choosing the model
+
+`/model` lists the models of Amazon Bedrock that your account offers in your region and that can use tools, with their price and how much they remember. Type to search, Enter picks and Esc leaves it as it is. `/model sonnet` opens the list searching for that, `/model <id>` takes one by name and `/model default` goes back.
+
+- **The one you pick does everything:** the conversation, which goes on with what was said, and also the triage, plans, workers and reviews.
+- It is saved in `~/.xsidian-shell/settings.json`, for every project and for `xsidian-shell "<request>"` and `resume` too, which say so.
+- When you open xsidian-shell again, `--model` comes first, then the `models` of the project's configuration, then what you picked, then the default.
+- Those your account has not enabled come last and say so. AWS may still enable one on first use, so they are not left out. Being listed does not promise access: if Bedrock refuses, pick another.
+- Listing needs `bedrock:ListInferenceProfiles`, `bedrock:ListFoundationModels` and `bedrock:GetFoundationModelAvailability`. Without the last nothing is marked; without the others, write the id.
+- The turn and reading limits were measured with Ergo. Another model may need more, do worse or cost much more.
+- The models that extensions add are not listed yet: name one in `models.chat`.
 
 ## Small changes
 
@@ -283,14 +296,14 @@ With a package that has extensions, [the screen](#the-screen) runs its conversat
 | Field | Purpose | Default |
 |---|---|---|
 | `aws` | Region and profile | Your AWS environment |
-| `models` | Bedrock model ID for each step; `chat` is the agent of the screen, and with [extensions](#extensions) may be `provider/model` of one of them | `global.amazon.ergo-1.0` |
+| `models` | Bedrock model ID for each step; `chat` is the agent of the screen, and with [extensions](#extensions) may be `provider/model` of one of them | The one chosen with [`/model`](#choosing-the-model), or `global.amazon.ergo-1.0` |
 | `verify` | Commands that check a change. They run without asking, unless one is delicate | None: the worker proposes them on a small change, the planner on a large one |
 | `format` | A command that takes file names, run on the changed files before the checks | None: nothing is formatted |
 | `exclude` | Folders or files xsidian-shell never reads. A name matches at any depth; a value with `/` is a path from the root. It replaces the default list | `.agents`, `.claude`, `.engram`, `.codegraph` |
 | `contextWindow` | Tokens an agent keeps in mind. Near that size its older messages are summarized. Each call sends all of it again, so a smaller one costs less | The window of the model, about a million for Ergo |
 | `limits` | Maximum model turns per agent | `triageTurns` 4, `exploreTurns` 15, `planTurns` 8, `workTurns` 40, `verifyTurns` 12 (a review that only reads), `probeTurns` 20 (a review that runs things in its copy), `chatTurns` 100 (each message of the screen) |
 
-A terminal option wins over this file, which wins over the default. Never put credentials here.
+A terminal option wins over this file, which wins over what was chosen with `/model`, which wins over the default. In the session where you choose, `/model` wins over all. Never put credentials here.
 
 ## Security and privacy
 

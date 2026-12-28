@@ -11,6 +11,7 @@
     "check": "bun check --no-script && bun test"
   },
   "dependencies": {
+    "@aws-sdk/client-bedrock": "3.1196.0",
     "@aws-sdk/client-bedrock-runtime": "3.1196.0",
     "@clack/prompts": "1.9.0",
     "@earendil-works/pi-ai": "1.12.0",

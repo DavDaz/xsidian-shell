@@ -51,3 +51,30 @@ test('after a summary Bedrock is sent its text, and the two roles still take tur
   await say('y'.repeat(3_800_000))
   expect(sent.at(-1)!.inferenceConfig?.maxTokens).toBeLessThan(64_000)
 })
+
+test('asks a model for no longer an answer than it gives, in its own window', async () => {
+  const model = bedrock({ model: 'us.amazon.nova-pro-v1:0', region: 'us-east-2' })
+  const sent: ConverseStreamCommandInput[] = []
+  ;(model as unknown as { _client: { send: (command: { input: ConverseStreamCommandInput }) => unknown } })._client.send = async ({ input }) => {
+    sent.push(input)
+    const stream = (async function* () {
+      yield* events({ name: 'strands_structured_output', input: { done: true } }, sent.length)
+    })()
+    return { stream }
+  }
+  const conversation = createStrandsConversation({ model: 'us.amazon.nova-pro-v1:0' }, () => [], model)
+
+  await conversation.run({ instructions: 'You converse.', prompt: 'go', schema: z.object({ done: z.boolean() }), maxTurns: 5 })
+
+  expect(sent[0]!.inferenceConfig?.maxTokens).toBe(10_000)
+  expect(conversation.context().window).toBe(300_000)
+})
+
+test('takes the window of the catalog for a model Strands does not know', () => {
+  const window = (model: string, contextWindow?: number) =>
+    createStrandsConversation({ model }, () => [], bedrock({ model, contextWindow, region: 'us-east-2' })).context().window
+
+  expect(window('deepseek.v3.2')).toBe(163_840)
+  expect(window('deepseek.v3.2', 100_000)).toBe(100_000)
+  expect(window(DEFAULT_MODEL)).toBe(1_048_568)
+})
