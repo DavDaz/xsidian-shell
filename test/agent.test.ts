@@ -321,7 +321,7 @@ test('a writing run tells its edits and the commands it ran between them', async
   ]
   const model = new ScriptedModel((self) => calls[self.results.length] ?? report)
   const writer = {
-    workspace: { changes: async () => [], create: async () => {}, edit: async () => {}, diff: async () => '', checkpoint: async () => {} },
+    workspace: { changes: async () => [], create: async () => {}, edit: async () => {}, replace: async () => {}, write: async () => {}, diff: async () => '', checkpoint: async () => {} },
     shell: {
       run: async (command: string) =>
         command === 'refused' ? ({ approved: false } as const) : ({ approved: true, exitCode: 1, output: 'BOOM' } as const),

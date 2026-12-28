@@ -643,6 +643,18 @@ The screen is to be an agent that converses, so it must keep all it was told whi
 - As gentle-shell: a summary reads 2,000 characters of each tool result, and each call asks for the answer that fits beside what it sends. Without the two, neither the call nor its summary would fit that close to the end.
 - An agent of one run is a session used once, so reserved turns, errors and token counts are written once.
 
+### The tools of the screen's agent (2026-12-28, branch `feat/context-window`)
+
+Second of the four steps. `adapters/strands/coding-tools/` holds the tools of the agent that converses: `read`, `bash`, `edit`, `write`, `grep`, `find`, `ls`, `todo` and `ask_user_question`, with the names, parameters, limits, notices and guidelines of gentle-shell (parts ported from it and from pi-coding-agent, both MIT). Nothing uses them yet. The agents of a request, the reviewer included, keep the tools they had.
+
+- Decided by David: it reads as gentle-shell does, any file, ignored or outside the project, but no secrets. **Accepted:** a private file with an ordinary name can be sent to Bedrock. Secrets are the names `GitProject` hides, the ones gentle-shell denies and the environment of a process. `exclude` is respected.
+- Decided by David: `write` writes over a file it has not read. **Accepted:** it can lose changes of his that are not committed.
+- It still writes only inside the project, and not what Git ignores or what may hold secrets: the reviewer and the commit would not see the change. `edit` and `write` go through the checks of `GitWorkspace`.
+- `edit` matches as gentle-shell: every text against the file as it was, all of them or none, forgiving trailing spaces, typographic quotes and dashes. Line ends and the byte order mark are kept.
+- `grep` is `git grep -P`, not ripgrep, and `find` uses the list of Git or walks the disk, so that nothing new has to be installed. Images are not read.
+- `bash` runs under `command-policy.ts` with no time limit of its own. Esc will stop it. The whole output of a long one is in a temporary file only the person can read, removed when xsidian ends.
+- **Known limits.** The command policy knows fewer secrets than `read` does (`cat` of an `auth.json` is not stopped), and `env` runs, as for the worker. It reads a command as text, so bash constructs such as `$'...'` get past it where `sh` is not bash.
+
 ## Pending: gaps against gentle-shell
 
 Reviewed on 2026-12-26 and 2026-12-27 against gentle-shell 5.4.0, installed in `~/.local/lib/node_modules/gentle-pi/`. The aim is to follow its way of working; a difference needs a reason David agreed to. Done: which commands ask, test first, statuses (A), the risk list (B), the final review (C) and the probes (D).
@@ -719,7 +731,10 @@ src/
     context.ts        project notes and file outline for the prompts
     phases/           one function per step: triage, explore, plan, work, verify, final
   adapters/           everything that touches the outside world
-    strands/          agent.ts, tools.ts
+    strands/          agent.ts, session.ts, window.ts, tools.ts
+      coding-tools/   the tools of the screen's agent
+    open-files.ts     what that agent reads: everything but secrets
+    edit-match.ts     how its edits find their text
     git-project.ts    GitProject class: Git, disk and safety
     git-workspace.ts  GitWorkspace class: the only module that edits files for the worker
     git-history.ts    GitHistory class: the only module that branches and commits
@@ -798,7 +813,8 @@ odd/tasks/<feature>.md       large work only, committed
 
 ## Safety
 
-- Agents reach only project files that Git does not ignore. Files that may hold secrets are never listed, searched or read.
+- The agents of a request reach only project files that Git does not ignore. Files that may hold secrets are never listed, searched or read.
+- The agent of the screen reads any file that may not hold secrets (`open-files.ts`): see "The tools of the screen's agent".
 - Writing (phase 5) refuses paths outside the project, inside `.git/`, sensitive files and links that lead out.
 - File contents can steer a model, so no permission depends on what a model says.
 - Only a command `command-policy.ts` finds delicate or destructive is stopped. It reads text, so it is not a sandbox. The question of a delicate command that names a path outside the project says so.

@@ -3,11 +3,13 @@ import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { resolve, sep } from 'node:path'
-import type { CommandResult, Shell } from '../core/project.ts'
+import type { CommandResult, Live, Shell } from '../core/project.ts'
 import { judgeCommand } from './command-policy.ts'
 
 const TIMEOUT_MS = 5 * 60 * 1000
 const MAX_OUTPUT = 10_000
+/** How long a live command that ended is waited for, when what it left running keeps the output open and says nothing. */
+const LEFTOVER_QUIET_MS = 100
 const CUT = '(cut: start not shown)\n'
 
 export type Approval = 'no' | 'once' | 'run'
@@ -81,7 +83,7 @@ export function createShell(
   const approved = new Set<string>()
 
   return {
-    async run(command, { remember } = {}) {
+    async run(command, { remember, live } = {}) {
       const judged = judgeCommand(command)
       const real = forbidden !== undefined && names(root, command, forbidden)
       const { action, reason } = real ? { action: 'block', reason: 'it names the real project: work only in this copy' } : judged
@@ -98,7 +100,7 @@ export function createShell(
         if (answer === 'no') return { approved: false }
         if (answer === 'run' && remember !== undefined) approved.add(remember)
       }
-      return { approved: true, ...(await execute(root, command, { timeoutMs, maxOutput, env, stopLeftovers })) }
+      return { approved: true, ...(await execute(root, command, { timeoutMs, maxOutput, env, stopLeftovers, live })) }
     },
   }
 }
@@ -106,11 +108,22 @@ export function createShell(
 function execute(
   cwd: string,
   command: string,
-  { timeoutMs, maxOutput, env, stopLeftovers }: { timeoutMs: number; maxOutput: number; env?: NodeJS.ProcessEnv; stopLeftovers: boolean },
+  {
+    timeoutMs,
+    maxOutput,
+    env,
+    stopLeftovers,
+    live,
+  }: { timeoutMs: number; maxOutput: number; env?: NodeJS.ProcessEnv; stopLeftovers: boolean; live?: Live },
 ): Promise<Omit<Extract<CommandResult, { approved: true }>, 'approved'>> {
+  // Cancelled while the person was being asked.
+  if (live?.signal?.aborted) return Promise.resolve({ exitCode: 130, output: '', stopped: 'cancelled' })
+  const program = (live && Bun.which('bash')) || '/bin/sh'
+  const limit = live ? live.timeoutMs : timeoutMs
+
   return new Promise((resolve) => {
     // The script sends errors to the same pipe, so both keep their order. Its own group can be killed whole.
-    const child = spawn('/bin/sh', ['-c', 'exec 2>&1; eval "$1"', 'sh', command], {
+    const child = spawn(program, ['-c', 'exec 2>&1; eval "$1"', 'sh', command], {
       cwd,
       env,
       detached: true,
@@ -119,8 +132,16 @@ function execute(
 
     let output = ''
     let cut = false
-    let timedOut = false
+    let stopped: 'timeout' | 'cancelled' | undefined
+    let quiet: ReturnType<typeof setTimeout> | undefined
+    let exited = false
+    const waitForQuiet = () => {
+      clearTimeout(quiet)
+      quiet = setTimeout(() => child.stdout.destroy(), LEFTOVER_QUIET_MS)
+    }
     child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+      if (exited) waitForQuiet()
+      live?.onOutput(chunk)
       output += chunk
       if (output.length > maxOutput) {
         output = output.slice(-maxOutput)
@@ -141,24 +162,35 @@ function execute(
       process.exit(signal === 'SIGINT' ? 130 : 143)
     }
     process.once('SIGINT', interrupted).once('SIGTERM', interrupted)
-    const timer = setTimeout(() => {
-      timedOut = true
+    const stop = (why: 'timeout' | 'cancelled') => {
+      stopped = why
       kill()
       child.stdout.destroy()
-    }, timeoutMs)
+    }
+    const timer = limit === undefined ? undefined : setTimeout(() => stop('timeout'), limit)
+    const cancel = () => stop('cancelled')
+    live?.signal?.addEventListener('abort', cancel, { once: true })
 
     const done = (exitCode: number, note = '') => {
       clearTimeout(timer)
+      clearTimeout(quiet)
+      live?.signal?.removeEventListener('abort', cancel)
       process.off('SIGINT', interrupted).off('SIGTERM', interrupted)
-      resolve({ exitCode, output: `${cut ? CUT : ''}${output}${note}` })
+      resolve({ exitCode, output: `${cut ? CUT : ''}${output}${note}`, ...(stopped ? { stopped } : {}) })
     }
 
     // What it left in the background holds the output open.
     if (stopLeftovers) child.on('exit', kill)
+    if (live) {
+      child.on('exit', () => {
+        exited = true
+        waitForQuiet()
+      })
+    }
     child.on('error', (error) => done(127, error.message))
     child.on('close', (code) => {
-      if (timedOut) done(124, `\n(timed out after ${timeoutMs / 1000}s)`)
-      else done(code ?? 1)
+      if (stopped === 'timeout') done(124, `\n(timed out after ${limit! / 1000}s)`)
+      else done(stopped ? 130 : (code ?? 1))
     })
   })
 }

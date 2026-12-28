@@ -31,6 +31,11 @@ export interface FileContent {
   truncated: boolean
 }
 
+export interface Replacement {
+  oldText: string
+  newText: string
+}
+
 /** The changes xsidian makes to a project. Only the worker gets one. */
 export interface Workspace {
   /** Files that differ from the commit found on the first call, new files included. */
@@ -39,6 +44,10 @@ export interface Workspace {
   create(path: string, content: string): Promise<void>
   /** Replaces a text that appears exactly once. */
   edit(path: string, from: string, to: string): Promise<void>
+  /** Makes every replacement, each of a text found once in the file as it was, or none of them. */
+  replace(path: string, edits: readonly Replacement[]): Promise<void>
+  /** Creates the file or writes over it. */
+  write(path: string, content: string): Promise<void>
   /** What `changes` lists, as a patch, without the files in `except`. */
   diff(except?: string[]): Promise<string>
   /** Starts again from the current commit, or `from`: what was changed before it no longer counts. */
@@ -77,10 +86,20 @@ export interface History {
 }
 
 /** `blocked`: why it is never run. Without it, a command that did not run was refused by the person. */
-export type CommandResult = { approved: false; blocked?: string } | { approved: true; exitCode: number; output: string }
+export type CommandResult =
+  | { approved: false; blocked?: string }
+  | { approved: true; exitCode: number; output: string; stopped?: 'timeout' | 'cancelled' }
+
+/** A command of the screen: it runs with bash, for as long as it takes, and hands over all it prints. */
+export interface Live {
+  onOutput(text: string): void
+  /** Without it the command has no limit. */
+  timeoutMs?: number
+  signal?: AbortSignal
+}
 
 /** Runs shell commands in the project. A delicate one needs the person's approval, and a destructive one never runs. */
 export interface Shell {
   /** `remember`: the person may approve every later run given the same text, until the program ends. */
-  run(command: string, options?: { remember?: string }): Promise<CommandResult>
+  run(command: string, options?: { remember?: string; live?: Live }): Promise<CommandResult>
 }

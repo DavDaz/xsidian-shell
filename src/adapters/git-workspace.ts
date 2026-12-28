@@ -2,9 +2,11 @@
 import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join, relative, resolve, sep } from 'node:path'
 import { XsidianError } from '../core/errors.ts'
-import type { Workspace } from '../core/project.ts'
+import type { Replacement, Workspace } from '../core/project.ts'
 import { CONFIG_FILE } from './config.ts'
+import { replaceAll } from './edit-match.ts'
 import { isExcluded, isOutside, isSensitive, runGit } from './git-project.ts'
+import { isSecret } from './open-files.ts'
 import { DATA_FOLDER } from './task-store.ts'
 
 export class GitWorkspace implements Workspace {
@@ -43,6 +45,22 @@ export class GitWorkspace implements Workspace {
     }
 
     await writeFile(full, text.slice(0, at) + after + text.slice(at + before!.length))
+    this.written.add(name)
+  }
+
+  async replace(path: string, edits: readonly Replacement[]): Promise<void> {
+    const { name, full, exists } = await this.writableByTheScreen(path)
+    if (!exists) throw new XsidianError(`File does not exist: ${path}`)
+
+    await writeFile(full, replaceAll(decode(await readFile(full), path), edits, path))
+    this.written.add(name)
+  }
+
+  async write(path: string, content: string): Promise<void> {
+    const { name, full } = await this.writableByTheScreen(path)
+
+    await mkdir(resolve(full, '..'), { recursive: true })
+    await writeFile(full, content)
     this.written.add(name)
   }
 
@@ -97,6 +115,13 @@ export class GitWorkspace implements Workspace {
   private async untracked(): Promise<string[]> {
     const output = await runGit(this.root, ['ls-files', '-z', '--others', '--exclude-standard'])
     return output.split('\0').filter(Boolean)
+  }
+
+  /** Its agent is not given a secret to read, so it does not write over one. */
+  private async writableByTheScreen(path: string) {
+    const checked = await this.writable(path)
+    if (isSecret(checked.name, false)) throw new XsidianError(`Cannot write ${path}: it may hold secrets`)
+    return checked
   }
 
   /** The checked path, or an error that says why xsidian will not write it. */

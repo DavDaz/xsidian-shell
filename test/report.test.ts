@@ -302,6 +302,18 @@ test.each([
   expect(formatCall(call)).toBe(line)
 })
 
+test.each([
+  ['read', { path: 'a.ts', offset: 5 }, '  · read a.ts from 5'],
+  ['grep', { pattern: 'x\u001b', path: 'src' }, '  · grep x in src'],
+  ['find', { pattern: '*.ts' }, '  · find *.ts'],
+  ['edit', { path: 'a.ts', edits: [{ oldText: 'a', newText: 'b' }] }, '  · edit a.ts'],
+  ['write', { path: 'a.ts', content: 'secret' }, '  · write a.ts'],
+  ['todo', { action: 'update', id: 2, status: 'done' }, '  · todo update'],
+  ['ask_user_question', { questions: [{ header: 'Base' }, { header: 'Name' }] }, '  · ask_user_question Base, Name'],
+])('shows a call of %s', (name, input, line) => {
+  expect(formatCall({ name, input })).toBe(line)
+})
+
 test('shows how long a step took and what it cost', () => {
   expect(formatStep({ name: 'work', turns: [20], tokens: FAKE_TOKENS, ms: 95_400 }, 0.2501)).toBe(
     'work      10 input (4 cached), 5 output, 15 total, turns: 20, 95s, ~$0.250',

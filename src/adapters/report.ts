@@ -72,14 +72,23 @@ function edited(edits: unknown): string {
   return paths.length > 0 ? `${[...new Set(paths)].join(', ')}${count}` : ''
 }
 
+/** The questions of a questionnaire, by their headers. */
+function headers(questions: unknown): string | undefined {
+  return Array.isArray(questions) ? questions.map((question) => String(question?.header ?? '')).join(', ') : undefined
+}
+
 /** What a tool was asked for, without the text it writes. */
 export function formatCall({ name, input, refused }: ToolCall): string {
-  const { path, directory, text, command, from, edits } = (input ?? {}) as Record<string, unknown>
+  const { path, directory, text, pattern, action, questions, command, from, offset, edits } = (input ?? {}) as Record<string, unknown>
   // A command is shown in full, hidden characters included, as it may run without a question.
-  const what = typeof command === 'string' ? visible(command).replace(/\s+/g, ' ') : typeof text === 'string' ? clean(text) : ''
+  const what =
+    typeof command === 'string'
+      ? visible(command).replace(/\s+/g, ' ')
+      : clean([text, pattern, action, headers(questions)].find((value) => typeof value === 'string') ?? '')
   const value = path ?? directory
   const where = typeof value === 'string' ? clean(value) : ''
-  const line = typeof from === 'number' ? ` from ${from}` : ''
+  const start = from ?? offset
+  const line = typeof start === 'number' ? ` from ${start}` : ''
   const target = [what, where].filter(Boolean).join(' in ') || edited(edits)
   return `  · ${clean(name)}${target ? ` ${target}` : ''}${line}${refused ? ' (refused)' : ''}`
 }

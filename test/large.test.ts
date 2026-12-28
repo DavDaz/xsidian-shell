@@ -113,6 +113,8 @@ function setup({
       },
       create: async () => {},
       edit: async () => {},
+      replace: async () => {},
+      write: async () => {},
       diff: async () => (state.from ? 'THE WHOLE DIFF' : 'THE DIFF'),
       checkpoint: async (from) => {
         state.from = from

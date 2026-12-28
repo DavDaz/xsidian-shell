@@ -68,6 +68,8 @@ function setup({
       changes: async () => [...tree.keys()].sort(),
       create: async () => {},
       edit: async () => {},
+      replace: async () => {},
+      write: async () => {},
       diff: async (except: string[] = []) =>
         [...tree].filter(([file]) => !except.includes(file)).map(([file, text]) => `+++ ${file} ${text}\n`).join(''),
       checkpoint: async () => {},

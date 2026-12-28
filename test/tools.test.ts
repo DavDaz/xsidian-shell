@@ -82,6 +82,8 @@ function writer() {
       changes: async () => [],
       create: async (path: string, content: string) => void calls.push(`create ${path} ${content}`),
       edit: async (path: string, from: string, to: string) => void calls.push(`edit ${path} ${from}>${to}`),
+      replace: async () => {},
+      write: async () => {},
       diff: async () => '',
       checkpoint: async () => {},
     },

@@ -30,6 +30,8 @@ function setup(triages: unknown[], answer: (question: Question) => string | unde
         changes: async () => (worker.requests.length > 0 ? ['src/a.ts'] : tree.dirty),
         create: async () => {},
         edit: async () => {},
+        replace: async () => {},
+        write: async () => {},
         diff: async () => 'THE DIFF',
         checkpoint: async () => {},
       },

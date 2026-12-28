@@ -28,6 +28,8 @@ function setup({ reviews = [met] as unknown[], replies = [done] as unknown[], co
     worker: worker.runner,
     workspace: {
       changes: async () => (from ? ['odd/tasks/x.md', 'src/a.ts', 'src/b.ts'] : worker.requests.length > 0 && changed ? ['src/a.ts'] : []),
+      replace: async () => {},
+      write: async () => {},
       diff: async (except) => `DIFF without ${except?.join() ?? 'nothing'} after ${worker.requests.length} workers${'x'.repeat(padding)}END`,
       checkpoint: async (at) => {
         from = at

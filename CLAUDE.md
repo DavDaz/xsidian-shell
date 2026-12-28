@@ -83,10 +83,11 @@ The interfaces in `core/project.ts` are split by permission, and each has one ad
 | Interface | Adapter | Rule |
 |---|---|---|
 | `Project` | `git-project.ts` | Read only. Never shows ignored, excluded or sensitive files |
-| `Workspace` | `git-workspace.ts` | The only one that edits files for the worker. Checks every path first |
+| `Workspace` | `git-workspace.ts` | The only one that edits files for an agent. Checks every path first |
 | `Shell` | `shell.ts` | The only one that runs commands. `command-policy.ts` decides which run, which ask and which are blocked |
 | `History` | `git-history.ts` | The only one that branches and commits. Never pushes, deletes or rewrites |
 
+- The agent of the screen has its own tools (`adapters/strands/coding-tools/`) and reads through `adapters/open-files.ts`, not `Project`: any file, ignored or outside the project, but no secrets and nothing in `exclude`. It never writes there, and `bash` goes through `Shell`.
 - Run Git only through `runGit()`: no shell, with hooks and `core.fsmonitor` disabled. The one exception is `GitProject.open`, which finds the root with `rev-parse`.
 - Text from a model or a command goes through `clean`, `cleanLines` or `visible` before it is printed. A command shown to the person uses `visible`, which escapes hidden characters instead of removing them.
 - The configuration is a strict Zod object, so an unknown field is an error. A new field goes in `adapters/config.ts` and in the table of `README.md`.

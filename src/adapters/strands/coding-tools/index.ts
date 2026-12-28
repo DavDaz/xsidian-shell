@@ -1,0 +1,33 @@
+// The tools of the agent of the screen, with those of gentle-shell as the model: it reads any file but secrets, writes
+// inside the project and runs commands under the same policy as the rest of xsidian.
+import type { InvokableTool } from '@strands-agents/sdk'
+import type { Actions } from '../../../core/agent-runner.ts'
+import type { Shell, Workspace } from '../../../core/project.ts'
+import type { OpenFiles } from '../../open-files.ts'
+import { createAskTool, type Ask } from './ask.ts'
+import { createBashTool } from './bash.ts'
+import { createEditingTools } from './editing.ts'
+import { createReadingTools } from './reading.ts'
+import { createTodoList } from './todo.ts'
+
+export interface CodingDependencies {
+  files: OpenFiles
+  workspace: Workspace
+  shell: Shell
+  ask: Ask
+}
+
+/** A new set each time, with an empty task list. The writing tools and `bash` say in `actions` what they did. */
+export function createCodingTools({ files, workspace, shell, ask }: CodingDependencies, actions: Actions): InvokableTool<never, unknown>[] {
+  const [read, grep, find, ls] = createReadingTools(files)
+  return [
+    read!,
+    createBashTool(shell, actions),
+    ...createEditingTools(workspace, actions),
+    grep!,
+    find!,
+    ls!,
+    createTodoList().tool as InvokableTool<never, string>,
+    createAskTool(ask),
+  ]
+}

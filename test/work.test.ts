@@ -48,6 +48,8 @@ function setup({
       changes: async () => files,
       create: async () => {},
       edit: async () => {},
+      replace: async () => {},
+      write: async () => {},
       diff: async () => (files.length ? 'THE DIFF' : ''),
       checkpoint: async () => {},
     },
@@ -344,7 +346,7 @@ test('reports the tools each attempt used', async () => {
       onReview: () => {},
       project: fakeProject(['src/a.ts']),
       worker,
-      workspace: { changes: async () => ['src/a.ts'], create: async () => {}, edit: async () => {}, diff: async () => '', checkpoint: async () => {} },
+      workspace: { changes: async () => ['src/a.ts'], create: async () => {}, edit: async () => {}, replace: async () => {}, write: async () => {}, diff: async () => '', checkpoint: async () => {} },
       shell: { run: async () => passed },
       verify: [],
       maxTurns: 20,
@@ -426,7 +428,7 @@ test('tells apart the files that appeared while the checks ran', async () => {
       onReview: () => {},
       project: fakeProject(),
       worker: fake.runner,
-      workspace: { changes: async () => [...files], create: async () => {}, edit: async () => {}, diff: async () => '', checkpoint: async () => {} },
+      workspace: { changes: async () => [...files], create: async () => {}, edit: async () => {}, replace: async () => {}, write: async () => {}, diff: async () => '', checkpoint: async () => {} },
       shell: {
         run: async () => {
           files.push('coverage/all.json')
@@ -737,7 +739,7 @@ test('tells apart the files that appeared while formatting', async () => {
       onReview: () => {},
       project: fakeProject(),
       worker: fakeRunner(done).runner,
-      workspace: { changes: async () => [...files], create: async () => {}, edit: async () => {}, diff: async () => '', checkpoint: async () => {} },
+      workspace: { changes: async () => [...files], create: async () => {}, edit: async () => {}, replace: async () => {}, write: async () => {}, diff: async () => '', checkpoint: async () => {} },
       shell: {
         run: async (command) => {
           if (command.startsWith('fmt ')) files.push('.formatter-cache')

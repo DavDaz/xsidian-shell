@@ -198,13 +198,13 @@ export class GitProject implements Project {
 export async function runGit(
   root: string,
   args: string[],
-  { noMatchExitCode, keepHooksPath }: { noMatchExitCode?: number; keepHooksPath?: boolean } = {},
+  { noMatchExitCode, keepHooksPath, signal }: { noMatchExitCode?: number; keepHooksPath?: boolean; signal?: AbortSignal } = {},
 ): Promise<string> {
   try {
     // fsmonitor and hooks are repository settings that can run an arbitrary command.
     // `keepHooksPath` is only for asking where the hooks are, never for a command that runs them.
     const safe = ['-c', 'core.fsmonitor=false', ...(keepHooksPath ? [] : ['-c', 'core.hooksPath=/dev/null'])]
-    const { stdout } = await run('git', [...safe, ...args], { cwd: root, maxBuffer: MAX_GIT_OUTPUT })
+    const { stdout } = await run('git', [...safe, ...args], { cwd: root, maxBuffer: MAX_GIT_OUTPUT, signal })
     return stdout
   } catch (error) {
     const { code, stderr, stdout } = error as { code?: number | string; stderr?: string; stdout?: string }
