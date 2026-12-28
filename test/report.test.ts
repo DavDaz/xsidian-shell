@@ -530,6 +530,12 @@ test('says which tests of the review were added and which were only proposed, wi
   expect(report).not.toContain('SECRET CONTENT')
 })
 
+test('says which failed test only shows an advisory finding', () => {
+  const report = reviewedWith({ tests: [{ ...proposed('a.test.ts', false), advisory: true }] })
+
+  expect(report).toContain('- a.test.ts (failed, advisory): bun test a.test.ts')
+})
+
 test('says when the review could run nothing, and what changed outside it', () => {
   expect(reviewedWith({ unprobed: 'no space' })).toContain('Nothing was run, the change was only read: no space')
   expect(reviewedWith({ status: 'inconclusive', moved: ['a.ts', 'b.ts'] })).toContain('Changed while it was reviewed, so it is not approved: a.ts, b.ts')

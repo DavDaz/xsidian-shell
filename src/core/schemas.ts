@@ -168,6 +168,7 @@ export const Review = z.object({
         path: z.string().min(1).describe('The test file you wrote, from the project root'),
         command: z.string().min(1).describe('The command that runs only that file, from the project root'),
         requirements: z.array(z.string()).describe('The ids of the requirements it covers'),
+        failure: z.enum(['blocker', 'advisory']).optional().describe('When it fails: the severity of the finding it shows'),
       }),
     )
     .optional()

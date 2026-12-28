@@ -185,7 +185,7 @@ function probes({ tests = [], added = [], testsLeft = [] }: Verdict): string[] {
   return [
     ...(added.length > 0 ? [`Tests added by the review: ${added.map(clean).join(', ')}`] : []),
     ...(proposed.length > 0
-      ? ['Tests proposed, not added:', ...proposed.map(({ path, passed, command }) => `- ${clean(path)} (${passed ? 'passed' : 'failed'}): ${visible(command).replace(/\s+/g, ' ')}`)]
+      ? ['Tests proposed, not added:', ...proposed.map(({ path, passed, advisory, command }) => `- ${clean(path)} (${passed ? 'passed' : 'failed'}${advisory ? ', advisory' : ''}): ${visible(command).replace(/\s+/g, ' ')}`)]
       : []),
     ...(testsLeft.length > 0 ? [`Tests proposed that cannot be used: ${testsLeft.map(clean).join(', ')}`] : []),
   ]

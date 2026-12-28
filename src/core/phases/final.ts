@@ -2,7 +2,7 @@
 // requirement, with one correction of what blocks. It commits nothing and leaves the document alone.
 import { addTokens, type Tokens } from '../agent-runner.ts'
 import type { Check } from './checks.ts'
-import { blocks, reviewChange, type Verdict, type Verification, type VerifyInput } from './verify.ts'
+import { blocks, proving, reviewChange, type Verdict, type Verification, type VerifyInput } from './verify.ts'
 import { addTests, present, problems, provingTests, work, type Outcome, type ReviewRequest, type WorkDependencies } from './work.ts'
 
 /**
@@ -65,12 +65,13 @@ export async function reviewFeature(dependencies: WorkDependencies, { review, br
 
   if (first.status !== 'rejected') return tested(first, checks)
   if (!(await correct(first))) return end(first)
+  const proofs = proving(first.tests)
 
   const files = await Promise.all(input.files.map(async (file) => ((await project.exists(file)) ? file : undefined)))
   const { tokens, ...correction } = await work(
     dependencies,
-    `${brief}\n\nThe feature is already committed. It changed these files, which you may read:\n${files.filter(Boolean).join('\n')}\n\nA reviewer checked the whole feature and it cannot be accepted like this. Fix only these problems:\n${problems(first)}${provingTests(first.tests)}`,
-    { expected: first.findings.filter(blocks).map((finding) => finding.file), before: checks, proofs: first.tests },
+    `${brief}\n\nThe feature is already committed. It changed these files, which you may read:\n${files.filter(Boolean).join('\n')}\n\nA reviewer checked the whole feature and it cannot be accepted like this. Fix only these problems:\n${problems(first)}${provingTests(proofs)}`,
+    { expected: first.findings.filter(blocks).map((finding) => finding.file), before: checks, proofs },
   )
   spent.push(tokens)
   // The review stands unless there is a finished change to look at.
@@ -78,6 +79,6 @@ export async function reviewFeature(dependencies: WorkDependencies, { review, br
 
   const after = { ...input, checks: correction.checks, ...(await changed()) }
   const second = reviewed(await reviewChange(verifier, project, workspace, after, { from, first }))
-  const proven = await present(project, first.tests)
+  const proven = await present(project, proofs)
   return tested(proven.length > 0 ? { ...second, added: proven.map((test) => test.path) } : second, correction.checks, correction)
 }

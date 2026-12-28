@@ -617,7 +617,7 @@ Trial (2026-12-28, Ergo, about 1.50 USD in all; `~/Work/xsidian-compare/change-r
 - After the first change the planner is told to rewrite the task that covers a rewritten requirement, not to add one. The third change was made with that text; one run.
 - The tests the reviewer had added expected the old order after the third change, and the worker updated them.
 
-Found in the trial and not fixed, neither from this change:
+Found in the trial, neither from this change (both fixed since: see "The tests of a correction, and a reviewer's temporary folders"):
 
 - **A correction can be given tests that contradict each other.** The review of T4 blocked on one finding and wrote a test for it, and another for an advisory one that asked for the opposite of what the other tests expected. The correcting worker got both, could not pass them, and T4 ended unfinished (about 0.47 USD for that run). The change asked next settled it.
 - The reviewer is asked about each time it removes its own temporary folder (`rm -rf "$tmpdir"`), 4 times in the trial.
@@ -759,6 +759,15 @@ David renamed the project, the command and the GitHub repository from xsidian-cl
 - Nothing else is looked for under the old names: an old `.xsidian/` can be deleted, and packages are added again.
 - Kept on purpose: `XsidianError`, which only the code sees; what the sections above say; and the trial folders `~/Work/xsidian-compare*`.
 - The memory of Engram stays under the project name `xsidian-cli`, set in `.engram/config.json`.
+
+### The tests of a correction, and a reviewer's temporary folders (2026-12-28, branch `fix/reviewer-tests`)
+
+Both found in the trial of "Changing the plan of a large change".
+
+- **The correction got a test of an advisory finding,** which asked for the opposite of the tests of the project, so no code could pass both. gentle-shell starts no correction from an advisory. `Review.tests` now has `failure`, and `proving()` in `core/phases/verify.ts` keeps out of a correction the tests that failed in the copy and that the reviewer marks as advisory. The program sees the failure; what it shows is the model's word. The report lists them as `failed, advisory`. After an approval nothing changes: only tests that passed are added.
+- **The reviewer was asked about removing its own temporary folder.** `command-policy.ts` runs a recursive delete without asking when all it names is `$name`, whole, and the same line sets the name once, with `name=$(mktemp -d)`, in lower case. Only the shell of a review's copy allows it: the worker and the screen are asked as before.
+
+Limits: a blocker marked as advisory loses its test, though it is still corrected and checked again; two tests of blockers could still contradict each other, which has not been seen; a delete written another way still asks. Not tried with a real model.
 
 ## Pending: gaps against gentle-shell
 

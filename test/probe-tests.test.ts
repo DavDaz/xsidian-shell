@@ -231,3 +231,28 @@ test('a whole feature gets the tests of the check of its correction too', async 
   expect(result.tests?.status).toBe('verified')
   expect(result.verdict).toMatchObject({ status: 'approved', added: [probe.path, second.path] })
 })
+
+// A real run gave the correction a test of an advisory finding that asked for the opposite of the tests of the project.
+const legacy = { path: 'test/legacy.test.ts', command: 'bun test test/legacy.test.ts', requirements: ['R1'], failure: 'advisory' }
+const mixed = { ...refusal, tests: [probe, legacy] }
+
+test('the correction gets the tests of what blocks, not those of advisory findings', async () => {
+  const { run, briefs, ran } = setup({ turns: [change, fix], reviews: [mixed, fixed], inCopy: 1 })
+
+  const outcome = await run()
+
+  expect(briefs[1]).toContain(probe.path)
+  expect(briefs[1]).not.toContain(legacy.path)
+  expect(ran).toContain(probe.command)
+  expect(ran).not.toContain(legacy.command)
+  expect(outcome.review?.tests?.map((test) => test.path)).toEqual([probe.path, legacy.path])
+})
+
+test('nor does the correction of a whole feature', async () => {
+  // Already in the project, so only its mark can keep it out.
+  const { briefs, ran } = await final({ turns: [fix], reviews: [mixed, fixed], inCopy: 1, existing: [legacy.path] })
+
+  expect(briefs[0]).toContain(probe.path)
+  expect(briefs[0]).not.toContain(legacy.path)
+  expect(ran).not.toContain(legacy.command)
+})

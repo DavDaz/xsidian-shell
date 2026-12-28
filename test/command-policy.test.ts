@@ -216,3 +216,43 @@ describe('a program the project does not have', () => {
     expect(judged('npx cowsay && git push').action).toBe('block')
   })
 })
+
+// A reviewer in its copy is not asked about removing a folder it has just made with `mktemp -d`.
+describe('removing a temporary folder made in the same command', () => {
+  const own = (command: string) => judgeCommand(command, undefined, true).action
+
+  test.each([
+    // As a real review wrote them.
+    `cd /tmp/p/baseline && tmpdir=$(mktemp -d) && printf '%s\n' '[{"title":"First"}]' > "$tmpdir/notes.json" && NOTES_FILE="$tmpdir/notes.json" bun -e "import { loadNotes } from './src/store'; console.log(loadNotes())"; status=$?; rm -rf "$tmpdir"; exit $status`,
+    `cd /tmp/p/baseline\ndirectory=$(mktemp -d)\nNOTES_FILE="$directory/notes.json" bun src/cli.ts list >"$directory/out"\ncat "$directory/out"\nrm -rf "$directory"\nexit 0`,
+    'd="$(mktemp -d)"; rm -r -- "${d}"',
+    'a=$(mktemp -d /tmp/x.XXXX); b=$(mktemp -d); rm -rf $a "$b"',
+  ])('%p runs', (command) => {
+    expect(own(command)).toBe('run')
+    expect(action(command)).toBe('ask')
+  })
+
+  test.each([
+    'rm -rf "$d"',
+    'd=$(mktemp -d); rm -rf "$d/"',
+    'd=$(mktemp -d); rm -rf "$d"/*',
+    'd=$(mktemp -d); rm -rf "$d" dist',
+    'd=$(mktemp -d); rm -rf "$other"',
+    // After `--`, a word that starts with a dash is a file.
+    'd=$(mktemp -d); rm -rf -- -src "$d"',
+    'd=$(mktemp -d); d=src; rm -rf "$d"',
+    'd=$(mktemp -d); read d; rm -rf "$d"',
+    'd=$(mktemp -d); for d in src test; do rm -rf "$d"; done',
+    'd=$(mktemp -d); : "${d:=src}"; rm -rf "$d"',
+    'd=$(mktemp -d)/..; rm -rf "$d"',
+    'd=$(mktemp -d; echo src); rm -rf "$d"',
+    'd=$(echo src); rm -rf "$d"',
+    // A name the environment may already hold.
+    'false && RUSTUP_HOME=$(mktemp -d); rm -rf "$RUSTUP_HOME"',
+  ])('%p is still asked about', (command) => expect(own(command)).toBe('ask'))
+
+  test('the rest of the line is judged as always', () => {
+    expect(own('d=$(mktemp -d); rm -rf "$d" && rm -rf /')).toBe('block')
+    expect(own('d=$(mktemp -d); rm -rf "$d"; git push')).toBe('block')
+  })
+})

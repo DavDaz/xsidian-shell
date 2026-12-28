@@ -245,3 +245,13 @@ test('without asking about downloads, npx runs as before', async () => {
   expect(await shell.run('true || npx -y cowsay')).toMatchObject({ approved: true })
   expect(asked).toEqual([])
 })
+
+test('where it is allowed, removing a temporary folder the command made is not asked about', async () => {
+  const asked: string[] = []
+  const shell = createShell(tempDirectory(), async (command) => (asked.push(command), 'no'), { ownTemporaries: true })
+
+  const result = await shell.run('d=$(mktemp -d); touch "$d/a"; rm -rf "$d"; test ! -e "$d" && echo gone')
+
+  expect(result).toEqual({ approved: true, exitCode: 0, output: 'gone\n' })
+  expect(asked).toEqual([])
+})

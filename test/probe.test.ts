@@ -41,7 +41,8 @@ test('a fault the checks miss is caught by running it, and its test ends up in t
 
   const review = scripted([
     // Written and run in one call, as a real model does.
-    run(`cat > limit.test.sh <<'END'\n${TEST}END\n${probe.command}`),
+    // Refused if it were asked about, and then there would be no test.
+    run(`d=$(mktemp -d) && rm -rf "$d" && cat > limit.test.sh <<'END'\n${TEST}END\n${probe.command}`),
     run(`cat ${project.root}/limit.sh`),
     answer({ requirements: [{ id: 'R1', verdict: 'unmet', reason: 'ran: 3 is refused' }], findings: [], tests: [probe] }),
     answer({ requirements: [{ id: 'R1', verdict: 'met', reason: 'ran' }], findings: [] }),

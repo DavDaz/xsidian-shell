@@ -9,7 +9,7 @@ import { STOPPED } from '../stoppable.ts'
 import { NOT_STARTED, runChecks, type Check } from './checks.ts'
 import type { Exploration } from './explore.ts'
 import { findings, listAnswers, openDecisions, type Answer } from './triage.ts'
-import { blocks, differences, reviewChange, snapshot, type ProbeTest, type Verdict, type Verifier, type VerifyInput } from './verify.ts'
+import { blocks, differences, proving, reviewChange, snapshot, type ProbeTest, type Verdict, type Verifier, type VerifyInput } from './verify.ts'
 
 const MAX_ATTEMPTS = 3
 const MAX_PROPOSED_CHECKS = 3
@@ -250,7 +250,7 @@ export function provingTests(tests: ProbeTest[] = []): string {
 
 /** What the worker is asked after the review blocked its change. */
 function correction(brief: string, verdict: Verdict, files: string[]): string {
-  return `${brief}\n\nThese files are already changed and not committed. Read them:\n${files.join('\n')}\n\nA reviewer checked the change and it cannot be accepted like this. Fix only these problems:\n${problems(verdict)}${provingTests(verdict.tests)}`
+  return `${brief}\n\nThese files are already changed and not committed. Read them:\n${files.join('\n')}\n\nA reviewer checked the change and it cannot be accepted like this. Fix only these problems:\n${problems(verdict)}${provingTests(proving(verdict.tests))}`
 }
 
 /** The tests of a reviewer that are in the project. */
@@ -548,7 +548,7 @@ export async function work(
       if (corrected || !(await correct(verdict))) return finish('rejected')
       // Once, even when the checks used up the attempts.
       corrected = correction(brief, verdict, await visible(project, files))
-      proofs = verdict.tests ?? []
+      proofs = proving(verdict.tests)
       failure = undefined
       continue
     }

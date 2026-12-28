@@ -224,6 +224,8 @@ test('in a copy the reviewer may run commands, and is told where the project was
   expect(request?.instructions).toContain('straight into a test file')
   expect(request?.instructions).toContain('nothing outside this folder')
   expect(request?.instructions).toContain('sets no variables')
+  expect(request?.instructions).toContain('a file of its own')
+  expect(request?.instructions).toContain('Do not delete your temporary folders')
   expect(request?.prompt).toContain('/tmp/probe/baseline')
   expect(request?.instructions).toContain('temporary copy')
   expect(request?.instructions).not.toContain('You change nothing')
@@ -239,6 +241,19 @@ test('the program runs each test it proposes in the copy, and reads it from ther
   expect(fake.ran).toEqual([probe.command])
   expect(verdict.tests).toEqual([{ ...probe, content: 'TEST', passed: false }])
   expect(verdict.testsLeft).toBeUndefined()
+})
+
+test.each([
+  ['it failed and shows an advisory finding', 'advisory', 1, true],
+  ['it passed', 'advisory', 0, undefined],
+  ['it shows a blocker', 'blocker', 1, undefined],
+  ['the reviewer did not say', undefined, 1, undefined],
+])('a test is marked advisory only when it failed and shows one: %s', async (_, failure, exitCode, advisory) => {
+  const answer = { ...reply, tests: [{ ...probe, failure }] }
+
+  const { verdict } = await review(copying({ answer, exits: { [probe.command]: exitCode } }))
+
+  expect(verdict.tests?.[0]?.advisory).toBe(advisory as true | undefined)
 })
 
 /** A proposed command that would run, so only the program can refuse it. */

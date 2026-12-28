@@ -98,6 +98,8 @@ export function createShell(
     stopLeftovers = false,
     /** Asks before a command downloads a program the project does not have and runs it. */
     askDownloads = false,
+    /** Removing a temporary folder the command made is not asked about. */
+    ownTemporaries = false,
   } = {},
 ): Shell {
   /** What was approved for the whole run. It is kept in memory only. */
@@ -105,7 +107,7 @@ export function createShell(
 
   return {
     async run(command, { remember, live, signal } = {}) {
-      const judged = judgeCommand(command, askDownloads ? installedIn(root, command) : undefined)
+      const judged = judgeCommand(command, askDownloads ? installedIn(root, command) : undefined, ownTemporaries)
       const real = forbidden !== undefined && names(root, command, forbidden)
       const { action, reason } = real ? { action: 'block', reason: 'it names the real project: work only in this copy' } : judged
       if (action === 'block') {

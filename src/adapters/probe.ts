@@ -25,7 +25,14 @@ export async function openProbe(root: string, { from, loadExclusions, approve, o
   try {
     // The exclusions are those of the real project.
     const project = await GitProject.open(scratch.work, () => loadExclusions(root))
-    const shell = createShell(project.root, approve(project.root), { env: scratch.env, forbidden: root, stopLeftovers: true, onBlocked, onRun })
+    const shell = createShell(project.root, approve(project.root), {
+      env: scratch.env,
+      forbidden: root,
+      stopLeftovers: true,
+      ownTemporaries: true,
+      onBlocked,
+      onRun,
+    })
     const { folder, work, baseline, read, close } = scratch
     const run = async (command: string) => {
       const result = await shell.run(command, { remember: command })

@@ -133,7 +133,7 @@ The code decides, from the text of the whole line: what follows `&&`, `;` or `|`
 | Result | Commands |
 |---|---|
 | Blocked | A recursive delete of `/`, the home folder or what is in it, `.` or `..`; `chmod -R 777`; `chown -R`; a Git command that changes the repository (`add`, `commit`, `push`, `reset`, `checkout`, `stash`, `rebase`, creating or deleting a branch...); showing, copying, sending, writing or deleting a file that may hold secrets (`cat .env`, `curl -d @.env`) |
-| Asks | Any other recursive delete, `find -delete`; SQL that deletes data, given to `psql`, `mysql`, `mariadb` or `sqlite3`; `npm`, `pnpm`, `yarn` or `bun publish`; `git -c`, `fetch`, `config` and any Git command not known to only read |
+| Asks | Any other recursive delete (in a review's copy, [a temporary folder of its own](#the-copy-where-a-review-runs-things) is not asked about), `find -delete`; SQL that deletes data, given to `psql`, `mysql`, `mariadb` or `sqlite3`; `npm`, `pnpm`, `yarn` or `bun publish`; `git -c`, `fetch`, `config` and any Git command not known to only read |
 | Asks, with skills installed | A program that is downloaded and run: `npx` or `bunx` with `-y`, with a version or for a program the project does not have; the same with `npm exec` and `bun x`; `pnpm dlx`, `yarn dlx`, `pnpx`, `uvx`, `pipx run`, `npm create`; `curl` or `wget` piped into a shell or an interpreter |
 | Runs | Everything else, reading Git commands included |
 
@@ -200,12 +200,12 @@ A finding about a file that does not exist does not block. xsidian-shell offers 
 The reviewer proposes up to 5 test files, 20,000 characters in all. The program reads each file from the copy, not from the answer, and runs its command there; one that cannot run, or whose command sets a variable (it could choose which database the test empties), is left out.
 
 - **approved:** another worker adds the ones that passed, as new files, and the checks and those tests run again. Anything else changed meanwhile makes the review inconclusive. A test that fails in your project fails the change.
-- **rejected**, and you agree to the correction: the worker that corrects gets them all, and the ones it adds are run with the checks. If the check of the correction approves, the new ones it proposes and that passed are added as after an approval.
+- **rejected**, and you agree to the correction: the worker that corrects gets them, and the ones it adds are run with the checks. One that failed and that the reviewer marks as showing an advisory finding is left out and only listed, as `failed, advisory`: it may ask for what contradicts your tests. If the check of the correction approves, the new ones it proposes and that passed are added as after an approval.
 - Otherwise they are only listed, as the change may be dropped.
 
 ### The copy where a review runs things
 
-The program makes it, in a temporary folder, and removes it afterwards: `work` holds the change and `baseline` the commit before it. Files that may hold secrets are in neither. Installed dependencies (`node_modules`, `.venv`, `venv`, `vendor`) are linked, not copied. Its commands get a new `HOME` and temporary folder and none of your environment variables, so no AWS or database credentials; one that names your project is blocked, and what a command leaves running is stopped. The table in [Commands](#commands) applies: a delicate one asks you.
+The program makes it, in a temporary folder, and removes it afterwards: `work` holds the change and `baseline` the commit before it. Files that may hold secrets are in neither. Installed dependencies (`node_modules`, `.venv`, `venv`, `vendor`) are linked, not copied. Its commands get a new `HOME` and temporary folder and none of your environment variables, so no AWS or database credentials; one that names your project is blocked, and what a command leaves running is stopped. The table in [Commands](#commands) applies, so a delicate one asks you, except that the reviewer is not asked about removing a folder the same command made with `mktemp -d`.
 
 - **The copy is not a sandbox.** A script can leave it, and a write through a link to a dependency reaches the installed one.
 - Without your `.env` files, what needs them does not start. An editable Python install still points to your project. Submodules are empty.

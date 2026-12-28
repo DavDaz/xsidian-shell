@@ -260,9 +260,32 @@ interface Seen {
   words: string[]
   /** Whether the project has a program. Set when downloading one has to be asked about. */
   installed?: Installed
+  /** The variables that hold a temporary folder the line makes. Set when removing one is not asked about. */
+  temporary?: Set<string>
 }
 
 type Installed = (program: string) => boolean
+
+/** `name=$(mktemp -d)`, and nothing more in it or after it. Lower case: the environment holds none of these. */
+const MADE_TEMPORARY = /(?:^|[;\n]|&&)[ \t]*([a-z_][a-z0-9_]*)=("?)\$\(mktemp -d(?:[ \t]+[\w./-]+)*\)\2(?=[ \t]*(?:$|[;&|\n]))/g
+
+/** The variables that only ever hold a new temporary folder: the line names each once without `$`, to set it. An option such as `-d` is not the name. */
+function temporaryFolders(command: string): Set<string> {
+  const made = [...command.matchAll(MADE_TEMPORARY)].map((match) => match[1]!)
+  const once = (name: string) =>
+    [...command.matchAll(new RegExp(`(?<!\\$\\{|[-$])\\b${name}\\b`, 'g'))].length === 1 &&
+    // `${name:=x}` sets it too.
+    !new RegExp(`\\$\\{${name}(?!\\})`).test(command)
+  return new Set(made.filter(once))
+}
+
+/** Whether all a delete names is folders of those, each whole: with a part after it, an empty one would be `/`. */
+function onlyTemporary(args: string[], temporary: Set<string>): boolean {
+  const end = args.indexOf('--')
+  const options = end < 0 ? args : args.slice(0, end)
+  const targets = [...options.filter((arg) => !arg.startsWith('-')), ...(end < 0 ? [] : args.slice(end + 1))]
+  return targets.every((arg) => temporary.has(/^\$(?:\{(\w+)\}|(\w+))$/.exec(arg)?.slice(1).find(Boolean) ?? ''))
+}
 
 const DOWNLOADERS = new Set(['curl', 'wget'])
 const INTERPRETERS = new Set(['python', 'python3', 'node', 'ruby', 'perl'])
@@ -332,7 +355,8 @@ function judgeWords(words: string[], segment: Segment, depth: number, seen: Seen
   if (SHELLS.has(name)) return RUN
 
   if (name === 'rm' && args.some((arg) => /^-[^-]*[rR]/.test(arg) || arg === '--recursive')) {
-    return args.some((arg) => WIDE_TARGET.test(arg)) ? block('a recursive delete of the root, the home folder or the current folder') : ask('recursive delete')
+    if (args.some((arg) => WIDE_TARGET.test(arg))) return block('a recursive delete of the root, the home folder or the current folder')
+    return seen.temporary && onlyTemporary(args, seen.temporary) ? RUN : ask('recursive delete')
   }
 
   const recursive = args.some((arg) => /^-[^-]*R/.test(arg) || arg === '--recursive')
@@ -442,9 +466,12 @@ function walk(command: string, depth: number, seen: Seen): CommandVerdict {
   return strictest([...verdicts, ...nested.map((text) => walk(text, depth + 1, seen))])
 }
 
-/** `installed`: given, a program the project does not have is asked about before it is downloaded and run. */
-export function judgeCommand(command: string, installed?: Installed): CommandVerdict {
-  const seen: Seen = { names: new Set(), words: [], installed }
+/**
+ * `installed`: given, a program the project does not have is asked about before it is downloaded and run.
+ * `ownTemporaries`: removing a folder the same line made with `mktemp -d` is not asked about.
+ */
+export function judgeCommand(command: string, installed?: Installed, ownTemporaries = false): CommandVerdict {
+  const seen: Seen = { names: new Set(), words: [], installed, ...(ownTemporaries ? { temporary: temporaryFolders(command) } : {}) }
   const verdict = walk(command, 0, seen)
 
   // Loading an `.env` file shows nothing, so `.` and `source` may.

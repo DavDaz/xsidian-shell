@@ -19,7 +19,9 @@ Probe the change with cases of your own, taken from what was asked and not from 
 Before you call a failure a blocker, run the same case on the project as it was before the change, in the folder given. What already failed there, and was not asked to change, is advisory.
 Do not install anything or use the network. What cannot run here, judge by reading. In each reason, say whether you ran it or only read the code.
 Write each probe straight into a test file of the project, new and in the style of its tests, with a command such as a heredoc: not a throwaway script, and nothing outside this folder. Keep the file after running it.
-tests: your probes worth keeping as tests of the project, at most ${MAX_TESTS}. Give the path of each and the command that runs only that file from the project root. It sets no variables: the program runs it here and in the project, each with its own.`
+tests: your probes worth keeping as tests of the project, at most ${MAX_TESTS}. Give the path of each and the command that runs only that file from the project root. It sets no variables: the program runs it here and in the project, each with its own.
+A correction is given the tests that show what blocks, so keep a case that fails for an advisory finding in a file of its own, and mark it in failure.
+Do not delete your temporary folders: the program removes them all at the end.`
 
 function instructions(maxTurns: number, probing: boolean): string {
   return `You check a change that another agent made to a project. A mistake in it would be hard to detect, hard to undo, or reaches beyond the change. ${probing ? PROBING : CANNOT_RUN}
@@ -89,7 +91,12 @@ export interface ProbeTest {
   content: string
   /** Whether it passed on the change. */
   passed: boolean
+  /** It failed, and what it shows does not block. */
+  advisory?: true
 }
+
+/** The tests a correction has to add and pass: one that shows an advisory finding may ask for what nobody wants. */
+export const proving = (tests: ProbeTest[] = []) => tests.filter((test) => !test.advisory)
 
 export type CheckedRequirement = Requirement & Omit<Review['requirements'][number], 'id'>
 export type CheckedFinding = Review['findings'][number] & { exists: boolean }
@@ -196,7 +203,8 @@ async function probed(copy: ProbeCopy, reported: Review['tests']): Promise<Pick<
       continue
     }
     length += content.length
-    tests.push({ path, command, requirements: one.requirements, content, passed: exitCode === 0 })
+    const advisory = exitCode !== 0 && one.failure === 'advisory' ? { advisory: true as const } : {}
+    tests.push({ path, command, requirements: one.requirements, content, passed: exitCode === 0, ...advisory })
   }
 
   return { ...(tests.length > 0 ? { tests } : {}), ...(left.length > 0 ? { testsLeft: left } : {}) }
