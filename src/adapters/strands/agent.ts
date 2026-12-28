@@ -1,4 +1,5 @@
 // The only module that creates Bedrock models, and what gives the program its agents.
+import { BedrockRuntimeClient } from '@aws-sdk/client-bedrock-runtime'
 import { BedrockModel, configureLogging, type InvokableTool, type Model } from '@strands-agents/sdk'
 import type { z } from 'zod'
 import type { Access, Actions, AgentRequest, AgentResponse, AgentRunner, Conversation, ToolCall } from '../../core/agent-runner.ts'
@@ -94,6 +95,15 @@ export function bedrock({ model, region, profile, contextWindow }: ModelOptions)
   created.updateConfig({ contextWindowLimit: known ? Math.min(contextWindow ?? known, known) : (contextWindow ?? DEFAULT_WINDOW) })
   if (known) fitAnswers(created, known)
   return created
+}
+
+/** The region Strands uses when none is configured anywhere. */
+const DEFAULT_REGION = 'us-west-2'
+
+/** Where the requests of these models go, for another engine to send them to the same place. */
+export async function bedrockRegion({ region, profile }: ModelOptions): Promise<string> {
+  const client = new BedrockRuntimeClient({ ...(region ? { region } : {}), ...(profile ? { profile } : {}) })
+  return client.config.region().catch(() => DEFAULT_REGION)
 }
 
 /** Near the end of the window a full answer would not fit, and the call would be refused. */

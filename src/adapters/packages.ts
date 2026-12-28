@@ -59,8 +59,8 @@ export interface InstalledPackage {
   name: string
   version: string
   skills: Skill[]
-  /** It keeps code. */
-  extensions?: true
+  /** The folder of its code, when it keeps it. */
+  extensions?: string
 }
 
 export const packagesFolder = (home: string = homedir()) => join(home, DATA_FOLDER, 'packages')
@@ -382,7 +382,7 @@ export async function listPackages(home: string): Promise<{ packages: InstalledP
         name,
         version: index.version,
         skills: skills.sort((a, b) => a.name.localeCompare(b.name)),
-        ...(index.extensions ? { extensions: index.extensions } : {}),
+        ...(index.extensions ? { extensions: own } : {}),
       })
     } catch {
       broken.push(name)

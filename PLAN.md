@@ -741,10 +741,32 @@ Later: prompts as `/name` and `/skill:name` on the screen.
 David wants any package of pi.dev to work, such as `pi-claude-bridge`. Of the 98 most popular ones looked at, 73 declare extensions and 21 skills. Writing the API of Pi ourselves (some 40 events, sessions, models and screen) is not worth it.
 
 - Approved by David: Pi as a library (`@earendil-works/pi-coding-agent`), its session behind our `Conversation`, for the screen only and only when a package with extensions is installed. Our tools stay the ones the model has. The reviewer gets none of it.
-- Phases, each with approval: **1** install the code (done), **2** the engine, **3** commands and screen parts of the extensions.
+- Phases, each with approval: **1** install the code (done), **2** the engine (done), **3** commands and screen parts of the extensions.
 - Accepted with it: the code of an extension runs with all the permissions of the person, past our checks, as in Pi. So `add` asks, and no installation script runs.
-- **Spike (not in the repository), with 1.12.0 and Bun 1.5.0.** A compiled binary loads an extension from disk, its own tools win over an extension's of the same name, and `pi-claude-bridge` registers its models. It needs `--compile-autoload-package-json`, to be added with phase 2: without it the bridge loads and fails on first use. The binary grows about 13 MB, and the bridge takes 359 MB installed.
+- **Spike (not in the repository), with 1.12.0 and Bun 1.5.0.** A compiled binary loads an extension from disk, its own tools win over an extension's of the same name, and `pi-claude-bridge` registers its models. It needs `--compile-autoload-package-json`: without it the bridge loads and fails on first use. The binary grows about 13 MB, and the bridge takes 359 MB installed.
 - Phase 1 saves the whole package and lets Pi decide later which files are extensions, so its rules are not copied. Dependencies are installed by the binary itself (`BUN_BE_BUN=1`), without the settings and lockfiles a package may carry.
+
+#### The engine (phase 2)
+
+- `adapters/pi/conversation.ts` is the second `Conversation` (Adapter pattern): `core/chat.ts` did not change.
+- The model is given our tools, wrapped as they are, so the shell and the workspace decide as before. `customTools` win over an extension's tool of the same name.
+- The answer is a tool of its own, `xsidian_answer`, checked with Zod. Pi cannot force a tool choice on every provider, so the last 2 turns refuse the other tools, a model that ends without answering is asked up to 2 times, and it is stopped past its turns.
+- Our instructions take the place of the prompt of Pi, and what other extensions add to it stays. Nothing of the project (`.pi/`, context files) or of a Pi of the person is read: `PI_CODING_AGENT_DIR` is `~/.xsidian-shell/pi`.
+- Pi only takes Bedrock as set up with credentials in the environment or a file, so its provider falls back to the AWS credential chain (the role of a machine), with the profile of the configuration.
+- **Region:** left alone, Pi sends Bedrock requests to `us-east-1` even with another region in `~/.aws/config` or on the machine, which would move the code to another region without a word. It is given the region Strands would use (`bedrockRegion`).
+- **Compiled:** Pi imports its Bedrock module by a name a compiled program cannot follow (`Cannot find module bedrock-converse-stream.ts`). It is registered statically, as the executable of Pi does. No test from the source sees this, so `test/pi-binary.test.ts` compiles the engine and reaches a fake Bedrock.
+- Right after summarizing Pi does not know the size of the conversation, so it is estimated.
+- `pi-claude-bridge` 0.13.4 starts Claude Code with `tools: []` (read in its source), and runs the hooks of the person's Claude settings unless told not to.
+- `@earendil-works/pi-tui` went to 1.12.0, the one of Pi.
+
+#### Real trial (2026-12-28)
+
+The built binary through a pseudo-terminal, on a toy project: a question, a small change with its test, a blocked command and `/compact`.
+
+- **Ergo without extensions** and **Ergo on Pi** did the same work: the failing test first, the change, checks passed, diff and risk line. On Pi the prompt cache was used (26k of 28k tokens in the change). One run each: cost is not compared.
+- **Claude Sonnet through the bridge** did the same with only our tools, and `git stash` and `git reset --hard` were blocked. It wrote the files with `bash` instead of `edit`, in one command with the test run, so the line said `Test first: not shown`.
+- `/compact` worked on both, and the facts read before it were still known.
+- Not tried: other extensions, Esc and automatic summarizing on a real model.
 
 ### The risk of a message on the screen (2026-12-28, branch `fix/screen-risk`)
 
@@ -871,7 +893,7 @@ Then ask: `Resume the feature in odd/tasks/<feature>.md`. It spends tokens.
 
 ## Out of scope for now
 
-Saving a conversation, parallel writers, an HTML canvas for screens, a terminal UI beyond the simple screen, memory across sessions, MCP, the code of packages (extensions and themes), and AWS deployment.
+Saving a conversation, parallel writers, an HTML canvas for screens, a terminal UI beyond the simple screen, memory across sessions, MCP, the themes of packages, and AWS deployment.
 
 ## Technical decisions
 
@@ -902,6 +924,7 @@ src/
     phases/           one function per step: triage, explore, plan, work, verify, final
   adapters/           everything that touches the outside world
     strands/          agent.ts, session.ts, window.ts, tools.ts
+    pi/               the screen's conversation on Pi, when there are extensions: conversation.ts, tools.ts, ui.ts
       coding-tools/   the tools of the screen's agent
     open-files.ts     what that agent reads: everything but secrets
     edit-match.ts     how its edits find their text
@@ -914,7 +937,7 @@ src/
     scratch.ts        the temporary copy where a review runs things
     probe.ts          what a reviewer is given to work on that copy
     config.ts         reads and validates xsidian-shell.config.json
-    packages.ts       the only module that downloads Pi packages; keeps their skill documents
+    packages.ts       the only module that downloads Pi packages; keeps their skill documents, and their code when accepted
     skills.ts         reads a skill and writes the list an agent is given
     arguments.ts      reads the command line
     report.ts         formats the output

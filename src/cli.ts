@@ -9,7 +9,7 @@ import { GitWorkspace } from './adapters/git-workspace.ts'
 import { createOpenFiles } from './adapters/open-files.ts'
 import { installDependencies, installPackage, listPackages, removePackage, type Code } from './adapters/packages.ts'
 import { createMeter, estimateCost } from './adapters/pricing.ts'
-import { clean, cleanLines, formatBaseline, formatCall, formatChange, formatCodeWarning, formatCommit, formatContext, formatError, formatFinal, formatHeader, formatInstalled, formatLarge, formatOffered, formatPackages, formatReply, formatReport, formatStep, formatTask, formatTokens, outputTail, visible } from './adapters/report.ts'
+import { clean, cleanLines, formatBaseline, formatCall, formatChange, formatCodeWarning, formatCommit, formatContext, formatError, formatExtensions, formatFinal, formatHeader, formatInstalled, formatLarge, formatOffered, formatPackages, formatReply, formatReport, formatStep, formatTask, formatTokens, outputTail, visible } from './adapters/report.ts'
 import { openProbe } from './adapters/probe.ts'
 import { createStrandsConversation, createStrandsRunner, logWarningsTo } from './adapters/strands/agent.ts'
 import { createCodingTools } from './adapters/strands/coding-tools/index.ts'
@@ -25,6 +25,7 @@ import { createChat } from './core/chat.ts'
 import { commitSmall } from './core/commit.ts'
 import { runDoctor } from './core/doctor.ts'
 import { runFlow } from './core/flow.ts'
+import type { Actions, Conversation, ToolCall } from './core/agent-runner.ts'
 import type { Project, Shell } from './core/project.ts'
 import { resumeLarge, startLarge, type LargeResult } from './core/large.ts'
 import pkg from '../package.json'
@@ -73,7 +74,9 @@ add installs the skills of a Pi package (pi.dev/packages) for all your projects,
 ~/.xsidian-shell/packages: guides the agent of the screen, the planner and the
 worker read when one fits; a screen already open does not see them. When a package
 brings extensions, add asks before it saves its code and dependencies; no script of
-theirs is run to install them, and xsidian-shell does not run the extensions yet.
+theirs is run to install them. The screen runs the extensions, on the engine of Pi,
+with all your permissions; models.chat may then name a model that one of them adds,
+as claude-bridge/claude-opus-5-6.
 With skills installed, a command that would download a program and run it asks
 first.
 It sends data to your AWS account and spends its tokens.`
@@ -97,12 +100,15 @@ async function doctor({ print }: Front): Promise<boolean> {
 const isInteractive = () => Boolean(process.stdin.isTTY && process.stdout.isTTY)
 
 /** What the installed packages give an agent, said as it is read. */
-async function loadSkills(print: Front['print']) {
+async function loadPackages(print: Front['print']) {
   const { packages, broken } = await listPackages(homedir())
   const skills = offered(packages.flatMap((one) => one.skills)).offered
   if (skills.length > 0 || broken.length > 0) print(formatOffered(skills, broken))
-  return skills
+  const extensions = packages.flatMap(({ name, extensions }) => (extensions ? [{ name, folder: extensions }] : []))
+  return { skills, extensions }
 }
+
+type Packages = Awaited<ReturnType<typeof loadPackages>>
 
 const putBack = (command: string) => `\nPut back ${CONFIG_FILE}, which this command changed: ${visible(command)}`
 
@@ -111,7 +117,7 @@ async function openRun(flags: ModelFlags, { print, prompts, interactive }: Front
   const project = await openProject()
   const { config } = await loadConfig(project.root)
   const workspace = new GitWorkspace(project.root, loadExclusions)
-  const skills = known ?? (await loadSkills(print))
+  const skills = known ?? (await loadPackages(print)).skills
   const shell = createShell(project.root, createApprove(project.root, interactive, prompts), {
     askDownloads: skills.length > 0,
     onRun: (command) => print(`\nRunning: ${visible(command)}`),
@@ -262,36 +268,63 @@ async function packagesCommand(command: Extract<Command, { name: 'add' | 'packag
   else print(formatPackages(await listPackages(homedir())))
 }
 
-/** The agent that converses on the screen, with its tools. It lasts as long as the screen. */
-function openConversation(project: GitProject, config: Config, flags: ModelFlags, { print, prompts }: Screen, skills: Skill[]) {
+/**
+ * The agent that converses on the screen, with its tools. It lasts as long as the screen. It runs on Strands, or on Pi
+ * when a package with extensions is installed, as they are written for it.
+ */
+async function openConversation(project: GitProject, config: Config, flags: ModelFlags, front: Screen, { skills, extensions }: Packages) {
+  const { print, prompts } = front
   const options = resolveModel(config, flags, 'chat')
   const files = createOpenFiles(project.root, loadExclusions)
   const workspace = new GitWorkspace(project.root, loadExclusions)
   const shell = createShell(project.root, createApprove(project.root, true, prompts), {
     askDownloads: skills.length > 0,
     onBlocked: (command, reason) => print(`\nBlocked, not run (${reason}): ${visible(command)}`),
-    onRestored: (command) => print(putBack(command)),
   })
   const ask = createQuestions(prompts, (question, answer) => chat.answered(question, answer))
   let todo = createTodoList()
-  const conversation = createStrandsConversation(
-    options,
-    // Called again when the conversation is forgotten, so the list of tasks goes with it.
-    (actions) => {
-      todo = createTodoList((list) => print(`\nTasks:\n${cleanLines(list)}`))
-      return createCodingTools({ files, workspace, shell, ask, todo, skills }, actions)
-    },
-    undefined,
-    (call) => print(formatCall(call)),
-    skills,
-  )
+  // Called again when the conversation is forgotten, so the list of tasks goes with it.
+  const tools = (actions: Actions) => {
+    todo = createTodoList((list) => print(`\nTasks:\n${cleanLines(list)}`))
+    return createCodingTools({ files, workspace, shell, ask, todo, skills }, actions)
+  }
+  const onToolCall = (call: ToolCall) => print(formatCall(call))
+
+  let conversation: Conversation
+  let close = async () => {}
+  if (extensions.length === 0) conversation = createStrandsConversation(options, tools, undefined, onToolCall, skills)
+  else {
+    // Loaded only when there is an extension, as it is large.
+    const { createPiConversation } = await import('./adapters/pi/conversation.ts')
+    const pi = await createPiConversation({
+      ...options,
+      root: project.root,
+      home: homedir(),
+      extensions: extensions.map((one) => one.folder),
+      tools,
+      ui: front,
+      onToolCall,
+      skills,
+    })
+    print(formatExtensions(extensions.map((one) => one.name), pi.problems))
+    conversation = pi
+    close = () => pi.close()
+  }
   const chat = createChat({ conversation, project, workspace, history: new GitHistory(project.root), tasks: () => todo.open() })
 
-  return { chat, conversation, model: options.model, skills }
+  return { chat, conversation, model: options.model, skills, close }
+}
+
+/** Extensions write to the console, which would break the screen. Gives back what puts it as it was. */
+function consoleTo(print: Front['print']): () => void {
+  const real = { ...console }
+  const line = (...parts: unknown[]) => print(clean(parts.map(String).join(' ')))
+  Object.assign(console, { log: line, info: line, warn: line, error: line, debug: () => {} })
+  return () => void Object.assign(console, real)
 }
 
 /** One message of the conversation, checked with the configuration as it is now. */
-async function converse({ chat, conversation, skills }: ReturnType<typeof openConversation>, text: string, flags: ModelFlags, front: Screen) {
+async function converse({ chat, conversation, skills }: Awaited<ReturnType<typeof openConversation>>, text: string, flags: ModelFlags, front: Screen) {
   const { print } = front
   const { config, large, verifier, correct, newCommand, onBaseline, onStep, meter } = await openRun(flags, front, skills)
 
@@ -327,6 +360,8 @@ async function converse({ chat, conversation, skills }: ReturnType<typeof openCo
   print(formatContext(conversation.context()))
 }
 
+let leftRunning = false
+
 /** Stays open for one message after another. */
 async function screen(flags: ModelFlags) {
   // Before the screen opens: outside a repository, or with a broken configuration, there is nothing to do in it.
@@ -335,11 +370,17 @@ async function screen(flags: ModelFlags) {
   const phases = Object.keys(config.models) as (keyof Config['models'])[]
   const front = createScreen()
   logWarningsTo(front.print)
+  const restoreConsole = consoleTo(front.print)
+  let close = async () => {}
 
   try {
     front.print(formatHeader(pkg.version, project.root, homedir(), phases.map((phase) => resolveModel(config, flags, phase).model)))
     // Read once: a package added while the screen is open counts from the next time.
-    const open = openConversation(project, config, flags, front, await loadSkills(front.print))
+    const packages = await loadPackages(front.print)
+    // What an extension starts may keep the program from ending on its own.
+    leftRunning = packages.extensions.length > 0
+    const open = await openConversation(project, config, flags, front, packages)
+    close = open.close
     const { chat, conversation, model } = open
     const { print, prompts } = front
 
@@ -359,7 +400,9 @@ async function screen(flags: ModelFlags) {
       doctor: () => doctor(front),
     })
   } finally {
+    await close()
     await front.close()
+    restoreConsole()
   }
 }
 
@@ -397,7 +440,11 @@ async function main() {
   process.exitCode = 1
 }
 
-main().catch((error: unknown) => {
-  console.error(formatError(error))
-  process.exitCode = 1
-})
+main()
+  .catch((error: unknown) => {
+    console.error(formatError(error))
+    process.exitCode = 1
+  })
+  .finally(() => {
+    if (leftRunning) process.exit()
+  })

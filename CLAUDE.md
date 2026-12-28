@@ -68,7 +68,7 @@ These never justify complexity ahead of need: the over-engineering limit above d
 
 ### Agents
 
-Each step calls `AgentRunner.run()` (`core/agent-runner.ts`) with a fresh agent, an access level (`none`, `read`, `probe`, `write`), a turn limit and a reading budget. `adapters/strands/agent.ts` is the only implementation outside the tests; it also gives a `Conversation`, a runner that remembers until it is reset. Both are a session of `adapters/strands/session.ts`, whose window (`window.ts`) summarizes the older messages near the limit of the model. The session enforces what asking the model did not achieve: the last 2 turns are reserved for the answer, and a worker that has not tried to edit after `writeBy` turns loses its reading tools.
+Each step calls `AgentRunner.run()` (`core/agent-runner.ts`) with a fresh agent, an access level (`none`, `read`, `probe`, `write`), a turn limit and a reading budget. `adapters/strands/agent.ts` is the only implementation of `AgentRunner` outside the tests; it also gives a `Conversation`, a runner that remembers until it is reset. The other `Conversation` is `adapters/pi/conversation.ts`, used by the screen only when a package with extensions is installed: a session of Pi with our tools, loaded lazily. Both are a session of `adapters/strands/session.ts`, whose window (`window.ts`) summarizes the older messages near the limit of the model. The session enforces what asking the model did not achieve: the last 2 turns are reserved for the answer, and a worker that has not tried to edit after `writeBy` turns loses its reading tools.
 
 A failed run throws `AgentError`, which carries the tokens spent: catch it where the flow can go on, and still count them. `XsidianError` is for messages meant for the person.
 
@@ -94,7 +94,8 @@ The interfaces in `core/project.ts` are split by permission, and each has one ad
 - Run Git only through `runGit()`: no shell, with hooks and `core.fsmonitor` disabled. The one exception is `GitProject.open`, which finds the root with `rev-parse`.
 - Text from a model or a command goes through `clean`, `cleanLines` or `visible` before it is printed. A command shown to the person uses `visible`, which escapes hidden characters instead of removing them.
 - The configuration is a strict Zod object, so an unknown field is an error. A new field goes in `adapters/config.ts` and in the table of `README.md`.
-- The build flags keep the executable from loading the `.env` or `bunfig.toml` of the project where it runs. Keep them.
+- The build flags keep the executable from loading the `.env` or `bunfig.toml` of the project where it runs. Keep them. `--compile-autoload-package-json` is for the extensions, which cannot find their dependencies without it.
+- Extensions are third-party code with all the permissions of the person. Only the screen loads them, only from `~/.xsidian-shell/packages/`; no other agent does, the reviewer least of all.
 
 ## Tests
 

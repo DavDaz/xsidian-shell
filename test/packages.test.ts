@@ -250,7 +250,7 @@ test('keeps the whole package and its dependencies when its code is accepted', a
   expect(asked).toEqual(['demo 1.0.0'])
   expect(result).toEqual({ name: 'demo', version: '1.0.0', skills: [], unused: [], unsaved: 0, unread: [], extensions: true })
   expect(filesIn(installed(home, 'demo'))).toEqual(['README.md', 'node_modules/dep/index.js', 'package.json', 'src/index.ts', 'xsidian-shell.json'])
-  expect((await listPackages(home)).packages).toEqual([{ name: 'demo', version: '1.0.0', skills: [], extensions: true }])
+  expect((await listPackages(home)).packages).toEqual([{ name: 'demo', version: '1.0.0', skills: [], extensions: installed(home, 'demo') }])
 })
 
 test('leaves nothing of a package that is only code when it is not accepted', async () => {
@@ -295,7 +295,7 @@ test('keeps no file that would tell the installation what to do, nor an index of
   await installPackage(home, 'npm:demo', (await fakeRegistry(files)).fetch, codeAnswer(true).code)
 
   expect(filesIn(installed(home, 'demo'))).toEqual(['README.md', 'node_modules/dep/index.js', 'package.json', 'src/index.ts', 'xsidian-shell.json'])
-  expect((await listPackages(home)).packages[0]).toMatchObject({ skills: [], extensions: true })
+  expect((await listPackages(home)).packages[0]).toMatchObject({ skills: [], extensions: installed(home, 'demo') })
 })
 
 test('dependencies that cannot be installed leave what was there', async () => {

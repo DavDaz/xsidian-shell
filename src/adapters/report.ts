@@ -344,7 +344,7 @@ export function formatInstalled({ name, version, skills, unused, unsaved, unread
   return [
     `Installed ${clean(name)} ${clean(version)}`,
     skills.length > 0 && `Skills:  ${skills.map(clean).join(', ')}`,
-    extensions && 'Extensions: saved with their dependencies. xsidian-shell does not run them yet',
+    extensions && 'Extensions: saved with their dependencies. The screen loads them the next time you open it',
     unused.length > 0 && `Not used: ${unused.join(', ')}. xsidian-shell does not run the code of a package or use its prompts and themes yet`,
     unsaved > 0 && `Not saved: ${unsaved} files of the skills that are not documents. A skill that runs them will not work as written`,
     unread.length > 0 && `Not a skill xsidian-shell can read: ${unread.map(clean).join(', ')}`,
@@ -356,6 +356,11 @@ export function formatInstalled({ name, version, skills, unused, unsaved, unread
 /** Said before the code of a package is saved. */
 export function formatCodeWarning({ name, version }: { name: string; version: string }): string {
   return `${clean(name)} ${clean(version)} brings extensions: code that runs with all your permissions, past the checks of xsidian-shell. It is saved with its dependencies.`
+}
+
+/** Said as the screen opens with extensions, by the names of their packages. */
+export function formatExtensions(names: string[], problems: string[]): string {
+  return [`Extensions: ${names.map(clean).join(', ')}. Their code runs with all your permissions.`, ...problems.map((problem) => `Not loaded: ${clean(problem)}`)].join('\n')
 }
 
 /** Enough to tell what a skill is for. */
@@ -380,7 +385,7 @@ export function formatPackages({ packages, broken }: { packages: InstalledPackag
 
   const listed = packages.flatMap(({ name, version, skills, extensions }) => [
     `${clean(name)} ${clean(version)}`,
-    ...(extensions ? ['  extensions: code saved, not run yet'] : []),
+    ...(extensions ? ['  extensions: code the screen runs, with all your permissions'] : []),
     ...skills.map((skill) => `  ${clean(skill.name)}: ${purpose(skill)}`),
   ])
   return [...listed, ...unreadable].join('\n')
