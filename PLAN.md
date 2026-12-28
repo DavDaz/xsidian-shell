@@ -781,7 +781,22 @@ Found in the trial of the packages: on the screen, a change of who may delete, a
 | Plus "Judge the change of each message on its own…" | 3 of 5 (item 2) | 0 of 10 |
 
 - The added sentence said that an earlier change without risks says nothing of this one, and that being small, asked for or tested does not take away items 1, 2, 4 or 5. It had to reach 4 of 5 to stay, so it was removed. The high-risk list was not touched.
-- **Still open:** the screen misses the review of some permission changes. Not known: the cause, whether the earlier messages have to do with it, and whether triage does better on the same change. What could close it is an agent that names the risk from the diff: one more call for each change and a difference with gentle-shell, so David decides it.
+- **Still open:** the screen misses the review of some permission changes. Not known: the cause and whether the earlier messages have to do with it. An agent that names the risk from the diff could close it: one more call for each change and a difference with gentle-shell, so David decides it.
+
+#### The same case in gentle-shell (2026-12-28)
+
+Measured to know whether gentle-shell misses it too. It does. 10 conversations each with the four messages above (`commit this change` for `/commit` in gentle-shell), on Ergo, about 1.95 USD in all (1.65 gentle-shell, 0.30 ours), approved by David. gentle-shell 5.4.0 with Gentle AI 5.3.1, from a copy of its home with every agent on Ergo, thinking medium; xsidian-shell at 162c1bb, with no Pi package.
+
+| | Permission change reviewed | Additions marked |
+|---|---|---|
+| gentle-shell | 6 of 10 | 0 of 20 |
+| xsidian-shell | 2 of 10 | 0 of 20 |
+
+- **All four misses of gentle-shell gave the same reason:** the change was requested (`Risk: none — explicitly requested behavior change`). Item 3 of the list says a requested change does not count, and the agent seems to apply it to item 2, security. Our list has the same words. The sentence tried above already said that being asked for does not take away items 1, 2, 4 or 5, and changed nothing in 5 runs.
+- All six catches came from the agent naming item 2 itself. The program of gentle-shell (`gentle-ai review assess`) reads paths, not content: without a model, the same change was medium and not due in `src/notes.ts`, and high in `src/auth/permissions.ts` (`signal: auth`). We have nothing like it.
+- Ten runs do not show that gentle-shell does better (6 against 2). Ours was 6 of 10 before and 2 of 10 now; the instructions have changed since (the tests to write), and it may be chance.
+- Limits: one case and one model. The review gentle-shell offers on top of its verifier was declined, and its requests to delete temporary folders denied. Two of its runs stopped at such a request in the last message, after the verifier had been launched. One of ours was repeated after Bedrock throttled it.
+- Scripts and records: `~/Work/xsidian-compare-eval/risk-gentle/`.
 
 ### The name: xsidian-shell (2026-12-28, branch `feat/xsidian-shell`)
 
