@@ -921,6 +921,14 @@ Trial (2026-12-28, about 3 USD, approved by David; the built binary through a ps
 - A large change, three runs. With GLM-5 the reviewer rejected a task for having no commit, which the program makes after the review: the request asked that each part be committed, and it became a requirement. With a neutral request GLM-5 sent a tool input that is not JSON and the worker stopped; part of its text also came out in French. `resume --model` with Kimi K3.1 then did the four tasks and the final review (about 2.25 USD).
 - Not known: whether Ergo would do the same with the first request. Not tried: the saved choice on an account without permission to list.
 
+### Help and documents (2026-12-28, branch `feat/update-docs`)
+
+gentle-shell asks whoever writes a change to update the help text and the docs that describe a command, option or message it adds or changes; it added the rule after its own blind reviews found options added without either. xsidian-shell did not ask, so a change could leave `--help` and the README as they were.
+
+- The sentence of gentle-shell is in `UPDATE_DOCS` of `core/phases/work.ts`, given to the worker (small changes, tasks and corrections) and to the agent of the screen. Added to it: that this is part of the change, so it does not read against "do nothing else", and to search for the name and leave the rest, so a document is not rewritten.
+- The planner already asks each task to carry its documentation. The reviewer is not told, as in gentle-shell the rule is for the writer only, so a stale document blocks nothing.
+- Limits: the program cannot tell whether a document was missed. It costs a search and the reading of what it finds, within the same turns and reading budget. Not tried with a real model.
+
 ## Pending: gaps against gentle-shell
 
 Reviewed on 2026-12-26 and 2026-12-27 against gentle-shell 5.4.0, installed in `~/.local/lib/node_modules/gentle-pi/`. The aim is to follow its way of working; a difference needs a reason David agreed to. Done: which commands ask, test first, statuses (A), the risk list (B), the final review (C) and the probes (D).
@@ -929,7 +937,6 @@ Reviewed on 2026-12-26 and 2026-12-27 against gentle-shell 5.4.0, installed in `
 
 ### Smaller differences, not scheduled
 
-- gentle-shell also asks its writer to update the help and the docs that describe a command, option or message it changes.
 - The tests a reviewer leaves overlap: the trial of the comparison, a change of one line with one correction, ended with four test files that repeat each other. Seen, not looked into.
 
 ### Trials

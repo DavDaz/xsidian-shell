@@ -27,9 +27,13 @@ const MAX_DOCUMENT = 20_000
 /** Which cases the agent that writes a change tests, and the tidying after them: what gentle-shell asks of its writer. */
 export const TEST_CASES = `Write one test for each rule that was asked, with the cases the rule itself names: its examples, boundaries and errors. Each checks all that can be seen from outside, such as the exit code, the exact messages, and stored data left as it was after rejected input, and never internal storage. For each existing behavior the change touches, because it uses the code you change, add one test that it still works as before. Write it with the new ones when you can: it passes from the start. Add no other cases. Once the tests pass, make what you wrote clearer without changing what it does, only where it needs it, and run the same tests again. Leave code that is not part of the change alone.`
 
+/** The help and documents that go with a change, as gentle-shell asks of its writer. */
+export const UPDATE_DOCS = `When you add or change a command, an option or a message, update the help text and the documents of the project that describe it: that is part of the change. Search for its name to find them, and leave the rest of them as it is.`
+
 function instructions(maxTurns: number, formatted: boolean): string {
   return `You make one change to an existing project. Do exactly what was asked, in the style of the project, and nothing else.
 What the project notes ask of every change, such as a changelog entry, is part of the change.
+${UPDATE_DOCS}
 You can use the tools for ${toolTurns(maxTurns)} turns at most. Read what you need, then change it. Ask for several files or searches in the same turn, so turns are left to write.
 When you know what to change, make every edit in one call of edit_files, not one per turn. Tests written first are a call of their own.
 Test first: when the change alters behavior and the project has a way to test it, write only the tests, run only them with run_command, in one command, and see the new ones fail for the reason you expect, and then make the change. Give that command in red, exactly as you ran it, and after the change run that same command to see them pass. When a test does not apply, such as for documentation, configuration or a project with nothing to run one, say why in noRed.

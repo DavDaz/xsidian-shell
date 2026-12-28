@@ -930,6 +930,14 @@ test('the worker is asked which cases to test, and to tidy its code afterwards',
   expect(instructions).not.toContain('do not run it again')
 })
 
+test('the worker is asked to update the help and the documents of what it changes', async () => {
+  const { run, requests } = setup()
+
+  await run()
+
+  expect(requests[0]?.instructions).toContain('update the help text and the documents of the project that describe it')
+})
+
 test('a test run again after it passed, and after the code was tidied, was still seen to fail', async () => {
   const green = { ...red, exitCode: 0, edits: 2 }
   const tidied = { ...red, exitCode: 0, edits: 3 }
