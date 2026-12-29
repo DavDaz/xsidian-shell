@@ -47,6 +47,8 @@ export interface ChatDependencies {
   history: History
   /** The open task list of the agent, empty when there is none. */
   tasks(): string
+  /** What the agent is to know of the commands left running, empty when there is nothing. Each call may tell it once. */
+  jobs?(): string
 }
 
 /** What the person wants done with a task the agent finds large. */
@@ -128,7 +130,7 @@ function quoted(said: string[]): string {
   return `What the person wrote in this conversation, oldest first. The change to check answers the last message, which is R1: read it with the ones before it.\n${newest(said).map((one) => `- ${one}`).join('\n')}`
 }
 
-export function createChat({ conversation, project, workspace, history, tasks }: ChatDependencies) {
+export function createChat({ conversation, project, workspace, history, tasks, jobs = () => '' }: ChatDependencies) {
   let said: string[] = []
   /** The messages and answers that nothing was done about yet: what a plan would be made from. */
   let wanted: string[] = []
@@ -268,7 +270,7 @@ export function createChat({ conversation, project, workspace, history, tasks }:
           onReview: (tokens, turns, tools, ms) => onStep({ name: 'verify', tokens, turns: [turns], tools, ms }),
           signal,
         },
-        [prompt, open && `Your task list, as it stands:\n${open}`].filter(Boolean).join('\n\n'),
+        [prompt, open && `Your task list, as it stands:\n${open}`, jobs()].filter(Boolean).join('\n\n'),
         { author, before: checked },
       )
 

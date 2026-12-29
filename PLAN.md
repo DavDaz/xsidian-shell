@@ -1098,8 +1098,7 @@ David asked to see the context and the cost all the time, and what is loaded as 
 - A run without a known price takes the cost off for the rest of the session: a partial sum would read as the whole.
 - The notes are named with whether they were cut: the `CLAUDE.md` of this repository was over the limit by 19 characters and nothing said so.
 - **Known limits.** The context and the cost change when a run ends, not during it. The notes are read again with each message, and named only as the screen opens.
-- Tried without tokens on a real pseudo-terminal, with a scripted model: opening, `/doctor`, a run that failed (counted), yellow at 86% and `/new`. Not tried with Bedrock.
-- Next, each with its own approval: processes in the background with `/jobs`.
+- Tried without tokens on a real pseudo-terminal, with a scripted model: opening, `/doctor`, a run that failed (counted), yellow at 86% and `/new`. With Bedrock, see the next section.
 
 ### Tools as cards (2026-12-29)
 
@@ -1111,7 +1110,24 @@ David asked for the look of what runs to be that of gentle-shell. `rm` was only 
 - The purple frame is the same in every state, and the head of an expanded window has no mark: pi-tui clears the scrollback when a line above the screen changes.
 - A card has no timer, so nothing redraws it on its own.
 - **Known limits.** A collapsed failure cuts each of its 3 lines to one row. The steps inside a window of an agent are cut to one row, commands of `run_command` included, as before. A card that was left running above the screen clears the scrollback when it ends.
-- Tried without tokens on a real pseudo-terminal, with a scripted model that ran commands: running, ended well, failed and expanded, and the scrollback was not cleared before Ctrl+O. The purple windows were seen only in tests. Not tried with Bedrock.
+- Tried without tokens on a real pseudo-terminal, with a scripted model that ran commands: running, ended well, failed and expanded, and the scrollback was not cleared before Ctrl+O.
+- Trial with Bedrock (2026-12-29, Ergo, about 0.05 USD, a toy repository): a question and a change of a permission. The cards and the purple one of the reviewer showed as above, and the status line gave the sum of both messages.
+
+### Background commands (2026-12-29)
+
+David asked whether commands in the background could be seen. They could not: one left with `&` was forgotten. The agent of the screen can now leave a command running (`bash` with `background`, and a `jobs` tool), and the person sees them in `/jobs` and Alt+J.
+
+- Decided by David: the look of Gentle Shell. The view is the one of `/agents` (`tui/agents.ts`), with its title, texts and stop as parameters. Nothing of gentle-shell is ported.
+- **Only the agent of the screen.** `start` is apart from the `Shell` of core, so the worker, the reviewer and the checks cannot leave anything running. It judges and asks with the function `run` uses.
+- **A job is its process group.** It ends once nothing of the group runs or holds its output, so what sent its output elsewhere is still stopped with it. Stopping is `SIGTERM` and, two seconds later, `SIGKILL`. Once killed, the group is not waited for: where nothing takes note of the dead it would stay for ever.
+- **A second of grace.** A command that fails as it starts, as most mistakes do, is answered with the call, and the configuration is put back then.
+- **Nothing is left running.** The groups are killed as the program ends, and on `SIGINT`, `SIGTERM` and `SIGHUP`. Those are listened to only while a job runs, and the program is ended a tick later, so a command in course still puts the configuration back. A command in the foreground was left running when the terminal closed (`SIGHUP`): it is now killed too.
+- About the last 100,000 characters of the output are kept, in memory: a server may print for hours, so there is no file that grows.
+- A message tells the agent the jobs that run and those that ended since it was last told, as the open task list: without it the agent forgets them after `/new` or a summary.
+- Known limits. What a job changes later is not checked, and only a message that changed files says it still runs. A process that leaves its group (`setsid`) is not found. A job may dirty the tree during a large change. It can write the configuration after its grace. The news of a job that ended are lost if that message fails.
+- Tried without tokens: the real program on a pseudo-terminal, with a package model (`test/cli.test.ts`).
+- Trial with Bedrock (2026-12-29, Ergo, about 0.10 USD, a toy repository). Asked to leave a server running, the agent used `background` by itself, asked it with `curl` and read its output with `jobs`. `s` stopped it, Esc left another running and `/exit` took it. The planner, the worker and the reviewer of a large task were seen in their purple cards; it was stopped in its first task.
+- An independent check before the commit found that a job stopped in its first second was told as failed, and that a group already gone could be signalled again if its number was reused. Both fixed.
 
 ## Resume a document in gentle-shell
 
@@ -1168,6 +1184,7 @@ src/
     task-documents.ts reads and writes odd/tasks/
     command-policy.ts which commands run, ask or are blocked
     shell.ts          the only module that runs commands
+    jobs.ts           the commands left running in the background: state, output and stopping
     scratch.ts        the temporary copy where a review runs things
     probe.ts          what a reviewer is given to work on that copy
     config.ts         reads and validates xsidian-shell.config.json
@@ -1183,7 +1200,7 @@ src/
     pricing.ts        estimates the cost of a run
     task-store.ts     writes .xsidian-shell/
     terminal.ts       questions and approvals
-    tui/              the screen: screen.ts, prompts.ts, choice.ts, search.ts, session.ts, status.ts, card.ts
+    tui/              the screen: screen.ts, prompts.ts, choice.ts, search.ts, session.ts, status.ts, card.ts, agents.ts, jobs.ts
 test/
 ```
 

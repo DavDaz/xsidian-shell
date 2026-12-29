@@ -42,7 +42,7 @@ test.each([
 })
 
 // Nothing of this may spend tokens.
-test.each(['/', '/resum', '/exit now', '/agents now', '/resume a b'])('does not take %p as a command', (text) => {
+test.each(['/', '/resum', '/exit now', '/agents now', '/jobs now', '/resume a b'])('does not take %p as a command', (text) => {
   expect(parseInput(text)).toEqual({ name: 'unknown', input: text })
 })
 

@@ -5,7 +5,7 @@ import { Text, truncateToWidth, type Component } from '@earendil-works/pi-tui'
 import type { RunEnd, RunWatch, ToolCall } from '../../core/agent-runner.ts'
 import type { Phase } from '../config.ts'
 import { estimateCost } from '../pricing.ts'
-import { clean, cleanLines, formatCall } from '../report.ts'
+import { clean, cleanLines, formatCall, formatElapsed } from '../report.ts'
 import { card, inside } from './card.ts'
 import { markdown } from './markdown.ts'
 import { dim, green, magenta, red, yellow } from './paint.ts'
@@ -23,14 +23,9 @@ export const agentName = (phase: Phase) => NAMES[phase] ?? phase
 /** A model by its own name, without the region and the maker before it. */
 export const shortModel = (model: string) => clean(model).replace(/^.*\//, '').replace(/^([a-z-]+\.)+(?=[a-z])/, '')
 
-export function formatElapsed(ms: number): string {
-  const seconds = Math.floor(ms / 1000)
-  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m${String(seconds % 60).padStart(2, '0')}s`
-}
-
 type Look = 'running' | 'ok' | 'failed' | 'left'
 
-const GLYPHS: Record<Look, string> = { running: '·', ok: green('✓'), failed: red('✗'), left: dim('–') }
+export const GLYPHS: Record<Look, string> = { running: '·', ok: green('✓'), failed: red('✗'), left: dim('–') }
 
 const FRAMES: Record<Look, (text: string) => string> = { running: yellow, ok: green, failed: red, left: dim }
 
@@ -189,14 +184,14 @@ export function agentWindow({ phase, model, about }: AgentRun, { open, changed }
     ...(ended ? why(ended) : []),
   ]
 
-  const framed = (parts: Component[], width: number) => parts.flatMap((part) => part.render(inside(width)))
+  const renderInside = (parts: Component[], width: number) => parts.flatMap((part) => part.render(inside(width)))
 
   const row = (one: Step) => cut(() => `${GLYPHS[one.look]} ${one.what}`)
 
   /** Everything. Its head and frame never change, as a long one is above what the terminal can redraw in place. */
   function whole(width: number): string[] {
     const foot = ended && `${mark(ended)} ${summary(ended)}`
-    return card({ title: `Delegating ${title}`, rows: framed(everything(), width), foot, color: magenta }, width)
+    return card({ title: `Delegating ${title}`, rows: renderInside(everything(), width), foot, color: magenta }, width)
   }
 
   function closed(width: number): string[] {
@@ -207,7 +202,7 @@ export function agentWindow({ phase, model, about }: AgentRun, { open, changed }
 
     const hidden = steps.length - LAST
     const earlier = hidden > 0 ? [cut(() => dim(`… ${hidden} earlier step${hidden === 1 ? '' : 's'}`))] : []
-    const body = framed([...earlier, ...steps.slice(-LAST).map(row), ...(ended ? why(ended) : [])], width)
+    const body = renderInside([...earlier, ...steps.slice(-LAST).map(row), ...(ended ? why(ended) : [])], width)
     return card({ title: `${ended ? mark(ended) : '◐'} Delegating ${title}`, rows: body, color: magenta }, width)
   }
 

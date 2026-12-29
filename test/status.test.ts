@@ -62,3 +62,12 @@ test('counts every run as it ends, also one that failed, and still shows it', ()
   expect(counted).toEqual([[1_000_000, 'a'], [1_000_000, 'b']])
   expect(shown.map((end) => end.error)).toEqual([undefined, 'broke'])
 })
+
+test('says how many jobs run, before the model, and nothing when none does', () => {
+  const at = (jobs?: number) => plain(formatStatus({ context: { used: 0, window: 200_000 }, spent: { tokens: 0, cost: 0 }, model: ERGO, jobs }))
+
+  expect(at(1)).toEndWith('Spent 0 tokens, ~$0.000 · 1 job · ergo-1.0')
+  expect(at(2)).toEndWith('Spent 0 tokens, ~$0.000 · 2 jobs · ergo-1.0')
+  expect(at(0)).toEndWith('Spent 0 tokens, ~$0.000 · ergo-1.0')
+  expect(at()).toBe(at(0))
+})

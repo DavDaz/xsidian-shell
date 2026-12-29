@@ -20,15 +20,16 @@ import {
 } from '@earendil-works/pi-tui'
 import type { RunWatch } from '../../core/agent-runner.ts'
 import type { Phase } from '../config.ts'
-import { cleanLines } from '../report.ts'
+import { cleanLines, formatElapsed } from '../report.ts'
 import type { Front } from '../terminal.ts'
 import { createAgentsView, type AgentsView } from './agents.ts'
 import { createCompletion, type Completion } from './complete.ts'
 import { CoveringScreen } from './covering.ts'
+import type { ShownJobs } from './jobs.ts'
 import { markdown } from './markdown.ts'
 import { dim, paint } from './paint.ts'
 import { createPrompts, type Hold, type Open, type ScreenPrompts } from './prompts.ts'
-import { agentName, agentWindow, formatElapsed, speaking, type ShownRun } from './steps.ts'
+import { agentName, agentWindow, speaking, type ShownRun } from './steps.ts'
 
 export interface Screen extends Front {
   prompts: ScreenPrompts
@@ -46,6 +47,10 @@ export interface Screen extends Front {
   agents(): void
   /** Takes the runs out of that view. */
   forgetAgents(): void
+  /** What the view of the jobs lists, and how one is stopped. */
+  listJobs(from: ShownJobs): void
+  /** Opens that view. The person closes it. */
+  jobs(): void
   /** Gives the terminal back. */
   close(): Promise<void>
 }
@@ -61,6 +66,17 @@ const WORKING = 'Working… (Ctrl-C quits)'
 const STOPPABLE = 'Working… (Esc stops, Ctrl-C quits)'
 
 const same = (text: string) => text
+
+type Kind = 'agents' | 'jobs'
+
+/** What the view of each says of itself. */
+const VIEWS = {
+  agents: { title: 'Agents', noun: 'agent', none: 'No agent has worked yet. Planners, workers and reviewers are listed here, and the conversation is not.' },
+  jobs: { title: 'Jobs', noun: 'job', none: 'No background jobs. The commands the agent leaves running are listed here.' },
+}
+
+/** The key that opens each view, closes it, or switches to it from the other. */
+const VIEW_KEYS = [['alt+a', 'agents'], ['alt+j', 'jobs']] as const
 
 const THEME: EditorTheme = {
   borderColor: dim,
@@ -98,8 +114,9 @@ export function createScreen(
   let expanded = false
   /** What the view of the agents lists, oldest first. */
   let runs: ShownRun[] = []
-  /** That view, while it is open. It takes every key. */
-  let view: AgentsView | undefined
+  let jobs: ShownJobs = { runs: () => [], stop: async () => {} }
+  /** The view of one of the two, while it is open. It takes every key. */
+  let view: (AgentsView & { kind: Kind; clock: ReturnType<typeof setInterval> }) | undefined
   const seen = { open: () => expanded, changed: () => tui.requestRender() }
   editor.setAutocompleteProvider(createCompletion(() => commands()))
 
@@ -120,10 +137,18 @@ export function createScreen(
     tui.requestRender()
   }
 
-  function showAgents(on: boolean): void {
-    if (on === Boolean(view)) return
-    // A question that comes stays under it: a key meant for the view must not answer it.
-    view = on ? createAgentsView({ runs: () => runs, asked: () => layers.length > 0, close: () => showAgents(false) }) : undefined
+  function show(kind: Kind | undefined): void {
+    if (kind === view?.kind) return
+    clearInterval(view?.clock)
+    view = undefined
+    if (kind) {
+      const listed =
+        kind === 'agents' ? { runs: () => runs } : { runs: () => jobs.runs(), stop: (run: ShownRun) => void jobs.stop(run).then(() => tui.requestRender()) }
+      // A question that comes stays under it: a key meant for the view must not answer it.
+      const opened = createAgentsView({ ...VIEWS[kind], ...listed, asked: () => layers.length > 0, close: () => show(undefined) })
+      // Its times move also when nothing else does.
+      view = { ...opened, kind, clock: setInterval(() => tui.requestRender(), 1000) }
+    }
     tui.cover(view?.render)
   }
 
@@ -157,7 +182,7 @@ export function createScreen(
     // Said once Esc is pressed, and it stays until what runs ends.
     if (running?.signal.aborted) return
     if (!working) return spinner.setMessage(running ? STOPPABLE : WORKING)
-    const keys = `Ctrl+O expands, ${running ? 'Esc stops, ' : ''}Alt+A agents, Ctrl-C quits`
+    const keys = `Ctrl+O expands, ${running ? 'Esc stops, ' : ''}Alt+A agents, Alt+J jobs, Ctrl-C quits`
     spinner.setMessage(`${working.name} · ${formatElapsed(performance.now() - working.since)} (${keys})`)
   }
 
@@ -206,7 +231,7 @@ export function createScreen(
     if (stopped) return
     stopped = true
     idle()
-    showAgents(false)
+    show(undefined)
     // What is under the history, a spinner included, would stay in the terminal.
     layers.splice(0)
     base = 'idle'
@@ -220,8 +245,9 @@ export function createScreen(
   tui.addInputListener((data) => {
     // A key being let go is not a second press.
     if (isKeyRelease(data)) return undefined
-    if (matchesKey(data, 'alt+a')) {
-      showAgents(!view)
+    const asks = VIEW_KEYS.find(([key]) => matchesKey(data, key))?.[1]
+    if (asks) {
+      show(view?.kind === asks ? undefined : asks)
       return { consume: true }
     }
     if (view) {
@@ -294,8 +320,10 @@ export function createScreen(
         status()
       }
     },
-    agents: () => showAgents(true),
+    agents: () => show('agents'),
     forgetAgents: () => void (runs = []),
+    listJobs: (from) => void (jobs = from),
+    jobs: () => show('jobs'),
     complete: (from) => void (commands = from),
     status: (from) => {
       footer = { render: (width) => [truncateToWidth(from(), width, '…')], invalidate: () => {} }

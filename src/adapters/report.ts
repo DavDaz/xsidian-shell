@@ -11,6 +11,7 @@ import type { Check } from '../core/phases/checks.ts'
 import type { Outcome } from '../core/phases/work.ts'
 import { recommended, type Question, type Triage } from '../core/schemas.ts'
 import type { Task } from '../core/task-document.ts'
+import type { Job } from './jobs.ts'
 import type { Installation, InstalledPackage } from './packages.ts'
 import { catalog, offered, type Skill } from './skills.ts'
 
@@ -31,6 +32,9 @@ const unpainted = (text: string, keep: (sequence: string) => boolean) =>
     .map((part, index) => (index % 2 ? (keep(part) ? part : '') : part.replace(/\t/g, '  ').replace(/[^\P{Cc}\n]/gu, '')))
     .join('')
 
+/** Takes out of a text everything a terminal would obey, colors included. */
+export const unstyled = (text: string) => unpainted(text, () => false)
+
 /** Keeps the colors and links of a drawn text, and nothing else that a terminal would obey. */
 export const colorsOnly = (text: string) => unpainted(text, (sequence) => HARMLESS.test(sequence))
 
@@ -42,6 +46,31 @@ export function visible(command: string): string {
 /** Like `clean`, for text whose lines and indentation matter. */
 export function cleanLines(text: string): string {
   return text.replace(/\t/g, '  ').split(/\r?\n/).map((line) => line.replace(/\p{Cc}/gu, '')).join('\n')
+}
+
+export function formatElapsed(ms: number): string {
+  const seconds = Math.floor(ms / 1000)
+  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m${String(seconds % 60).padStart(2, '0')}s`
+}
+
+/** A command on one line, with every character of it in sight. */
+export const oneLine = (command: string) => visible(command).replace(/\s+/g, ' ')
+
+export function jobState({ end, elapsed }: Job): string {
+  const time = formatElapsed(elapsed())
+  if (!end) return `running for ${time}`
+  return end.stopped ? `stopped after ${time}` : `ended with exit code ${end.exitCode} after ${time}`
+}
+
+export const jobLine = (job: Job) => `#${job.id} ${jobState(job)}: ${oneLine(job.command)}`
+
+/** Said when a job ends by itself. */
+export const formatJobEnded = (job: Job) => `Job ${jobLine(job)}`
+
+/** Said under a message that changed files while jobs run. */
+function stillRunning(jobs: readonly Job[]): string {
+  const listed = jobs.map((job) => `#${job.id} ${oneLine(job.command)}`).join(', ')
+  return `Still running: ${listed}. What ${jobs.length > 1 ? 'they change' : 'it changes'} from now on is not checked.`
 }
 
 const price = (cost: number | undefined) => (cost === undefined ? '' : `, ~$${cost.toFixed(3)}`)
@@ -103,7 +132,7 @@ function headers(questions: unknown): string | undefined {
 
 /** What a tool was asked for, without the text it writes. */
 export function formatCall({ name, input, refused }: Pick<ToolCall, 'name' | 'input' | 'refused'>): string {
-  const { skill, path, directory, text, pattern, action, questions, command, from, offset, edits } = (input ?? {}) as Record<string, unknown>
+  const { skill, path, directory, text, pattern, action, questions, command, background, from, offset, edits } = (input ?? {}) as Record<string, unknown>
   // A command is shown in full, hidden characters included, as it may run without a question.
   const what =
     typeof command === 'string'
@@ -114,7 +143,8 @@ export function formatCall({ name, input, refused }: Pick<ToolCall, 'name' | 'in
   const start = from ?? offset
   const line = typeof start === 'number' ? ` from ${start}` : ''
   const target = [what, where].filter(Boolean).join(' in ') || edited(edits)
-  return `  · ${clean(name)}${target ? ` ${target}` : ''}${line}${refused ? ' (refused)' : ''}`
+  const later = background === true && typeof command === 'string' ? ' (in the background)' : ''
+  return `  · ${clean(name)}${target ? ` ${target}` : ''}${line}${later}${refused ? ' (refused)' : ''}`
 }
 
 const MAX_SUMMARY = 300
@@ -247,7 +277,7 @@ function worked(work: Outcome, decided: string[] = []): string[] {
 }
 
 /** How what the agent of the screen changed was checked. What it answered is shown apart, with its format. */
-export function formatReply(reply: Outcome & Partial<Pick<Triage, 'risks'>>): string {
+export function formatReply(reply: Outcome & Partial<Pick<Triage, 'risks'>>, running: readonly Job[] = []): string {
   const stopped = reply.error === 'Stopped.'
   if (reply.files.length === 0) return reply.error ? clean(reply.error) : ''
 
@@ -259,7 +289,8 @@ export function formatReply(reply: Outcome & Partial<Pick<Triage, 'risks'>>): st
   const committable = reply.status === 'verified' || reply.status === 'unverified'
   // As a change of the command line ends, so one that nothing reviewed is seen.
   const named = reply.risks ? [risk({ risks: reply.risks })] : []
-  return [...parts, ...named, ...(committable ? ['/commit commits it.'] : [])].join('\n\n')
+  const after = running.length > 0 ? [stillRunning(running)] : []
+  return [...parts, ...named, ...(committable ? ['/commit commits it.'] : []), ...after].join('\n\n')
 }
 
 export const thousands = (tokens: number) => `${Math.floor(tokens / 1000).toLocaleString('en-US')}k`

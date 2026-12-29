@@ -1,15 +1,24 @@
-import { expect, test } from 'bun:test'
+import { afterEach, expect, test } from 'bun:test'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import { createJobs, type Jobs } from '../src/adapters/jobs.ts'
 import { createShell, type Approval } from '../src/adapters/shell.ts'
 import { createBashTool } from '../src/adapters/strands/coding-tools/bash.ts'
 import type { Actions } from '../src/core/agent-runner.ts'
 import { tempDirectory } from './temp-repo.ts'
 
+let opened: Jobs[] = []
+afterEach(async () => {
+  for (const jobs of opened.splice(0)) await jobs.close()
+})
+
 function open(answer: Approval = 'once') {
   const root = tempDirectory()
   const actions: Actions = { edits: 0, commands: [] }
-  const tool = createBashTool(createShell(root, async () => answer), actions)
+  const shell = createShell(root, async () => answer)
+  const jobs = createJobs(shell)
+  opened.push(jobs)
+  const tool = createBashTool(shell, actions, jobs)
   const bash = async (input: object, cancelSignal?: AbortSignal) =>
     (await tool.invoke(input as never, cancelSignal ? ({ cancelSignal } as never) : undefined)) as string
   return { root, actions, bash }

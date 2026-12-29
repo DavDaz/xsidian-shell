@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { GitWorkspace } from '../src/adapters/git-workspace.ts'
+import { createJobs } from '../src/adapters/jobs.ts'
 import { createOpenFiles } from '../src/adapters/open-files.ts'
 import { formatCall } from '../src/adapters/report.ts'
 import type { Skill } from '../src/adapters/skills.ts'
@@ -27,7 +28,7 @@ function converse(calls: Call[], skills: Skill[] = []) {
   const shown: string[] = []
   const conversation = createStrandsConversation(
     { model: 'unused' },
-    (actions) => createCodingTools({ files, workspace, shell, ask: async () => undefined, todo: createTodoList(), skills }, actions),
+    (actions) => createCodingTools({ files, workspace, shell, jobs: createJobs(shell), ask: async () => undefined, todo: createTodoList(), skills }, actions),
     model,
     () => ({ text: () => {}, call: (call) => shown.push(formatCall(call)), result: () => {}, end: () => {} }),
   )
@@ -69,7 +70,7 @@ test('has the tools of gentle-shell, and forgets its list when it starts again',
 
   expect(model.results).toContain('No tasks.')
   const names = createCodingTools({ todo: createTodoList() } as never, { edits: 0, commands: [] }).map((tool) => tool.name)
-  expect(names).toEqual(['read', 'bash', 'edit', 'write', 'grep', 'find', 'ls', 'todo', 'ask_user_question'])
+  expect(names).toEqual(['read', 'bash', 'jobs', 'edit', 'write', 'grep', 'find', 'ls', 'todo', 'ask_user_question'])
 })
 
 test('stopping kills the command that runs, and the conversation goes on', async () => {

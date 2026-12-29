@@ -7,11 +7,12 @@ import { GitHistory } from './adapters/git-history.ts'
 import { GitProject } from './adapters/git-project.ts'
 import { GitWorkspace } from './adapters/git-workspace.ts'
 import { loadExtensions, modelOptions, modelsOf, type Loaded } from './adapters/extensions.ts'
+import { createJobs } from './adapters/jobs.ts'
 import { chooseModel, listModels } from './adapters/models.ts'
 import { createOpenFiles } from './adapters/open-files.ts'
 import { installDependencies, installPackage, listPackages, removePackage, type Code } from './adapters/packages.ts'
 import { createMeter, createSpending, estimateCost } from './adapters/pricing.ts'
-import { clean, cleanLines, formatBaseline, formatChange, formatCodeWarning, formatCommit, formatContext, formatError, formatExtensions, formatFinal, formatHeader, formatInstalled, formatNotes, formatLarge, formatOffered, formatPackages, formatReply, formatReport, formatStep, formatTask, formatTokens, outputTail, visible } from './adapters/report.ts'
+import { clean, cleanLines, formatBaseline, formatChange, formatCodeWarning, formatCommit, formatContext, formatError, formatExtensions, formatFinal, formatHeader, formatInstalled, formatJobEnded, formatNotes, formatLarge, formatOffered, formatPackages, formatReply, formatReport, formatStep, formatTask, formatTokens, outputTail, visible } from './adapters/report.ts'
 import { openProbe } from './adapters/probe.ts'
 import { createStrandsConversation, createStrandsRunner, logWarningsTo } from './adapters/strands/agent.ts'
 import type { Writer } from './adapters/strands/tools.ts'
@@ -23,6 +24,7 @@ import { offered, type Skill } from './adapters/skills.ts'
 import { TaskDocuments } from './adapters/task-documents.ts'
 import { saveFindings } from './adapters/task-store.ts'
 import { consoleFront, createApprove, createAsk, createBlocked, createConfirm, createCorrect, createLeftovers, createNewCommand, createNext, createOffer, createPlanOffer, createQuestions, createRetry, createReview, type Front } from './adapters/terminal.ts'
+import { shownJobs } from './adapters/tui/jobs.ts'
 import { createScreen, type Screen } from './adapters/tui/screen.ts'
 import { completions, runSession } from './adapters/tui/session.ts'
 import { countRuns, formatStatus } from './adapters/tui/status.ts'
@@ -329,11 +331,13 @@ function openConversation(project: GitProject, config: Config, flags: ModelFlags
     onBlocked: (command, reason) => print(`\nBlocked, not run (${reason}): ${visible(command)}`),
   })
   const ask = createQuestions(prompts, (question, answer) => chat.answered(question, answer))
+  // Outside the conversation: /new forgets it and not them.
+  const jobs = createJobs(shell, { onEnd: (job) => print(`\n${formatJobEnded(job)}`) })
   let todo = createTodoList()
   // Called again when the conversation is forgotten, so the list of tasks goes with it.
   const tools = (actions: Actions) => {
     todo = createTodoList((list) => print(`\nTasks:\n${cleanLines(list)}`))
-    return createCodingTools({ files, workspace, shell, ask, todo, skills }, actions)
+    return createCodingTools({ files, workspace, shell, jobs, ask, todo, skills }, actions)
   }
   // The model is looked up each time, as /model changes it.
   const watch = () => front.watch('chat', resolveModel(config, flags, 'chat').model)
@@ -349,9 +353,9 @@ function openConversation(project: GitProject, config: Config, flags: ModelFlags
     print(`\n${formatError(error)}\nUsing ${clean(resolveModel(config, flags, 'chat').model)}.`)
     conversation = start()
   }
-  const chat = createChat({ conversation, project, workspace, history: new GitHistory(project.root), tasks: () => todo.open() })
+  const chat = createChat({ conversation, project, workspace, history: new GitHistory(project.root), tasks: () => todo.open(), jobs: jobs.news })
 
-  return { chat, conversation, packages }
+  return { chat, conversation, jobs, packages }
 }
 
 type Open = ReturnType<typeof openConversation>
@@ -386,7 +390,7 @@ function consoleTo(print: Front['print']): () => void {
 }
 
 /** One message of the conversation, checked with the configuration as it is now. */
-async function converse({ chat, conversation, packages }: Open, text: string, flags: ModelFlags, front: Screen) {
+async function converse({ chat, conversation, jobs, packages }: Open, text: string, flags: ModelFlags, front: Screen) {
   const { print } = front
   const { config, large, verifier, correct, newCommand, onBaseline, onStep, meter } = await openRun(flags, front, packages)
 
@@ -419,7 +423,7 @@ async function converse({ chat, conversation, packages }: Open, text: string, fl
   else if (reply.left) print('\nLeft as it is. Nothing was changed.')
   else {
     if (reply.summary.trim()) front.say(reply.summary)
-    const checked = formatReply(reply)
+    const checked = formatReply(reply, jobs.running())
     if (checked) print(`\n${checked}`)
   }
   print(`\nTokens:   ${formatTokens(reply.tokens, meter.total())}`)
@@ -450,11 +454,17 @@ async function screen(flags: ModelFlags) {
     front.print(await projectNotes(project).then(formatNotes, formatError))
     said.forEach((text) => front.print(text))
     const open = openConversation(project, config, flags, front, packages)
-    const { chat, conversation } = open
-    close = () => conversation.close()
+    const { chat, conversation, jobs } = open
+    close = async () => {
+      await jobs.close()
+      await conversation.close()
+    }
     const { print, prompts } = front
     front.complete(completions)
-    front.status(() => formatStatus({ context: conversation.context(), spent: spending.total(), model: resolveModel(config, flags, 'chat').model }))
+    front.listJobs(shownJobs(jobs))
+    front.status(() =>
+      formatStatus({ context: conversation.context(), spent: spending.total(), model: resolveModel(config, flags, 'chat').model, jobs: jobs.running().length }),
+    )
 
     await runSession(front, {
       say: (text) => converse(open, text, flags, front),
@@ -475,6 +485,7 @@ async function screen(flags: ModelFlags) {
         front.forgetAgents()
       },
       agents: () => front.agents(),
+      jobs: () => front.jobs(),
       model: (query) => changeModel(query, open, config, flags, front),
       resume: (feature) => chat.large(() => front.interruptible((signal) => resume(feature, flags, front, signal, open.packages))),
       doctor: () => doctor(front),

@@ -79,10 +79,11 @@ To keep the cost down:
 | Command | What it does |
 |---|---|
 | `/help` | Shows the commands and keys |
-| `/new` | Forgets the conversation. The files it changed stay, and `/commit` still knows them |
+| `/new` | Forgets the conversation. The files it changed stay, and `/commit` still knows them. [Background commands](#background-commands) go on |
 | `/compact [focus]` | Summarizes the older messages now, so each later call sends less |
 | `/model [text]` | [Chooses the model](#choosing-the-model), from a list to search |
 | `/agents` | Shows the planners, workers and reviewers of this session, and [what each one did](#the-agents) |
+| `/jobs` | Shows the commands left running in the background, and [stops them](#background-commands) |
 | `/commit` | Commits what xsidian-shell changed |
 | `/doctor` | Checks Git, the configuration and the visible files; calls no model |
 | `/resume [feature]` | Continues a large change |
@@ -100,9 +101,9 @@ A slash lists the commands, and what you write narrows the list to the ones that
 Context ▰▰▱▱▱▱▱▱ 25% of 200k · Spent 45k tokens, ~$0.123 · ergo-1.0
 ```
 
-It says how much of the model's window the conversation takes, in yellow from 80%, and what every agent spent since the screen opened, with those that failed and `/compact`. Both change as a run ends, not during it. `/new` empties the context and not what was spent. When a run used a model without a known price only the tokens are shown.
+It says how much of the model's window the conversation takes, in yellow from 80%, and what every agent spent since the screen opened, with those that failed and `/compact`. Both change as a run ends, not during it. `/new` empties the context and not what was spent. When a run used a model without a known price only the tokens are shown. While commands run in the background it says how many, such as `1 job`.
 
-**What it shows while it works.** What the agent says between tools appears with its format, and each tool it uses has a card: a glyph for the tool (`$` for a command, `≡` read, `✎` edit, `+` write, `⌕` grep, `⌖` find, `☷` ls), what it was asked, and a mark with the color of the frame: `·` yellow while it runs, `✓` green once it ends well, `✗` red when it fails and `–` dim when it was left without a result. A card shows only the call, and one that failed also the last 3 lines of what the tool gave. A command in a card is always whole, going on over more rows when it is long. The planner, the worker and the reviewer have a purple card of their own that says who the work is delegated to (`Delegating worker`), with what they work on, their model and their last 3 steps. Once one ends well its card is one line, with the name in purple, its steps, tokens, cost and time; one that failed keeps why and its last steps, and one you stopped is marked `–`. **Ctrl+O** opens all of it, what ended included, with everything each tool gave, and closes it again. The terminal may jump to the end when you do. Expanding shows what the model was given, which may include private content of your files.
+**What it shows while it works.** What the agent says between tools appears with its format, and each tool it uses has a card: a glyph for the tool (`$` for a command, `≡` read, `✎` edit, `+` write, `⌕` grep, `⌖` find, `☷` ls), what it was asked, and a mark with the color of the frame: `·` yellow while it runs, `✓` green once it ends well, `✗` red when it fails and `–` dim when it was left without a result. A card shows only the call, and one that failed also the last 3 lines of what the tool gave. A command in a card is always whole, going on over more rows when it is long, and one left running says `(in the background)` after it. The planner, the worker and the reviewer have a purple card of their own that says who the work is delegated to (`Delegating worker`), with what they work on, their model and their last 3 steps. Once one ends well its card is one line, with the name in purple, its steps, tokens, cost and time; one that failed keeps why and its last steps, and one you stopped is marked `–`. **Ctrl+O** opens all of it, what ended included, with everything each tool gave, and closes it again. The terminal may jump to the end when you do. Expanding shows what the model was given, which may include private content of your files.
 
 <a id="the-agents"></a>**The agents.** `/agents`, or **Alt+A** at any time, also while one works, opens a view over the whole terminal: the runs of this session on the left, those at work first and then the newest, and on the right all that the one pointed at did, as it does it, with its model, steps and time, and its tokens and cost once it ends. The conversation is not listed, so a change that needed no plan and no review leaves the list empty.
 
@@ -112,7 +113,16 @@ It says how much of the model's window the conversation takes, in yellow from 80
 - A question that comes while it is open waits under it, and the last line says so.
 - `/new` empties the list, and nothing of it is saved.
 
-**What the agent can do.** It reads any file that may not hold secrets, ignored or outside the project included; edits and writes files of the project; runs commands under [the same rules](#commands) as the rest of xsidian-shell; keeps a task list; asks you questions, with options or your own answer; and reads the skills of your [packages](#packages-beta). It is given the same project notes as the other agents.
+<a id="background-commands"></a>**Background commands.** For a server, a watcher or anything else that does not end by itself, the agent can leave a command running and go on. It is a command like any other: the same [rules](#commands), question and block. xsidian-shell waits a second, so one that fails as it starts is answered at once, and after that the agent reads what it printed and stops it when it needs to. It has no time limit and no input. Only the end of what it prints is kept, in memory. The reviewer, the planner, the worker of a large change and the checks cannot leave one.
+
+`/jobs`, or **Alt+J** at any time, opens the same kind of view as `/agents` over them: those running first and then the newest, each with its state, and for the one pointed at its whole command and what it printed. `s` stops it, with everything it started (`SIGTERM`, and `SIGKILL` two seconds later). Alt+A and Alt+J switch from one view to the other.
+
+- When one ends by itself, the screen says so in one line, with its exit code and how long it ran.
+- Each of your messages tells the agent which ones run, and which ended since it was last told.
+- Esc stops the message and not them, and `/new` does not either. Leaving xsidian-shell stops all of them, by `/exit`, Ctrl-C, closing the terminal or an error.
+- **What one changes later is not checked.** A message that changed files while some run says so. It can also leave the tree with uncommitted changes in the middle of a large change, and write `xsidian-shell.config.json` after the second in which it is put back. A process that leaves its group, as a daemon does, is not found and goes on.
+
+**What the agent can do.** It reads any file that may not hold secrets, ignored or outside the project included; edits and writes files of the project; runs commands under [the same rules](#commands) as the rest of xsidian-shell, some of them [in the background](#background-commands); keeps a task list; asks you questions, with options or your own answer; and reads the skills of your [packages](#packages-beta). It is given the same project notes as the other agents.
 
 **A large task.** When the agent finds that a task could not be finished from your message and `git diff` alone (work for several sessions, a wait on something outside, parts you want delivered apart), it looks at the code, asks what only you can decide and, before changing anything, you are asked how to go on. Touching several parts is not enough.
 
@@ -130,8 +140,8 @@ After a plan, or `/resume`, the agent is told what was done and reads the files 
 - **Esc stops** the message, with its command, its checks or its review, and also a plan, a task or `/resume`: nothing more is committed, and `/resume` goes on with it. What was already changed stays in the tree.
 - Enter sends, Alt+Enter or Ctrl-J adds a line, and the up arrow brings back an earlier message. One word is a message too, unless it is the name of a command.
 - Esc cancels a question, which says no or stops. In a question with several answers, space marks and Enter sends.
-- Ctrl-C cancels a question, clears the message, or leaves when there is none. While xsidian-shell works it closes xsidian-shell and stops the command that runs.
-- What you type while it works is discarded, except Ctrl+O and Alt+A, so it cannot answer a question you have not seen.
+- Ctrl-C cancels a question, clears the message, or leaves when there is none. While xsidian-shell works it closes xsidian-shell and stops the command that runs, and those in the background.
+- What you type while it works is discarded, except Ctrl+O, Alt+A and Alt+J, so it cannot answer a question you have not seen.
 - Ctrl+O shows or hides what the agents did, also while one works or over a question, and keeps what you are writing.
 - After each answer you see its tokens and how much of the model's window the conversation takes. Near the end of the window the older messages are summarized. Nothing is saved when you leave.
 - Without a terminal, `xsidian-shell` shows the help.
@@ -362,7 +372,7 @@ A terminal option wins over this file, which wins over what was chosen with `/mo
 - Files that may hold secrets (`.env*`, private keys, `.npmrc`, credential files) are never listed, searched or read, even when tracked. The rule goes by file name: it does not detect a secret written inside a source file.
 - **The code the agents read is sent to Amazon Bedrock.** Do not use xsidian-shell on repositories where that is not allowed.
 - A change edits files without asking, only on a clean Git tree. It cannot write outside the project, through links, in `.git/`, or in files that are sensitive, excluded, ignored by Git or `xsidian-shell.config.json`.
-- **No command changes `xsidian-shell.config.json`.** When one that xsidian-shell runs (the agent's, a check or `format`) rewrites, removes or creates it, it is put back and said. An edit of yours made while a command runs is undone too. A program a command leaves running could still change it afterwards.
+- **No command changes `xsidian-shell.config.json`.** When one that xsidian-shell runs (the agent's, a check or `format`) rewrites, removes or creates it, it is put back and said. An edit of yours made while a command runs is undone too. A program a command leaves running, such as one in the [background](#background-commands), could still change it afterwards.
 - **The skills of your packages are text a model reads in every project**, and **the code of a package you accept runs with all your permissions** in every request, `resume` and screen. Only what you `add` is used, and no code is saved without your yes. See [Packages](#packages-beta).
 - **Most commands run without asking**, with your permissions, and can do anything you can, including reading your credentials or writing outside the project. Only what is listed in [Commands](#commands) asks or is blocked. The worker can edit the scripts and tests a check runs, and they run what was edited.
 - **The `verify` and `format` commands of a project run as soon as you ask for a change.** Do not use xsidian-shell on a repository you do not trust.

@@ -32,6 +32,7 @@ async function setup({
   corrects = false,
   another = async (): Promise<string | undefined> => undefined,
   tasks = (): string => '',
+  jobs = undefined as (() => string) | undefined,
   choice = 'leave' as PlanChoice,
   planning = async (): Promise<LargeResult> => planned(),
   resetting = (): void => {},
@@ -84,6 +85,7 @@ async function setup({
     workspace: new GitWorkspace(root, exclude),
     history: new GitHistory(root),
     tasks,
+    jobs,
   })
   const log = () => execFileSync('git', ['show', '--name-only', '--format=%s', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim()
   const offers: Offer[] = []
@@ -242,6 +244,19 @@ test('the open tasks go with each message', async () => {
   await say('go on')
 
   expect(requests[0]?.prompt).toContain('[pending] #1 write the docs')
+})
+
+test('the jobs go with each message, after the open tasks, and nothing is said when there are none', async () => {
+  let news = 'Background jobs:\n#1 running for 1s: npm run dev'
+  const { say, requests } = await setup({ turns: [talking], tasks: () => '[pending] #1 write the docs', jobs: () => news })
+
+  await say('go on')
+  news = ''
+  await say('and on')
+
+  expect(requests[0]?.prompt).toEndWith('[pending] #1 write the docs\n\nBackground jobs:\n#1 running for 1s: npm run dev')
+  expect(requests[1]?.prompt).not.toContain('Background jobs')
+  expect(requests[1]?.prompt).toEndWith('[pending] #1 write the docs')
 })
 
 test('commits what the agent changed, and nothing else', async () => {

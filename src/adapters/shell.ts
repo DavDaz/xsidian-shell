@@ -1,7 +1,9 @@
 // The only module that runs commands. What `command-policy.ts` finds delicate needs an approval, for it or for the run.
+// A command runs until it ends, or is started to be left running in the background.
 // No command changes the configuration of xsidian-shell: what one does to it is undone.
 import { spawn } from 'node:child_process'
 import { existsSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { constants } from 'node:os'
 import { homedir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import type { CommandResult, Live, Shell } from '../core/project.ts'
@@ -12,6 +14,10 @@ const TIMEOUT_MS = 5 * 60 * 1000
 const MAX_OUTPUT = 10_000
 /** How long a live command that ended is waited for, when what it left running keeps the output open and says nothing. */
 const LEFTOVER_QUIET_MS = 100
+/** How long a command started in the background is waited for: what fails as it starts, as most mistakes do, is answered with the call. */
+const GRACE_MS = 1000
+/** How often a background command is looked at once its shell ended and something of it may still run. */
+const GROUP_CHECK_MS = 100
 const CUT = '(cut: start not shown)\n'
 const PUT_BACK = `\n(${CONFIG_FILE} was changed by this command and was put back: a change cannot write it)`
 
@@ -19,6 +25,25 @@ export type Approval = 'no' | 'once' | 'run'
 
 /** `remembered`: whether an approval for the whole run can be offered. */
 export type Approve = (command: string, remembered: boolean) => Promise<Approval>
+
+export interface BackgroundProcess {
+  /** Its exit code, once all of its group ended. */
+  ended: Promise<number>
+  /** Once it ended or its grace passed, with the configuration as it was: its exit code when it had ended. */
+  settled: Promise<number | undefined>
+  /** Signals its whole group. */
+  kill(signal: 'SIGTERM' | 'SIGKILL'): void
+}
+
+type Refused = Extract<CommandResult, { approved: false }>
+
+/** `process` is left out when it was cancelled while the person was being asked. */
+export type Started = Refused | { approved: true; process?: BackgroundProcess }
+
+/** Commands left running. Apart from `Shell`, so only who is given this can leave one. */
+export interface Background {
+  start(command: string, options: { onOutput(text: string): void; signal?: AbortSignal }): Promise<Started>
+}
 
 /** What ends a word of a command, roughly: enough to find the paths in it. */
 const SEPARATORS = /[\s;|&<>()="'`]+/
@@ -128,8 +153,9 @@ export function createShell(
     askDownloads = false,
     /** Removing a temporary folder the command made is not asked about. */
     ownTemporaries = false,
+    graceMs = GRACE_MS,
   } = {},
-): Shell {
+): Shell & Background {
   /** What was approved for the whole run. It is kept in memory only. */
   const approved = new Set<string>()
   const config = join(root, CONFIG_FILE)
@@ -137,26 +163,71 @@ export function createShell(
   let running = 0
   let kept: ReturnType<typeof at> = {}
 
-  return {
-    async run(command, { remember, live, signal } = {}) {
-      const judged = judgeCommand(command, askDownloads ? installedIn(root, command) : undefined, ownTemporaries)
-      const real = forbidden !== undefined && names(root, command, forbidden)
-      const { action, reason } = real ? { action: 'block', reason: 'it names the real project: work only in this copy' } : judged
-      if (action === 'block') {
-        onBlocked(command, reason!)
-        return { approved: false, blocked: reason! }
-      }
+  /** What the policy and the person let run. Gives why not, when it may not. */
+  async function refusal(command: string, remember?: string): Promise<Refused | undefined> {
+    const judged = judgeCommand(command, askDownloads ? installedIn(root, command) : undefined, ownTemporaries)
+    const real = forbidden !== undefined && names(root, command, forbidden)
+    const { action, reason } = real ? { action: 'block', reason: 'it names the real project: work only in this copy' } : judged
+    if (action === 'block') {
+      onBlocked(command, reason!)
+      return { approved: false, blocked: reason! }
+    }
 
-      // Only the program gives `remember`: what the worker runs is already shown as its tool call.
-      if (action === 'run' || (remember !== undefined && approved.has(remember))) {
-        if (remember !== undefined) onRun(command)
-      } else {
-        const answer = await approve(command, remember !== undefined)
-        if (answer === 'no') return { approved: false }
-        if (answer === 'run' && remember !== undefined) approved.add(remember)
+    // Only the program gives `remember`: what the worker runs is already shown as its tool call.
+    if (action === 'run' || (remember !== undefined && approved.has(remember))) {
+      if (remember !== undefined) onRun(command)
+      return undefined
+    }
+    const answer = await approve(command, remember !== undefined)
+    if (answer === 'no') return { approved: false }
+    if (answer === 'run' && remember !== undefined) approved.add(remember)
+    return undefined
+  }
+
+  /** Keeps the configuration as it is while a command runs, and gives what puts it back. */
+  function hold(): () => boolean {
+    if (running++ === 0) kept = at(config)
+    return () => putBack(config, kept)
+  }
+
+  return {
+    async start(command, { onOutput, signal }) {
+      const refused = await refusal(command)
+      if (refused) return refused
+      if (signal?.aborted) return { approved: true }
+
+      const restore = hold()
+      const spawned = spawnBackground(root, command, env, onOutput)
+      // Should the program end while it starts.
+      const abandon = () => {
+        spawned.kill('SIGKILL')
+        restore()
       }
-      if (running++ === 0) kept = at(config)
-      const restore = () => putBack(config, kept)
+      process.once('exit', abandon)
+
+      const settle = async () => {
+        let timer: Timer | undefined
+        const late = new Promise<undefined>((done) => (timer = setTimeout(done, graceMs)))
+        const exitCode = await Promise.race([spawned.ended, late])
+        clearTimeout(timer)
+        process.off('exit', abandon)
+        try {
+          if (restore()) {
+            onOutput(PUT_BACK)
+            onRestored(command)
+          }
+        } finally {
+          running--
+        }
+        return exitCode
+      }
+      return { approved: true, process: { ...spawned, settled: settle() } }
+    },
+
+    async run(command, { remember, live, signal } = {}) {
+      const refused = await refusal(command, remember)
+      if (refused) return refused
+      const restore = hold()
       try {
         const options = { timeoutMs, maxOutput, env, stopLeftovers, live, signal: live?.signal ?? signal, onInterrupt: restore }
         const result = await execute(root, command, options)
@@ -168,6 +239,65 @@ export function createShell(
       } finally {
         running--
       }
+    },
+  }
+}
+
+/** Signals a process group, and says whether there was one. */
+function signalGroup(pid: number | undefined, signal: NodeJS.Signals | 0): boolean {
+  if (pid === undefined) return false
+  try {
+    process.kill(-pid, signal)
+    return true
+  } catch {
+    // The group is already gone.
+    return false
+  }
+}
+
+/** In a group of its own and with no time limit. It ends once nothing of its group runs or holds its output. */
+function spawnBackground(cwd: string, command: string, env: NodeJS.ProcessEnv | undefined, onOutput: (text: string) => void) {
+  // As `execute`: errors go to the same pipe, so both keep their order.
+  const child = spawn(Bun.which('bash') || '/bin/sh', ['-c', 'exec 2>&1; eval "$1"', 'sh', command], {
+    cwd,
+    env,
+    detached: true,
+    stdio: ['ignore', 'pipe', 'ignore'],
+  })
+  child.stdout.setEncoding('utf8').on('data', onOutput)
+  let killed = false
+  /** Its number may be of another group later, so it is not signalled again. */
+  let gone = false
+
+  const ended = new Promise<number>((resolve) => {
+    let exitCode: number | undefined
+    const end = () => gone && exitCode !== undefined && resolve(exitCode)
+    // What sent its output elsewhere is still part of it, and would be left behind.
+    const look = () => {
+      // Once killed it is not waited for: where nothing takes note of the dead, the group stays for ever.
+      if (!killed && signalGroup(child.pid, 0)) return void setTimeout(look, GROUP_CHECK_MS)
+      gone = true
+      end()
+    }
+    child.on('error', (error) => {
+      onOutput(error.message)
+      resolve(127)
+    })
+    child.on('exit', look)
+    child.on('close', (code) => {
+      exitCode = code ?? 1
+      end()
+    })
+  })
+
+  return {
+    ended,
+    kill(signal: 'SIGTERM' | 'SIGKILL') {
+      if (!gone) signalGroup(child.pid, signal)
+      if (signal !== 'SIGKILL') return
+      killed = true
+      // What left the group may hold the output open for ever.
+      setTimeout(() => child.stdout.destroy(), LEFTOVER_QUIET_MS)
     },
   }
 }
@@ -234,13 +364,13 @@ function execute(
         // The group is already gone.
       }
     }
-    // A detached group does not get the Ctrl-C of the terminal, so it is passed on.
+    // A detached group does not get the Ctrl-C of the terminal, nor that it closed, so it is passed on.
     const interrupted = (signal: NodeJS.Signals) => {
       kill()
       onInterrupt()
-      process.exit(signal === 'SIGINT' ? 130 : 143)
+      process.exit(128 + constants.signals[signal])
     }
-    process.once('SIGINT', interrupted).once('SIGTERM', interrupted)
+    process.once('SIGINT', interrupted).once('SIGTERM', interrupted).once('SIGHUP', interrupted)
     const stop = (why: 'timeout' | 'cancelled') => {
       stopped = why
       kill()
@@ -254,7 +384,7 @@ function execute(
       clearTimeout(timer)
       clearTimeout(quiet)
       signal?.removeEventListener('abort', cancel)
-      process.off('SIGINT', interrupted).off('SIGTERM', interrupted)
+      process.off('SIGINT', interrupted).off('SIGTERM', interrupted).off('SIGHUP', interrupted)
       resolve({ exitCode, output: `${cut ? CUT : ''}${output}${note}`, ...(stopped ? { stopped } : {}) })
     }
 

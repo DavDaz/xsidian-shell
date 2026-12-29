@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { colorsOnly, formatBaseline, formatCall, formatChange, formatCodeWarning, formatCommit, formatContext, formatError, formatExtensions, formatFinal, formatHeader, formatInstalled, formatNotes, formatLarge, formatOffered, formatPackages, formatReply, formatReport, formatSpent, formatStep, formatTask, formatTokens } from '../src/adapters/report.ts'
+import { colorsOnly, formatBaseline, formatCall, formatChange, formatCodeWarning, formatCommit, formatContext, formatError, formatExtensions, formatFinal, formatHeader, formatInstalled, formatJobEnded, formatNotes, formatLarge, formatOffered, formatPackages, formatReply, formatReport, formatSpent, formatStep, formatTask, formatTokens } from '../src/adapters/report.ts'
 import type { Skill } from '../src/adapters/skills.ts'
 import { AgentError, XsidianError } from '../src/core/errors.ts'
 import type { FlowResult } from '../src/core/flow.ts'
@@ -709,4 +709,33 @@ test('keeps the colors and links of an answer, and nothing else the terminal wou
 
   expect(colorsOnly(colored)).toBe(colored)
   expect(colorsOnly('a\x1b]52;c;aGk=\x07b\x1b[2J\x1b[?1049hc\x1bPq\x1b\\d\x1bce\rf\x1b')).toBe('abcdef')
+})
+
+test('a command left in the background says so on its card', () => {
+  const call = (input: object) => formatCall({ name: 'bash', input })
+
+  expect(call({ command: 'npm run dev', background: true })).toBe('  · bash npm run dev (in the background)')
+  expect(call({ command: 'npm run dev', background: false })).toBe('  · bash npm run dev')
+  expect(call({ command: 'npm run dev' })).toBe('  · bash npm run dev')
+  expect(formatCall({ name: 'read', input: { path: 'a.ts', background: true } })).toBe('  · read a.ts')
+})
+
+test('a message that changed files ends by naming the jobs that still run', () => {
+  const job = (id: number, command: string) => ({ id, command, end: undefined, elapsed: () => 0, output: () => ({ text: '', cut: false }) })
+  const reply = { status: 'unverified' as const, files: ['a.ts'], checks: [], summary: '' }
+
+  const one = formatReply(reply as never, [job(1, 'npm run dev')])
+  expect(one.split('\n').at(-1)).toBe('Still running: #1 npm run dev. What it changes from now on is not checked.')
+  expect(one).toStartWith(formatReply(reply as never))
+  expect(formatReply(reply as never, [job(1, 'npm run dev'), job(3, 'tsc\n-w\u001b')]).split('\n').at(-1)).toBe(
+    'Still running: #1 npm run dev, #3 tsc -w\\u{1b}. What they change from now on is not checked.',
+  )
+  expect(formatReply({ ...reply, files: [] } as never, [job(1, 'npm run dev')])).toBe('')
+})
+
+test('a job that ended is told on one line, with how long it ran', () => {
+  const job = { id: 1, command: 'npm run dev', end: { exitCode: 1, stopped: false }, elapsed: () => 182_400, output: () => ({ text: '', cut: false }) }
+
+  expect(formatJobEnded(job)).toBe('Job #1 ended with exit code 1 after 3m02s: npm run dev')
+  expect(formatJobEnded({ ...job, command: 'a\nb\u001b[2J' })).toBe('Job #1 ended with exit code 1 after 3m02s: a b\\u{1b}[2J')
 })

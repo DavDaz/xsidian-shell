@@ -1,8 +1,9 @@
 // The program itself, with a home of its own and no way to reach AWS.
-import { expect, test } from 'bun:test'
+import { afterEach, expect, test } from 'bun:test'
 import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { modelEntry, modelSource } from './package-source.ts'
+import { alive, gone, pidIn, until } from './processes.ts'
 import { tempDirectory, tempRepo, write } from './temp-repo.ts'
 import { triageData } from './triage-data.ts'
 
@@ -169,3 +170,134 @@ test('add without a terminal warns, saves no code and says why nothing was insta
   expect(code).toBe(1)
   expect(existsSync(join(home, '.xsidian-shell', 'packages', 'demo'))).toBe(false)
 })
+
+/**
+ * A model for the screen. Asked to serve, it leaves a command running in the background and then answers, or never
+ * does. Each turn says it read 40,000 tokens.
+ */
+const SERVING = `export default (xsidian) => {
+  class Serving extends xsidian.Model {
+    config = { modelId: 'serving' }
+    updateConfig(config) { Object.assign(this.config, config) }
+    getConfig() { return this.config }
+    async *stream(messages) {
+      const last = messages.at(-1).content
+      const asked = last.map((block) => block.text ?? '').join(' ')
+      const answered = last.some((block) => block.type === 'toolResultBlock')
+      if (answered && JSON.stringify(messages).includes('and hang')) await new Promise(() => {})
+      const serve = !answered && asked.includes('serve')
+      const name = serve ? 'bash' : 'strands_structured_output'
+      const input = serve ? { command: 'echo $$ > job.pid; sleep 60', background: true } : { done: true, summary: 'Answered.', checks: [], risks: [] }
+      yield { type: 'modelMessageStartEvent', role: 'assistant' }
+      yield { type: 'modelContentBlockStartEvent', start: { type: 'toolUseStart', name, toolUseId: 'call-' + messages.length } }
+      yield { type: 'modelContentBlockDeltaEvent', delta: { type: 'toolUseInputDelta', input: JSON.stringify(input) } }
+      yield { type: 'modelContentBlockStopEvent' }
+      yield { type: 'modelMessageStopEvent', stopReason: 'toolUse' }
+      yield { type: 'modelMetadataEvent', usage: { inputTokens: 40000, outputTokens: 10, totalTokens: 40010 } }
+    }
+  }
+  xsidian.provider({ id: 'demo', models: [${JSON.stringify(modelEntry('one'))}], create: () => new Serving() })
+}
+`
+
+let screens: ReturnType<typeof Bun.spawn>[] = []
+afterEach(() => {
+  for (const child of screens.splice(0)) child.kill('SIGKILL')
+})
+
+/** The program on a pseudo-terminal, as a person has it. */
+async function screen() {
+  const home = tempDirectory()
+  const folder = '.xsidian-shell/packages/demo'
+  write(home, `${folder}/index.js`, SERVING)
+  write(home, `${folder}/xsidian-shell.json`, JSON.stringify({ name: 'demo', version: '1.0.0', skills: [], extensions: ['index.js'] }))
+  const project = tempRepo({ 'a.ts': 'a\n' })
+  let written = ''
+  const decoder = new TextDecoder()
+  const child = Bun.spawn([process.execPath, CLI, '--model', 'demo/one'], {
+    cwd: project,
+    env: { ...environment(home), TERM: 'xterm-256color' },
+    terminal: { cols: 160, rows: 50, data: (_, data) => void (written += decoder.decode(data, { stream: true })) },
+    timeout: 30_000,
+  })
+  screens.push(child)
+  const plain = () => written.replace(/\x1b(\[[0-?]*[ -/]*[@-~]|[\]_][^\x07\x1b]*(\x07|\x1b\\))/g, '')
+  /** Waits for what is written from now on to say it. */
+  let from = 0
+  const sees = async (text: string) => {
+    await until(() => plain().indexOf(text, from) >= 0, 15_000)
+    from = plain().indexOf(text, from) + text.length
+  }
+  const press = async (keys: string) => {
+    child.terminal!.write(keys)
+    await Bun.sleep(50)
+  }
+  const send = async (message: string) => {
+    await press(message)
+    await press('\r')
+  }
+  await sees('of 100k · Spent 0 tokens')
+  /** The last line of an answer, after which the next message is read: what is typed before is discarded. */
+  const answered = () => sees('Context: 40k of 100k (40%)')
+  return { child, project, send, press, sees, answered }
+}
+
+test('on the screen a message adds to what was spent, /new empties the context only, and /exit leaves no job', async () => {
+  const { child, project, send, press, sees, answered } = await screen()
+  const EMPTY = '▱▱▱▱▱▱▱▱ 0% of 100k'
+
+  await send('hello there')
+  await answered()
+  await sees('40% of 100k · Spent 40k tokens · one')
+  await send('/new')
+  await sees('The conversation is forgotten.')
+  await sees(`${EMPTY} · Spent 40k tokens · one`)
+
+  await send('serve the app')
+  await sees('(in the background)')
+  await sees('Still running: #1 echo $$ > job.pid; sleep 60. What it changes from now on is not checked.')
+  await answered()
+  await sees('Spent 120k tokens · 1 job · one')
+  const pid = await pidIn(join(project, 'job.pid'))
+
+  await send('/new')
+  await sees(`${EMPTY} · Spent 120k tokens · 1 job · one`)
+  expect(alive(pid)).toBe(true)
+  await send('/jobs')
+  await sees('Jobs · 1 active · 0 finished')
+  await press('q')
+  await send('/exit')
+
+  expect(await child.exited).toBe(0)
+  await gone(pid)
+}, 30_000)
+
+test.each([
+  ['Ctrl-C while it works', async ({ press }: Awaited<ReturnType<typeof screen>>) => press('\x03'), 130],
+  ['SIGTERM', async ({ child }: Awaited<ReturnType<typeof screen>>) => void child.kill('SIGTERM'), 143],
+  ['SIGHUP', async ({ child }: Awaited<ReturnType<typeof screen>>) => void child.kill('SIGHUP'), 129],
+])('on the screen %s ends the program and leaves no job', async (_, leave, code) => {
+  const opened = await screen()
+  await opened.send('serve the app and hang')
+  const pid = await pidIn(join(opened.project, 'job.pid'))
+  await opened.sees('1 job')
+
+  await leave(opened)
+
+  expect(await opened.child.exited).toBe(code)
+  await gone(pid)
+}, 30_000)
+
+test('on the screen a job that ends by itself is told in one line', async () => {
+  const { child, project, send, sees, answered } = await screen()
+  await send('serve the app')
+  await answered()
+  const pid = await pidIn(join(project, 'job.pid'))
+
+  // The sleep of the job, which its shell may have become.
+  process.kill(-pid, 'SIGKILL')
+
+  await sees('Job #1 ended with exit code 1 after ')
+  await send('/exit')
+  expect(await child.exited).toBe(0)
+}, 30_000)

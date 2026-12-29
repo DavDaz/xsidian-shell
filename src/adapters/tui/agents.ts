@@ -1,5 +1,5 @@
 // The view of /agents: the runs of the agents of this session on the left and, on the right, all that the one pointed at
-// did. As the view of gentle-shell, with its keys.
+// did. As the view of gentle-shell, with its keys. /jobs is the same view over the commands left running.
 import { matchesKey, truncateToWidth, visibleWidth } from '@earendil-works/pi-tui'
 import { cyan, dim, yellow } from './paint.ts'
 import type { ShownRun } from './steps.ts'
@@ -12,8 +12,6 @@ const LIST_WIDTH = { min: 22, max: 34 }
 const CHROME = 3
 const SMALLEST = { width: 12, height: CHROME + 1 }
 
-const NONE = 'No agent has worked yet. Planners, workers and reviewers are listed here, and the conversation is not.'
-
 export interface AgentsView {
   /** The lines of a frame, which fill the terminal. */
   render(width: number, height: number): string[]
@@ -22,6 +20,13 @@ export interface AgentsView {
 }
 
 export interface AgentsViewOptions {
+  title: string
+  /** Said when there is nothing to list. */
+  none: string
+  /** What the keys call one of the list. */
+  noun: string
+  /** Stops the one pointed at, when what is listed can be stopped. */
+  stop?(run: ShownRun): void
   /** Oldest first. */
   runs(): readonly ShownRun[]
   /** Whether a question is under the view. */
@@ -37,7 +42,7 @@ function pad(line: string, width: number): string {
   return shown + ' '.repeat(Math.max(0, width - visibleWidth(shown)))
 }
 
-export function createAgentsView({ runs, asked, close }: AgentsViewOptions): AgentsView {
+export function createAgentsView({ title: listTitle, none, noun, stop, runs, asked, close }: AgentsViewOptions): AgentsView {
   let picked: ShownRun | undefined
   /** The run has the whole width. */
   let inside = false
@@ -94,8 +99,10 @@ export function createAgentsView({ runs, asked, close }: AgentsViewOptions): Age
 
   function keys(split: boolean): string {
     if (asked()) return yellow('A question is waiting. q closes this and shows it.')
-    if (inside) return dim('↑↓ scroll · f follow · Esc back · q close')
-    return dim(split ? '↑↓ agent · PgUp/PgDn scroll · f follow · Enter expand · q close' : '↑↓ agent · Enter open · q close')
+    const stops = stop ? 's stop · ' : ''
+    if (inside) return dim(`↑↓ scroll · ${stops}f follow · Esc back · q close`)
+    const move = `↑↓ ${noun} · ${stops}`
+    return dim(split ? `${move}PgUp/PgDn scroll · f follow · Enter expand · q close` : `${move}Enter open · q close`)
   }
 
   return {
@@ -108,12 +115,12 @@ export function createAgentsView({ runs, asked, close }: AgentsViewOptions): Age
       const rows = height - CHROME
       const split = !inside && width >= SPLIT
       const active = all.filter((one) => !one.ended()).length
-      const title = truncateToWidth(` Agents · ${active} active · ${all.length - active} finished `, width - 3, '…')
+      const title = truncateToWidth(` ${listTitle} · ${active} active · ${all.length - active} finished `, width - 3, '…')
 
       let body: (row: number) => string
       if (!run) {
         // Said whole, whatever the width.
-        const words = NONE.split(' ').reduce<string[]>((lines, word) => {
+        const words = none.split(' ').reduce<string[]>((lines, word) => {
           const joined = `${lines.at(-1) ?? ''} ${word}`.trim()
           return lines.length > 0 && joined.length <= inner ? [...lines.slice(0, -1), joined] : [...lines, word]
         }, [])
@@ -138,6 +145,10 @@ export function createAgentsView({ runs, asked, close }: AgentsViewOptions): Age
     },
     press(key) {
       if (any(key, 'q', 'ctrl+c')) close()
+      else if (stop && any(key, 's')) {
+        const run = current(listed())
+        if (run) stop(run)
+      }
       else if (any(key, 'escape')) inside ? (inside = false) : close()
       else if (key === 'F' || any(key, 'enter', 'tab', 'shift+f')) inside = !inside && runs().length > 0
       else if (any(key, 'f')) top = undefined
