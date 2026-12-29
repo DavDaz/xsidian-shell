@@ -46,6 +46,7 @@ ${LISTED}
 
 Enter sends, Alt+Enter adds a line and the up arrow brings back an earlier message.
 A slash lists the commands, and Tab completes the one pointed at.
+Ctrl+O shows everything the agents did, with what each tool gave, or only the last of it.
 Anything else is a message: it calls Bedrock and spends tokens. It is remembered until
 /new or leaving. A large task is offered as a plan in tasks before anything is changed.
 Esc stops it, or cancels a question. Ctrl-C clears the text, leaves when there

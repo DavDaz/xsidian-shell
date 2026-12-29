@@ -5,6 +5,8 @@ export interface Call {
   input: object
   /** Answers with this text and asks for no tool. */
   text?: string
+  /** Says this before asking for the tool. */
+  say?: string
   /** The answer is cut at the output limit, so its tool calls must not run. */
   cut?: boolean
   /** What the model says it was given, 100 by default. Strands measures the context from it. */
@@ -52,7 +54,7 @@ export class ScriptedModel extends Model {
       this.results.push(block.content.map((part) => (part.type === 'textBlock' ? part.text : '')).join(''))
     }
 
-    const { name, input, cut, text, inputTokens } = this.next(this)
+    const { name, input, cut, text, say, inputTokens } = this.next(this)
     if (text !== undefined) {
       yield* [
         { type: 'modelMessageStartEvent', role: 'assistant' },
@@ -67,6 +69,13 @@ export class ScriptedModel extends Model {
     const copies = name === 'strands_structured_output' ? 1 : this.copies
     const events = [
       { type: 'modelMessageStartEvent', role: 'assistant' },
+      ...(say === undefined
+        ? []
+        : [
+            { type: 'modelContentBlockStartEvent' },
+            { type: 'modelContentBlockDeltaEvent', delta: { type: 'textDelta', text: say } },
+            { type: 'modelContentBlockStopEvent' },
+          ]),
       ...Array.from({ length: copies }, (_, index) => [
         { type: 'modelContentBlockStartEvent', start: { type: 'toolUseStart', name, toolUseId: `call-${this.turns}-${index}` } },
         { type: 'modelContentBlockDeltaEvent', delta: { type: 'toolUseInputDelta', input: JSON.stringify(input) } },

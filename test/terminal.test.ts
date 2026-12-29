@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { createApprove, createAsk, createBlocked, createConfirm, createCorrect, createLeftovers, createNewCommand, createNext, createOffer, createPlanOffer, createQuestions, createRetry, createReview, type ApprovePrompts, type Prompts, type ReviewPrompts } from '../src/adapters/terminal.ts'
+import { consoleWatch, createApprove, createAsk, createBlocked, createConfirm, createCorrect, createLeftovers, createNewCommand, createNext, createOffer, createPlanOffer, createQuestions, createRetry, createReview, type ApprovePrompts, type Prompts, type ReviewPrompts } from '../src/adapters/terminal.ts'
 
 const cancelled = Symbol('cancelled')
 
@@ -536,4 +536,23 @@ test('with uncommitted changes it says why there is no plan', async () => {
 
 test('cancelling the offer leaves it', async () => {
   expect(await fakePlan(cancelled).offer('It takes days.', [])).toBe('leave')
+})
+
+test.each([
+  ['work', ['  · read_file a.ts', '  · read_skill tidy']],
+  ['verify', ['  · read_file a.ts', '  · read_skill tidy']],
+  ['plan', ['  · read_skill tidy']],
+  ['triage', []],
+  ['explore', []],
+] as const)('the console shows the calls of %s as it always has, and nothing else of the run', (phase, lines) => {
+  const printed: string[] = []
+  const watch = consoleWatch((line) => printed.push(line), phase)
+
+  watch.text('Looking.')
+  watch.call({ id: '1', name: 'read_file', input: { path: 'a.ts' } })
+  watch.result({ id: '1', ok: true, output: 'secret content' })
+  watch.call({ id: '2', name: 'read_skill', input: { skill: 'tidy' } })
+  watch.end({ tokens: { input: 1, output: 1, total: 2, cached: 0, cacheWrite: 0 }, turns: 1 })
+
+  expect(printed).toEqual([...lines])
 })

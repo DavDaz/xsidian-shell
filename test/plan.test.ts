@@ -104,3 +104,13 @@ test('a task done before is asked only for what is missing, and reviewed knowing
   expect(briefed('# Budgets\n')).not.toContain('missing')
   expect(reviewed('# Budgets\n')).not.toContain('not in the diff')
 })
+
+test('the planner says whether it plans or changes a plan', async () => {
+  const first = fakeRunner(reply)
+  const second = fakeRunner({ specs: [], tasks: [], drop: [] })
+
+  await plan(first.runner, 'BRIEF', 8)
+  await planChange(second.runner, 'BRIEF', 8)
+
+  expect([first.requests[0]?.about, second.requests[0]?.about]).toEqual(['planning', 'changing the plan'])
+})

@@ -1,11 +1,13 @@
 // Questions to the person at the terminal.
 import * as clack from '@clack/prompts'
+import type { RunWatch } from '../core/agent-runner.ts'
 import type { ChatRun, PlanChoice } from '../core/chat.ts'
 import type { Choice, CommitDependencies } from '../core/commit.ts'
 import type { BlockedChoice, Decision, LargeDependencies, Next } from '../core/large.ts'
 import type { Question } from '../core/schemas.ts'
+import type { Phase } from './config.ts'
 import type { Answer, Ask } from './strands/coding-tools/ask.ts'
-import { blockers, clean, cleanLines, outputTail, visible } from './report.ts'
+import { blockers, clean, cleanLines, formatCall, outputTail, visible } from './report.ts'
 import { outsidePaths, type Approval } from './shell.ts'
 
 export type Prompts = Pick<typeof clack, 'select' | 'text' | 'isCancel'>
@@ -19,11 +21,28 @@ export interface Front {
   prompts: Pick<typeof clack, 'select' | 'text' | 'confirm' | 'isCancel'>
   /** Whether the person can be asked. */
   interactive: boolean
+  /** Whether what each agent spent is shown with what it did, so no line of its own says it. */
+  windowed?: boolean
+  /** Shows what one run of an agent does, as it does it. `about`: what it works on. */
+  watch(phase: Phase, model: string, about?: string): RunWatch
+}
+
+/** On the plain terminal a run shows the tools it uses: all of them for who writes or reviews, its skills for the planner. */
+export function consoleWatch(print: Front['print'], phase: Phase): RunWatch {
+  return {
+    text: () => {},
+    call: (call) => {
+      if (phase === 'work' || phase === 'verify' || (phase === 'plan' && call.name === 'read_skill')) print(formatCall(call))
+    },
+    result: () => {},
+    end: () => {},
+  }
 }
 
 /** The plain terminal, where each question is asked on its own. */
 export function consoleFront(): Front {
-  return { print: (text) => console.log(text), prompts: clack, interactive: Boolean(process.stdin.isTTY && process.stdout.isTTY) }
+  const print = (text: string) => console.log(text)
+  return { print, prompts: clack, interactive: Boolean(process.stdin.isTTY && process.stdout.isTTY), watch: (phase) => consoleWatch(print, phase) }
 }
 
 /** Gives no answer, instead of waiting forever, when nobody can be asked. */

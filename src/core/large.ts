@@ -687,6 +687,7 @@ class Run {
         expected: task.files,
         review,
         before: leftovers ? undefined : commands.flatMap((command) => this.checked.get(command) ?? []),
+        about: `${task.id} ${task.title}`,
       },
     )
     for (const check of outcome.checks) this.checked.set(check.command, check)

@@ -20,6 +20,8 @@ export interface AgentRequest<T extends z.ZodType> {
   unread?: string[]
   /** Stops the run, and the tool that is running. It then fails. */
   signal?: AbortSignal
+  /** What it works on, to be shown with what it does. The model is not told. */
+  about?: string
 }
 
 export interface Tokens {
@@ -47,10 +49,39 @@ export function addTokens(...all: Tokens[]): Tokens {
 
 /** A tool the model asked for. */
 export interface ToolCall {
+  /** What its result is known by. */
+  id: string
   name: string
   input: unknown
   /** The code did not let it run. */
   refused?: boolean
+}
+
+/** What a tool gave back. */
+export interface ToolResult {
+  id: string
+  ok: boolean
+  output: string
+}
+
+/** How a run ended. */
+export interface RunEnd {
+  tokens: Tokens
+  turns: number
+  ms?: number
+  /** Why it failed. */
+  error?: string
+  /** The person stopped it. */
+  stopped?: boolean
+}
+
+/** What is told of one run as it goes on. */
+export interface RunWatch {
+  /** What the model said before asking for a tool. */
+  text(text: string): void
+  call(call: ToolCall): void
+  result(result: ToolResult): void
+  end(end: RunEnd): void
 }
 
 /** A command an agent ran, and how many edits it had made by then. */
@@ -93,7 +124,7 @@ const plain = (path: unknown) => (typeof path === 'string' ? path.replace(/^(\.\
  * is left. A failed attempt counts, so it can read again to fix it. The files in `unread` did not fit in the prompt, so
  * they can be read for `writeBy` turns more. Gives what judges each call of one run: why it is refused, or nothing.
  */
-export function writingRule({ writeBy, unread }: Pick<AgentRequest<z.ZodType>, 'writeBy' | 'unread'>): (turn: number, call: ToolCall) => string | undefined {
+export function writingRule({ writeBy, unread }: Pick<AgentRequest<z.ZodType>, 'writeBy' | 'unread'>): (turn: number, call: Pick<ToolCall, 'name' | 'input'>) => string | undefined {
   const pending = new Set(unread?.map(plain))
   let tried = false
   return (turn, { name, input }) => {

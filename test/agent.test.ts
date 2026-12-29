@@ -2,6 +2,7 @@ import { tool } from '@strands-agents/sdk'
 import { expect, test } from 'bun:test'
 import { z } from 'zod'
 import { createStrandsRunner, logWarningsTo, runAgent } from '../src/adapters/strands/agent.ts'
+import type { RunWatch } from '../src/core/agent-runner.ts'
 import { AgentError } from '../src/core/errors.ts'
 import { fakeProject } from './fake-project.ts'
 import { ScriptedModel } from './scripted-model.ts'
@@ -18,6 +19,8 @@ const addTool = (onUse: () => void) =>
     },
   })
 const report = { name: 'strands_structured_output', input: { done: true } }
+/** Keeps the calls it is told. */
+const watching = (calls: unknown[]): RunWatch => ({ text: () => {}, call: (call) => calls.push(call), result: () => {}, end: () => {} })
 
 function run(model: ScriptedModel, maxTurns: number, onUse = () => {}) {
   return runAgent(
@@ -112,7 +115,7 @@ test('tells each tool call as it happens, not the structured answer', async () =
   const read = { name: 'read_file', input: { path: 'a.ts' } }
   const model = new ScriptedModel((self) => (self.results.length > 0 ? report : read))
 
-  await createStrandsRunner({ model: 'unused' }, project, model, undefined, (call) => calls.push(call)).run({
+  await createStrandsRunner({ model: 'unused' }, project, model, undefined, () => watching(calls)).run({
     access: 'read',
     instructions: 'i',
     prompt: 'p',
@@ -120,7 +123,7 @@ test('tells each tool call as it happens, not the structured answer', async () =
     maxTurns: 5,
   })
 
-  expect(calls).toEqual([read])
+  expect(calls).toEqual([{ id: 'call-1-0', ...read }])
 })
 
 test('a failed run also says its turns and tool calls', async () => {
@@ -145,7 +148,7 @@ function gated(model: ScriptedModel, writeBy: number, calls: unknown[] = [], unr
     }),
   )
   const request = { model: 'unused', instructions: 'i', prompt: 'p', schema: z.object({ done: z.boolean() }), tools, maxTurns: 10, writeBy, unread }
-  return { ran, run: () => runAgent({ ...request, access: 'write', onToolCall: (call) => calls.push(call) }, model) }
+  return { ran, run: () => runAgent({ ...request, access: 'write', watch: watching(calls) }, model) }
 }
 
 const readIt = { name: 'read_file', input: {} }
@@ -160,7 +163,7 @@ test('refuses to read more once the time to write has passed without an edit', a
 
   expect(ran).toEqual(['read_file', 'read_file'])
   expect(model.results.at(-1)).toContain('make the change now')
-  expect(calls.at(-1)).toEqual({ ...readIt, refused: true })
+  expect(calls.at(-1)).toMatchObject({ ...readIt, refused: true })
 })
 
 test('an attempt to edit opens reading again, even if it fails', async () => {
@@ -184,7 +187,7 @@ test('a file that was not given can still be read once the time to write has pas
   await run()
 
   expect(ran).toEqual(['read_file', 'read_file'])
-  expect(calls.at(-1)).toEqual({ ...readPath('other.ts'), refused: true })
+  expect(calls.at(-1)).toMatchObject({ ...readPath('other.ts'), refused: true })
 })
 
 test('at twice the time to write nothing is left to read', async () => {

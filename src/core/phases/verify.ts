@@ -223,6 +223,7 @@ export async function verify(
   input: VerifyInput,
   maxTurns: number,
   copy?: ProbeCopy,
+  about = 'review',
 ): Promise<Verification> {
   const cut = input.diff.length > (input.maxDiff ?? MAX_DIFF)
   const marked = cut ? { cut } : {}
@@ -234,6 +235,7 @@ export async function verify(
       prompt: [brief(input), where].filter(Boolean).join('\n\n'),
       schema: Review,
       access: copy ? 'probe' : 'read',
+      about,
       maxTurns,
       readBudget: READ_BUDGET,
     })
@@ -277,6 +279,7 @@ export async function recheck(
     { ...input, asked, requirements: [...unmet, ...problems].map(({ id, text }) => ({ id, text })) },
     maxTurns,
     copy,
+    'second look',
   )
   const second = again.verdict
   const verdictOf = (id: string) => second.requirements.find((one) => one.id === id)!

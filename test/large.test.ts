@@ -1439,3 +1439,11 @@ test('the agents of each step are given the signal', async () => {
   const requests = [...planner.requests, ...worker.requests, ...verifier.requests]
   expect(requests.map((request) => request.signal === stop.signal)).toEqual(requests.map(() => true))
 })
+
+test('each task says which it is to whoever shows its work', async () => {
+  const { start, worker } = setup()
+
+  await start()
+
+  expect(worker.requests.map((request) => request.about)).toEqual(['T1 Add the table', 'T2 Add the screen'])
+})

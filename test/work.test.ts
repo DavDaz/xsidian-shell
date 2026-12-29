@@ -1067,3 +1067,13 @@ test('once stopped, the reviewer is not asked for a correction', async () => {
   expect(await run()).toMatchObject({ status: 'incomplete', error: 'Stopped.' })
   expect(corrections).toEqual([])
 })
+
+test('each attempt says which it is, and a correction that it is one', async () => {
+  const retried = setup({ results: [failed, passed] })
+  await retried.run()
+  expect(retried.requests.map((request) => request.about)).toEqual([undefined, 'attempt 2'])
+
+  const corrected = setup({ review: true, reviews: [refusal, fixed] })
+  await corrected.run()
+  expect(corrected.requests.map((request) => request.about)).toEqual([undefined, 'correction'])
+})

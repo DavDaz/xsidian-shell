@@ -18,12 +18,15 @@ import {
   type EditorTheme,
   type Terminal,
 } from '@earendil-works/pi-tui'
+import type { RunWatch } from '../../core/agent-runner.ts'
+import type { Phase } from '../config.ts'
 import { cleanLines } from '../report.ts'
 import type { Front } from '../terminal.ts'
 import { createCompletion, type Completion } from './complete.ts'
 import { markdown } from './markdown.ts'
 import { dim, paint } from './paint.ts'
 import { createPrompts, type Hold, type Open, type ScreenPrompts } from './prompts.ts'
+import { agentName, agentWindow, formatElapsed, speaking } from './steps.ts'
 
 export interface Screen extends Front {
   prompts: ScreenPrompts
@@ -81,6 +84,9 @@ export function createScreen(
   /** What Esc stops, when what runs can be stopped. */
   let running: AbortController | undefined
   let commands: () => Completion[] = () => []
+  /** Ctrl+O: everything an agent did is shown, or only the last of it. */
+  let expanded = false
+  const seen = { open: () => expanded, changed: () => tui.requestRender() }
   editor.setAutocompleteProvider(createCompletion(() => commands()))
 
   /** Started only when it was not, so what changes around it does not hold it still. */
@@ -123,6 +129,43 @@ export function createScreen(
     tui.requestRender()
   }
 
+  /** What the spinner says: who works and for how long, when it is an agent with a window. */
+  let working: { name: string; since: number; clock: ReturnType<typeof setInterval> } | undefined
+
+  function status(): void {
+    // Said once Esc is pressed, and it stays until what runs ends.
+    if (running?.signal.aborted) return
+    if (!working) return spinner.setMessage(running ? STOPPABLE : WORKING)
+    const keys = `Ctrl+O expands, ${running ? 'Esc stops, ' : ''}Ctrl-C quits`
+    spinner.setMessage(`${working.name} · ${formatElapsed(performance.now() - working.since)} (${keys})`)
+  }
+
+  function idle(): void {
+    clearInterval(working?.clock)
+    working = undefined
+    status()
+  }
+
+  function watch(phase: Phase, model: string, about?: string): RunWatch {
+    const add = (part: Component) => history.addChild(part)
+    if (phase === 'chat') return speaking(add, seen)
+
+    const { part, watch } = agentWindow({ phase, model, about }, seen)
+    add(part)
+    idle()
+    // The time is on the spinner: a line that has scrolled away cannot change without everything being drawn again.
+    working = { name: agentName(phase), since: performance.now(), clock: setInterval(status, 1000) }
+    status()
+    tui.requestRender()
+    return {
+      ...watch,
+      end: (end) => {
+        watch.end(end)
+        idle()
+      },
+    }
+  }
+
   const hold: Hold = <T>(message: string, open: (answer: (value: T, shown: string) => void) => Open) =>
     new Promise<T | typeof CANCEL_SYMBOL>((resolve) => {
       const finish = (value: T | typeof CANCEL_SYMBOL, shown: string) => {
@@ -140,6 +183,7 @@ export function createScreen(
   function stop(): void {
     if (stopped) return
     stopped = true
+    idle()
     // What is under the history, a spinner included, would stay in the terminal.
     layers.splice(0)
     base = 'idle'
@@ -153,6 +197,11 @@ export function createScreen(
   tui.addInputListener((data) => {
     // A key being let go is not a second press.
     if (isKeyRelease(data)) return undefined
+    if (matchesKey(data, 'ctrl+o')) {
+      expanded = !expanded
+      tui.requestRender()
+      return { consume: true }
+    }
     const ctrlC = matchesKey(data, 'ctrl+c')
     const asked = layers.at(-1)
 
@@ -183,6 +232,8 @@ export function createScreen(
     interactive: true,
     print,
     say,
+    watch,
+    windowed: true,
     prompts: createPrompts(tui, THEME, hold),
     read: () =>
       new Promise((resolve) => {
@@ -201,14 +252,14 @@ export function createScreen(
     async interruptible<T>(run: (signal: AbortSignal) => Promise<T>): Promise<T> {
       const controller = new AbortController()
       running = controller
-      spinner.setMessage(STOPPABLE)
+      status()
       base = 'working'
       arrange()
       try {
         return await run(controller.signal)
       } finally {
         running = undefined
-        spinner.setMessage(WORKING)
+        status()
       }
     },
     complete: (from) => void (commands = from),

@@ -116,10 +116,10 @@ const reader = (brief: string, maxTurns: number) => ({
 })
 
 export function plan(runner: AgentRunner, brief: string, maxTurns: number): Promise<AgentResponse<Plan>> {
-  return runner.run({ ...reader(brief, maxTurns), instructions: instructions(maxTurns), schema: Plan })
+  return runner.run({ ...reader(brief, maxTurns), instructions: instructions(maxTurns), schema: Plan, about: 'planning' })
 }
 
 /** What a request to change the plan rewrites in it. The brief is the one of a revision. */
 export function planChange(runner: AgentRunner, brief: string, maxTurns: number): Promise<AgentResponse<PlanChange>> {
-  return runner.run({ ...reader(brief, maxTurns), instructions: changeInstructions(maxTurns), schema: PlanChange })
+  return runner.run({ ...reader(brief, maxTurns), instructions: changeInstructions(maxTurns), schema: PlanChange, about: 'changing the plan' })
 }

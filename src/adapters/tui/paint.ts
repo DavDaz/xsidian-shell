@@ -8,7 +8,7 @@ export const italic = style(3, 23)
 export const underline = style(4, 24)
 export const strikethrough = style(9, 29)
 // The colors of the terminal's own palette, which reads on a light and on a dark background.
-const red = style(31, 39)
+export const red = style(31, 39)
 export const green = style(32, 39)
 const yellow = style(33, 39)
 export const cyan = style(36, 39)

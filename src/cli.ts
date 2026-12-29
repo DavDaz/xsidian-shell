@@ -11,7 +11,7 @@ import { chooseModel, listModels } from './adapters/models.ts'
 import { createOpenFiles } from './adapters/open-files.ts'
 import { installDependencies, installPackage, listPackages, removePackage, type Code } from './adapters/packages.ts'
 import { createMeter, estimateCost } from './adapters/pricing.ts'
-import { clean, cleanLines, formatBaseline, formatCall, formatChange, formatCodeWarning, formatCommit, formatContext, formatError, formatExtensions, formatFinal, formatHeader, formatInstalled, formatLarge, formatOffered, formatPackages, formatReply, formatReport, formatStep, formatTask, formatTokens, outputTail, visible } from './adapters/report.ts'
+import { clean, cleanLines, formatBaseline, formatChange, formatCodeWarning, formatCommit, formatContext, formatError, formatExtensions, formatFinal, formatHeader, formatInstalled, formatLarge, formatOffered, formatPackages, formatReply, formatReport, formatStep, formatTask, formatTokens, outputTail, visible } from './adapters/report.ts'
 import { openProbe } from './adapters/probe.ts'
 import { createStrandsConversation, createStrandsRunner, logWarningsTo } from './adapters/strands/agent.ts'
 import type { Writer } from './adapters/strands/tools.ts'
@@ -29,7 +29,7 @@ import { createChat } from './core/chat.ts'
 import { commitSmall } from './core/commit.ts'
 import { runDoctor } from './core/doctor.ts'
 import { runFlow } from './core/flow.ts'
-import type { Actions, ToolCall } from './core/agent-runner.ts'
+import type { Actions } from './core/agent-runner.ts'
 import type { Project, Shell } from './core/project.ts'
 import { resumeLarge, startLarge, type LargeResult } from './core/large.ts'
 import pkg from '../package.json'
@@ -157,12 +157,12 @@ const putBack = (command: string) => `\nPut back ${CONFIG_FILE}, which this comm
 /** What an agent of a step is given, besides its model and the project. */
 interface Given {
   writer?: Writer
-  onToolCall?: (call: ToolCall) => void
   skills?: Skill[]
 }
 
 /** What a run that may write is made of. `known`: the packages, when the screen already read them. */
-async function openRun(flags: ModelFlags, { print, prompts, interactive }: Front, known?: Packages) {
+async function openRun(flags: ModelFlags, front: Front, known?: Packages) {
+  const { print, prompts, interactive } = front
   const project = await openProject()
   const { config } = await loadConfig(project.root)
   const workspace = new GitWorkspace(project.root, loadExclusions)
@@ -175,13 +175,16 @@ async function openRun(flags: ModelFlags, { print, prompts, interactive }: Front
     onBlocked: (command, reason) => print(`\nBlocked, not run (${reason}): ${visible(command)}`),
     onRestored: (command) => print(putBack(command)),
   })
-  const agent = (phase: Phase, read: Project, { writer, onToolCall, skills }: Given = {}) =>
-    createStrandsRunner(modelOptions(loaded, resolveModel(config, flags, phase)), read, undefined, writer, onToolCall, skills)
+  const agent = (phase: Phase, read: Project, { writer, skills }: Given = {}) => {
+    const resolved = resolveModel(config, flags, phase)
+    const watch = (request: { about?: string }) => front.watch(phase, resolved.model, request.about)
+    return createStrandsRunner(modelOptions(loaded, resolved), read, undefined, writer, watch, skills)
+  }
   const runner = (phase: Phase) => agent(phase, project)
   // The planner and the worker may read skills. The reviewer may not, so no skill has a say in its judgment.
-  const planner = agent('plan', project, { skills, onToolCall: (call) => call.name === 'read_skill' && print(formatCall(call)) })
-  const worker = agent('work', project, { writer: { workspace, shell }, skills, onToolCall: (call) => print(formatCall(call)) })
-  const reviewer = (read: Project, shell?: Shell) => agent('verify', read, { writer: shell && { shell }, onToolCall: (call) => print(formatCall(call)) })
+  const planner = agent('plan', project, { skills })
+  const worker = agent('work', project, { writer: { workspace, shell }, skills })
+  const reviewer = (read: Project, shell?: Shell) => agent('verify', read, { writer: shell && { shell } })
   const onBlocked = (command: string, reason: string) => print(`\nBlocked, not run (${reason}): ${visible(command)}`)
   const verifier = {
     runner: reviewer(project),
@@ -199,7 +202,11 @@ async function openRun(flags: ModelFlags, { print, prompts, interactive }: Front
   }
   const correct = createCorrect(interactive, prompts, print)
   const meter = createMeter((phase) => resolveModel(config, flags, phase).model)
-  const onStep = (step: Parameters<typeof formatStep>[0]) => print(formatStep(step, meter.add(step.name, step.tokens)))
+  const onStep = (step: Parameters<typeof formatStep>[0]) => {
+    // Added up also when no line says it.
+    const cost = meter.add(step.name, step.tokens)
+    if (!front.windowed || step.name === 'chat') print(formatStep(step, cost))
+  }
 
   const retry = createRetry(interactive, prompts, print)
   const newCommand = createNewCommand(interactive, prompts, print)
@@ -326,9 +333,10 @@ function openConversation(project: GitProject, config: Config, flags: ModelFlags
     todo = createTodoList((list) => print(`\nTasks:\n${cleanLines(list)}`))
     return createCodingTools({ files, workspace, shell, ask, todo, skills }, actions)
   }
-  const onToolCall = (call: ToolCall) => print(formatCall(call))
+  // The model is looked up each time, as /model changes it.
+  const watch = () => front.watch('chat', resolveModel(config, flags, 'chat').model)
 
-  const start = () => createStrandsConversation(modelOptions(loaded, resolveModel(config, flags, 'chat')), tools, undefined, onToolCall, skills)
+  const start = () => createStrandsConversation(modelOptions(loaded, resolveModel(config, flags, 'chat')), tools, undefined, watch, skills)
   let conversation: ReturnType<typeof start>
   try {
     conversation = start()

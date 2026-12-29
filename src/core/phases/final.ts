@@ -116,7 +116,7 @@ export async function reviewFeature(dependencies: WorkDependencies, { review, br
       ]
         .filter(Boolean)
         .join('\n\n'),
-      { expected: verdict.findings.filter(blocks).map((finding) => finding.file), before: checks, proofs },
+      { expected: verdict.findings.filter(blocks).map((finding) => finding.file), before: checks, proofs, about: 'correction' },
     )
     spent.push(tokens)
     correction = joined(correction, done)

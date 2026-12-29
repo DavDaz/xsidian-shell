@@ -29,7 +29,7 @@ function converse(calls: Call[], skills: Skill[] = []) {
     { model: 'unused' },
     (actions) => createCodingTools({ files, workspace, shell, ask: async () => undefined, todo: createTodoList(), skills }, actions),
     model,
-    (call) => shown.push(formatCall(call)),
+    () => ({ text: () => {}, call: (call) => shown.push(formatCall(call)), result: () => {}, end: () => {} }),
   )
   const say = (signal?: AbortSignal) =>
     conversation.run({ instructions: 'You converse.', prompt: 'go', schema: z.object({ done: z.boolean() }), maxTurns: 10, signal })

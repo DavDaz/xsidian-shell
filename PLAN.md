@@ -1062,6 +1062,21 @@ The commands had to be remembered or asked with `/help`, and an answer showed it
 - A link shows its address even where the terminal can open it, and only `http` and `https` are opened.
 - Limits: `__name__` without backticks is read as bold; an HTML comment in an answer is hidden; code is in one color, as coloring it by language would load Pi every time.
 
+### What the agents do, in sight (2026-12-29, branch `feat/screen-steps`)
+
+The screen printed one line for each tool: what the agent said, whether a tool worked, what it gave back and which agent used it were not seen. David asked for windows as in gentle-shell, that can be expanded.
+
+- Decided by David: the planner, the worker and the reviewer have a window with their last 3 steps, one line once they end well. The agent of the screen shows its words and a line per tool, as gentle-shell. Expanded, the whole result of each tool.
+- An Observer: whoever runs an agent is told what happens (`RunWatch`), and each `Front` shows it. The console prints what it printed; the screen draws it (`tui/steps.ts`). It is made for each run, so no state is shared between runs.
+- What a model says is told only when a tool follows. An answer given as words is dropped by Strands and asked for again, so it would be shown twice.
+- The clock is on the spinner and the head of an expanded window never changes: pi-tui draws everything again, and clears the scrollback, when a line above the screen changes. Ctrl+O can do it once, as in Pi.
+- `about`, what an agent works on, is in its request only to be shown.
+- **Known limits.** Ctrl+O opens or closes everything, not one window. An expanded result can show private content, the same the model was given; nothing is saved. Edits are still seen in the diff, not in the window.
+- Tried without tokens: a scripted model on a real pseudo-terminal (working, ended, chat, expanded, Esc).
+- Trial with Bedrock (2026-12-29, Ergo, about 0.18 USD, a toy repository): a question, a change, `/commit` and a large task of two deliveries. The windows of the planner, the worker, the reviewer and a correction showed as above; Ctrl+O while the correction worked cleared the scrollback once, and Esc left its window marked `–`. Found and fixed: each line of an expanded result of the chat ended in `…`.
+- Found in it and fixed: a command of the worker that failed, was blocked or was refused showed `✓`, as its tool answers in words. Only what is shown changed, not what the model is given.
+- Seen in it, not looked into: the review blocked T1 as not committed, which the program does only after it: the planner had written the commit as a spec.
+
 ## Resume a document in gentle-shell
 
 `gentle-shell` runs apart from Pi, in `~/.gentle-shell`, and uses the AWS credentials of the terminal.

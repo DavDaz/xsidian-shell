@@ -3,7 +3,7 @@
 import { BedrockRuntimeClient } from '@aws-sdk/client-bedrock-runtime'
 import { BedrockModel, configureLogging, Message, Model, TextBlock, type InvokableTool } from '@strands-agents/sdk'
 import type { z } from 'zod'
-import { addTokens, type Access, type Actions, type AgentRequest, type AgentResponse, type AgentRunner, type Conversation, type ToolCall } from '../../core/agent-runner.ts'
+import { addTokens, type Access, type Actions, type AgentRequest, type AgentResponse, type AgentRunner, type Conversation, type RunWatch } from '../../core/agent-runner.ts'
 import { AgentError, XsidianError } from '../../core/errors.ts'
 import type { Project } from '../../core/project.ts'
 import { catalogModel } from '../catalog.ts'
@@ -27,7 +27,24 @@ export interface ModelOptions {
 }
 
 type StrandsRequest<T extends z.ZodType> = AgentRequest<T> &
-  ModelOptions & { tools?: InvokableTool<never, unknown>[]; onToolCall?: (call: ToolCall) => void }
+  ModelOptions & { tools?: InvokableTool<never, unknown>[]; watch?: RunWatch }
+
+/** Makes what is told of one run. */
+export type Watcher = (request: AgentRequest<z.ZodType>) => RunWatch
+
+/** Runs, and says how it ended, whether it ended well or not. */
+async function watched<T>(watch: RunWatch | undefined, signal: AbortSignal | undefined, run: () => Promise<AgentResponse<T>>): Promise<AgentResponse<T>> {
+  try {
+    const response = await run()
+    watch?.end({ tokens: response.tokens, turns: response.turns, ms: response.ms })
+    return response
+  } catch (error) {
+    const { tokens, turns, ms } = error instanceof AgentError ? error : { tokens: addTokens(), turns: 0, ms: undefined }
+    const why = error instanceof Error ? error.message : String(error)
+    watch?.end({ tokens, turns, ms, error: why, ...(signal?.aborted ? { stopped: true } : {}) })
+    throw error
+  }
+}
 
 /** Whether it changes something, so its calls go one at a time. */
 const acts = (access: Access | undefined) => access === 'write' || access === 'probe'
@@ -38,7 +55,7 @@ export function createStrandsRunner(
   project: Project,
   model?: Model,
   writer?: Writer,
-  onToolCall?: (call: ToolCall) => void,
+  watch?: Watcher,
   /** Guides an agent with access may read. */
   skills: Skill[] = [],
 ): AgentRunner {
@@ -48,7 +65,8 @@ export function createStrandsRunner(
       const access = request.access ?? 'none'
       const tools = createTools(access, project, request.readBudget, writer, request.given, actions, skills)
       const instructions = access === 'none' ? request.instructions : withSkills(request.instructions, skills)
-      const response = await runAgent({ ...request, ...options, instructions, tools, onToolCall }, model)
+      const seen = watch?.(request)
+      const response = await watched(seen, request.signal, () => runAgent({ ...request, ...options, instructions, tools, watch: seen }, model))
       return request.access === 'write' ? { ...response, ...actions } : response
     },
   }
@@ -108,7 +126,7 @@ export function createStrandsConversation(
   options: ModelOptions,
   tools: (actions: Actions) => InvokableTool<never, unknown>[],
   model?: Model,
-  onToolCall?: (call: ToolCall) => void,
+  watch?: Watcher,
   /** Guides it is told of. Reading them is one of its tools. */
   skills: Skill[] = [],
 ): StrandsConversation {
@@ -124,15 +142,17 @@ export function createStrandsConversation(
   }
   let own = tools(actions)
   // Edits and approvals must not overlap.
-  const open = (history?: { messages: Message[]; used: number }) => openSession(current, own, { sequential: true, onToolCall, history })
+  const open = (history?: { messages: Message[]; used: number }) => openSession(current, own, { sequential: true, history })
   let session = open()
 
   return {
     // Its tools are its own, and reading or writing is what the person asks of it, so the rest of a request does not apply.
-    run: async ({ instructions, prompt, schema, maxTurns, signal }) => {
+    run: async (request) => {
+      const { instructions, prompt, schema, maxTurns, signal } = request
       actions.edits = 0
       actions.commands = []
-      const response = await session.send({ instructions: withSkills(instructions, skills), prompt, schema, maxTurns, signal })
+      const seen = watch?.(request)
+      const response = await watched(seen, signal, () => session.send({ instructions: withSkills(instructions, skills), prompt, schema, maxTurns, signal, watch: seen }))
       return { ...response, ...actions }
     },
     context: () => session.context(),
@@ -218,7 +238,7 @@ export async function runAgent<T extends z.ZodType>(request: StrandsRequest<T>, 
   // Of its own, as a model of a package may keep the state of a conversation.
   const used = model ?? openModel(request)
   try {
-    const session = openSession(used, request.tools ?? [], { sequential: acts(request.access), onToolCall: request.onToolCall })
+    const session = openSession(used, request.tools ?? [], { sequential: acts(request.access) })
     return await session.send(request)
   } finally {
     if (!model && request.create) await closeModel(used)

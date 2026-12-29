@@ -95,7 +95,7 @@ function headers(questions: unknown): string | undefined {
 }
 
 /** What a tool was asked for, without the text it writes. */
-export function formatCall({ name, input, refused }: ToolCall): string {
+export function formatCall({ name, input, refused }: Pick<ToolCall, 'name' | 'input' | 'refused'>): string {
   const { skill, path, directory, text, pattern, action, questions, command, from, offset, edits } = (input ?? {}) as Record<string, unknown>
   // A command is shown in full, hidden characters included, as it may run without a question.
   const what =

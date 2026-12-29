@@ -2,6 +2,7 @@ import { afterEach, expect, test } from 'bun:test'
 import { resetCapabilitiesCache, setCapabilities } from '@earendil-works/pi-tui'
 import { createApprove, createAsk, createReview } from '../src/adapters/terminal.ts'
 import { createScreen, type Screen } from '../src/adapters/tui/screen.ts'
+import type { RunWatch } from '../src/core/agent-runner.ts'
 import { FakeTerminal } from './fake-terminal.ts'
 
 const ENTER = '\r'
@@ -579,4 +580,177 @@ test('what is printed is colored by what it says', async () => {
   await terminal.press()
 
   expect(terminal.written).toContain('\x1b[32mVerified: every check passed.')
+})
+
+const CTRL_O = '\x0f'
+const SPENT = { input: 40_000, output: 1_000, total: 41_000, cached: 0, cacheWrite: 0 }
+const MODEL = 'global.amazon.ergo-1.0'
+
+/** A call of a run that has already ended well. */
+function read(watch: RunWatch, path: string, output = `content of ${path}`) {
+  watch.call({ id: path, name: 'read_file', input: { path } })
+  watch.result({ id: path, ok: true, output })
+}
+
+test('the chat shows what the agent says with its format, and whether each tool worked', async () => {
+  const { terminal, screen } = open()
+  const watch = screen.watch('chat', MODEL)
+
+  watch.text('Looking at **budgets**.')
+  read(watch, 'src/a.ts')
+  watch.call({ id: '2', name: 'bash', input: { command: 'bun test' } })
+  watch.result({ id: '2', ok: false, output: 'BOOM' })
+  watch.end({ tokens: SPENT, turns: 2 })
+  await terminal.press()
+
+  const seen = terminal.onScreen()
+  expect(seen).toContain('Looking at budgets.')
+  expect(seen).toContain('✓ read_file src/a.ts')
+  expect(seen).toContain('✗ bash bun test')
+  expect(seen).not.toContain('BOOM')
+  expect(seen).not.toContain('╭')
+})
+
+test('a worker has a window with its name, its task and only its last 3 steps', async () => {
+  const { terminal, screen } = open()
+  const watch = screen.watch('work', MODEL, 'T2 Add the table')
+
+  watch.text('Reading first.')
+  for (const path of ['one.ts', 'two.ts', 'three.ts', 'four.ts']) read(watch, path)
+  watch.call({ id: 'last', name: 'edit_files', input: { edits: [{ path: 'five.ts' }] } })
+  await terminal.press()
+
+  const seen = terminal.onScreen()
+  expect(seen).toContain('◐ worker · T2 Add the table · ergo-1.0')
+  expect(seen).toContain('… 2 earlier steps')
+  expect(seen).not.toContain('two.ts')
+  expect(seen).toContain('✓ read_file three.ts')
+  expect(seen).toContain('✓ read_file four.ts')
+  expect(seen).toContain('· edit_files five.ts')
+  expect(seen).not.toContain('Reading first.')
+})
+
+test('a window that ended well is one line with what it took', async () => {
+  const { terminal, screen } = open()
+  terminal.columns = 100
+  const watch = screen.watch('verify', MODEL, 'review')
+  read(watch, 'one.ts')
+  read(watch, 'two.ts')
+
+  watch.end({ tokens: SPENT, turns: 3, ms: 72_000 })
+  await terminal.press()
+
+  const seen = terminal.onScreen()
+  expect(seen).toContain('✓ reviewer · review · ergo-1.0 · 2 steps · 41k tokens · ~$0.043 · 1m12s')
+  expect(seen).not.toContain('one.ts')
+  expect(seen).not.toContain('╭')
+})
+
+test.each([
+  ['that failed', { error: 'ValidationException: too long' }, '✗ planner', 'ValidationException: too long'],
+  ['the person stopped', { error: 'Stopped.', stopped: true }, '– planner', 'Stopped.'],
+])('a window %s says why and keeps its last steps', async (_, how, header, why) => {
+  const { terminal, screen } = open()
+  const watch = screen.watch('plan', MODEL, 'planning')
+  read(watch, 'one.ts')
+  watch.call({ id: '2', name: 'read_file', input: { path: 'two.ts' } })
+
+  watch.end({ tokens: SPENT, turns: 1, ...how })
+  await terminal.press()
+
+  const seen = terminal.onScreen()
+  expect(seen).toContain(header)
+  expect(seen).toContain(why)
+  expect(seen).toContain('✓ read_file one.ts')
+  expect(seen).toContain('– read_file two.ts')
+})
+
+test('Ctrl+O shows every step with all it gave, also of what ended, and closes it again', async () => {
+  const { terminal, screen } = open()
+  const watch = screen.watch('work', MODEL)
+  watch.text('Reading first.')
+  const long = Array.from({ length: 40 }, (_, index) => `line ${index + 1}`).join('\n')
+  read(watch, 'one.ts', long)
+  for (const path of ['two.ts', 'three.ts', 'four.ts']) read(watch, path)
+  watch.end({ tokens: SPENT, turns: 3 })
+  const chat = screen.watch('chat', MODEL)
+  read(chat, 'chat.ts', 'what the chat read')
+  await terminal.press()
+  expect(terminal.onScreen()).not.toContain('line 1')
+
+  await terminal.press(CTRL_O)
+  const opened = terminal.onScreen()
+  for (const part of ['Reading first.', 'read_file one.ts', 'line 1', 'line 40', 'content of four.ts', 'what the chat read']) expect(opened).toContain(part)
+
+  await terminal.press(CTRL_O)
+  const closed = terminal.onScreen()
+  expect(closed).not.toContain('line 40')
+  expect(closed).not.toContain('what the chat read')
+})
+
+test('Ctrl+O keeps what is being written, and works over a question', async () => {
+  const { terminal, screen } = open()
+  const watch = screen.watch('chat', MODEL)
+  read(watch, 'a.ts', 'INSIDE')
+  const message = screen.read()
+
+  await terminal.type('half ')
+  await terminal.press(CTRL_O)
+  await terminal.type('written')
+  await terminal.press(ENTER)
+  expect(await message).toBe('half written')
+  expect(terminal.onScreen()).toContain('INSIDE')
+
+  const answer = screen.prompts.confirm({ message: 'Go on?' })
+  await terminal.press(CTRL_O)
+  expect(terminal.onScreen()).not.toContain('INSIDE')
+  await terminal.press(ENTER)
+  expect(await answer).toBe(true)
+})
+
+test('nothing shown can steer the terminal or be wider than it', async () => {
+  const { terminal, screen } = open()
+  terminal.columns = 24
+  const nasty = '\u001b[2J\u001b]0;title\u0007'
+  const watch = screen.watch('work', MODEL, `T1 ${nasty} a very long title that does not fit`)
+  watch.text(`said ${nasty}`)
+  read(watch, `${nasty}a/very/long/path/that/does/not/fit.ts`, `out ${nasty} ${'x'.repeat(80)}`)
+  await terminal.press(CTRL_O)
+
+  watch.end({ tokens: SPENT, turns: 1, error: `bad ${nasty}` })
+  await terminal.press()
+
+  expect(terminal.written).not.toContain('\u001b[2J\u001b]0')
+  expect(terminal.written).not.toContain('\u001b]0;title')
+})
+
+test('while an agent works the spinner says who it is', async () => {
+  const { terminal, screen } = open()
+  const held = Promise.withResolvers<void>()
+
+  const running = screen.interruptible(async () => {
+    const watch = screen.watch('work', MODEL, 'T1')
+    await held.promise
+    watch.end({ tokens: SPENT, turns: 1 })
+  })
+  await terminal.press()
+  expect(terminal.onScreen()).toContain('worker · 0s (Ctrl+O expands, Esc stops')
+
+  held.resolve()
+  await running
+  await terminal.press()
+  expect(terminal.onScreen()).toContain('Working… (Ctrl-C quits)')
+})
+
+test('a line that fits is not cut when expanded, in the chat or in a window', async () => {
+  const { terminal, screen } = open()
+  read(screen.watch('chat', MODEL), 'a.ts', 'short chat line')
+  read(screen.watch('work', MODEL), 'b.ts', 'short worker line')
+
+  await terminal.press(CTRL_O)
+
+  const seen = terminal.onScreen()
+  expect(seen).toContain('short chat line')
+  expect(seen).toContain('short worker line')
+  expect(seen).not.toContain('…')
 })

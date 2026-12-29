@@ -1,9 +1,11 @@
 // The only module that creates Strands agents. An agent is a session: each run goes on from the ones before it, and
 // the agent of a single run is a session used once.
 import {
+  AfterToolCallEvent,
   Agent,
   BeforeModelCallEvent,
   BeforeToolCallEvent,
+  ContentBlockEvent,
   InvokeModelStage,
   MaxTokensError,
   Message,
@@ -12,13 +14,17 @@ import {
   type Model,
 } from '@strands-agents/sdk'
 import type { z } from 'zod'
-import { addTokens, toolTurns, writingRule, type AgentRequest, type AgentResponse, type ContextUse, type Tokens, type ToolCall } from '../../core/agent-runner.ts'
+import { addTokens, toolTurns, writingRule, type AgentRequest, type AgentResponse, type ContextUse, type RunWatch, type Tokens } from '../../core/agent-runner.ts'
 import { AgentError } from '../../core/errors.ts'
 import { clean, visible } from '../report.ts'
 import { countTokens } from './tokens.ts'
+import { worked } from './tools.ts'
 import { createWindow, summariesOf } from './window.ts'
 
-export type SessionRequest<T extends z.ZodType> = Pick<AgentRequest<T>, 'instructions' | 'prompt' | 'schema' | 'maxTurns' | 'writeBy' | 'unread' | 'signal'>
+export type SessionRequest<T extends z.ZodType> = Pick<AgentRequest<T>, 'instructions' | 'prompt' | 'schema' | 'maxTurns' | 'writeBy' | 'unread' | 'signal'> & {
+  /** What is told of this run as it goes on. */
+  watch?: RunWatch
+}
 
 export interface Session {
   send<T extends z.ZodType>(request: SessionRequest<T>): Promise<AgentResponse<z.infer<T>>>
@@ -32,7 +38,6 @@ export interface Session {
 export interface SessionOptions {
   /** Runs the tools of a turn one at a time. */
   sequential?: boolean
-  onToolCall?: (call: ToolCall) => void
   /** What another session had said, and the room it took. */
   history?: { messages: Message[]; used: number }
 }
@@ -43,6 +48,9 @@ interface Run {
   maxTurns: number
   schema: z.ZodType
   writing: ReturnType<typeof writingRule>
+  watch?: RunWatch
+  /** What the model said in this turn, told only if it goes on to use a tool. */
+  said: string[]
 }
 
 /** The metrics of an agent add up every run, so one run is what they grew by. */
@@ -117,7 +125,7 @@ const ANSWERED = '(end of that answer)'
 const UNFINISHED = '(that did not finish)'
 const STOPPED = 'Stopped.'
 
-export function openSession(model: Model, tools: InvokableTool<never, unknown>[], { sequential, onToolCall, history }: SessionOptions = {}): Session {
+export function openSession(model: Model, tools: InvokableTool<never, unknown>[], { sequential, history }: SessionOptions = {}): Session {
   const window = createWindow(model)
   const summarized = summariesOf(model)
   const agent = new Agent({
@@ -135,12 +143,24 @@ export function openSession(model: Model, tools: InvokableTool<never, unknown>[]
 
   agent.addHook(BeforeModelCallEvent, () => {
     run.turn++
+    // An answer given as words is dropped by Strands and asked for again, so it is shown as the answer only.
+    run.said = []
+  })
+  agent.addHook(ContentBlockEvent, ({ contentBlock }) => {
+    if (contentBlock.type === 'textBlock' && contentBlock.text.trim()) run.said.push(contentBlock.text)
   })
   // Before the last turns, whose refusal says more.
   requireWriting(agent, names, () => run)
   reserveLastTurns(agent, names, () => run)
-  agent.addHook(BeforeToolCallEvent, ({ toolUse: { name, input }, cancel }) => {
-    if (names.has(name)) onToolCall?.({ name, input, ...(cancel ? { refused: true } : {}) })
+  agent.addHook(BeforeToolCallEvent, ({ toolUse: { name, input, toolUseId }, cancel }) => {
+    if (!names.has(name)) return
+    for (const text of run.said.splice(0)) run.watch?.text(text)
+    run.watch?.call({ id: toolUseId, name, input, ...(cancel ? { refused: true } : {}) })
+  })
+  agent.addHook(AfterToolCallEvent, ({ toolUse: { name, toolUseId }, result }) => {
+    if (!names.has(name)) return
+    const output = result.content.map((part) => (part.type === 'textBlock' ? part.text : part.type === 'jsonBlock' ? JSON.stringify(part.json) : '')).join('\n')
+    run.watch?.result({ id: toolUseId, ok: result.status === 'success' && worked(name, output), output })
   })
 
   const totals = () => countTokens(agent.metrics.accumulatedUsage)
@@ -173,6 +193,8 @@ export function openSession(model: Model, tools: InvokableTool<never, unknown>[]
         maxTurns: request.maxTurns,
         schema: request.schema,
         writing: writingRule(request),
+        watch: request.watch,
+        said: [],
       }
       agent.systemPrompt = request.instructions
       const before = { tokens: totals(), cycles: agent.metrics.cycleCount, calls: toolCalls(), summaries: summarized.length }

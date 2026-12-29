@@ -35,6 +35,15 @@ export interface Writer {
 const RUN = 'Runs a shell command in the project root, without input.'
 const RUN_IN_COPY = 'Runs a shell command at the root of a temporary copy of the project, without input. The copy has none of your credentials.'
 
+/** How `run_command` starts what a command that passed gave. */
+const PASSED = 'Exit code 0\n'
+
+/**
+ * Whether a call did what it was asked, for whoever shows it. `run_command` answers in words also when the command
+ * fails or does not run, as the model is to read why and go on.
+ */
+export const worked = (name: string, output: string) => name !== 'run_command' || output.startsWith(PASSED)
+
 /** `ran` hears of each command that ran. */
 function commandTool(shell: Shell, description: string, edited: () => void, ran: (command: string, exitCode: number) => void) {
   return tool({

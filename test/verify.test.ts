@@ -393,3 +393,14 @@ test('the report is in the language of the request, which a large change keeps i
   expect(instructions).toContain('Log of the feature document')
   expect(instructions).not.toContain('Answer in English')
 })
+
+test('a review and the check of its correction say which they are', async () => {
+  const first = await rejected()
+  const again = fakeRunner({ requirements: [met('S2'), met('B1')], findings: [] })
+  const sweep = run({ requirements: all, findings: [] })
+
+  await sweep.result
+  await recheck(again.runner, fakeProject(['src/a.ts']), input, first, 12)
+
+  expect([sweep.fake.requests[0]?.about, again.requests[0]?.about]).toEqual(['review', 'second look'])
+})
