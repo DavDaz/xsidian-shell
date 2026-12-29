@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from 'bun:test'
+import { resetCapabilitiesCache, setCapabilities } from '@earendil-works/pi-tui'
 import { createApprove, createAsk, createReview } from '../src/adapters/terminal.ts'
 import { createScreen, type Screen } from '../src/adapters/tui/screen.ts'
 import { FakeTerminal } from './fake-terminal.ts'
@@ -709,4 +710,176 @@ test('clearing what extensions drew leaves a question to be answered', async () 
   await terminal.press(ENTER)
 
   expect(await answer).toBe(true)
+})
+
+const TAB = '\t'
+const commands = [
+  { name: 'help', description: 'shows this' },
+  { name: 'new', description: 'forgets the conversation' },
+  { name: 'model', description: 'chooses the model' },
+  { name: 'exit', description: 'leaves' },
+]
+
+/** A screen reading a message, with the commands it can complete. */
+function completing() {
+  const opened = open()
+  opened.screen.complete(() => commands)
+  return { ...opened, message: opened.screen.read() }
+}
+
+test('a slash lists the commands, and typing narrows them to those that start so', async () => {
+  const { terminal } = completing()
+
+  await terminal.type('/')
+  for (const { name, description } of commands) {
+    expect(terminal.onScreen()).toContain(name)
+    expect(terminal.onScreen()).toContain(description)
+  }
+
+  await terminal.type('ne')
+  expect(terminal.onScreen()).toContain('forgets the conversation')
+  expect(terminal.onScreen()).not.toContain('chooses the model')
+})
+
+test('Enter runs the command pointed at', async () => {
+  const { terminal, message } = completing()
+
+  await terminal.type('/mo')
+  await terminal.press(ENTER)
+
+  expect(await message).toBe('/model')
+})
+
+test('the arrows move along the commands', async () => {
+  const { terminal, message } = completing()
+
+  await terminal.type('/')
+  await terminal.press(DOWN, ENTER)
+
+  expect(await message).toBe('/new')
+})
+
+test('Tab completes the command, so more can be written after it', async () => {
+  const { terminal, message } = completing()
+
+  await terminal.type('/mod')
+  await terminal.press(TAB)
+  await terminal.type('sonnet')
+  await terminal.press(ENTER)
+
+  expect(await message).toBe('/model sonnet')
+})
+
+test('a command not written from its start is not completed', async () => {
+  const { terminal, message } = completing()
+
+  await terminal.type('/nw')
+  await terminal.press(ENTER)
+
+  expect(await message).toBe('/nw')
+})
+
+test('a path is sent as it was written', async () => {
+  const { terminal, message } = completing()
+
+  await terminal.type('/api/users fails')
+  await terminal.press(ENTER)
+
+  expect(await message).toBe('/api/users fails')
+})
+
+test('Tab outside a command does nothing', async () => {
+  const { terminal, message } = completing()
+
+  await terminal.type('look at src')
+  await terminal.press(TAB, ENTER)
+
+  expect(await message).toBe('look at src')
+})
+
+test('Esc closes the list and leaves the text, and Ctrl-C clears it', async () => {
+  const { terminal, message } = completing()
+
+  await terminal.type('/ne')
+  await terminal.press(ESC)
+  expect(terminal.onScreen()).not.toContain('forgets the conversation')
+
+  await terminal.press(CTRL_C)
+  await terminal.type('hello')
+  await terminal.press(ENTER)
+  expect(await message).toBe('hello')
+})
+
+test('a question does not complete commands', async () => {
+  const { terminal, screen } = open()
+  screen.complete(() => commands)
+  const answer = screen.prompts.text({ message: 'What?' })
+
+  await terminal.type('/ne')
+  await terminal.press(ENTER)
+
+  expect(await answer).toBe('/ne')
+})
+
+test('what an extension calls its command cannot rewrite the terminal', async () => {
+  const { terminal, screen } = open()
+  screen.complete(() => [{ name: 'gentle:status', description: 'bad\u001b[2J\nnews' }])
+  void screen.read()
+
+  await terminal.type('/ge')
+
+  expect(terminal.written).not.toContain('bad\u001b[2J')
+  expect(terminal.onScreen()).toContain('bad[2J news')
+})
+
+test('shows an answer with its format, without the signs', async () => {
+  const { terminal, screen } = open()
+
+  screen.say('## Plan\nuse **bold** and `code`\n\n1. one\n3. three\n\nThe $HOME and $PATH stay, and \\*this\\* too.')
+  await terminal.press()
+
+  const shown = terminal.onScreen()
+  expect(shown).toContain('Plan\n')
+  expect(shown).not.toContain('## Plan')
+  expect(shown).toContain('use bold and code')
+  expect(shown).toContain('1. one')
+  expect(shown).toContain('3. three')
+  expect(shown).toContain('The $HOME and $PATH stay, and \\*this\\* too.')
+})
+
+test('a link of an answer shows where it goes, and only a web one can be opened', async () => {
+  const { terminal, screen } = open()
+  setCapabilities({ images: null, trueColor: true, hyperlinks: true })
+  try {
+    screen.say('[docs](https://example.com) [hosts](file:///etc/hosts)')
+    await terminal.press()
+
+    expect(terminal.onScreen()).toContain('docs (https://example.com)')
+    expect(terminal.onScreen()).toContain('hosts (file:///etc/hosts)')
+    expect(terminal.written).toContain('\x1b]8;;https://example.com')
+    expect(terminal.written).not.toContain('\x1b]8;;file:')
+  } finally {
+    resetCapabilitiesCache()
+  }
+})
+
+test('an answer cannot rewrite the terminal, and fits a narrow one', async () => {
+  const { terminal, screen } = open()
+  terminal.columns = 12
+
+  screen.say('gone\u001b[2J\u001b]52;c;aGk=\u0007\n\n| first column | second column |\n|---|---|\n| > > > > deep | b |\n\n> > > > > > > quoted')
+  await terminal.press()
+
+  expect(terminal.written).not.toContain('\u001b[2J\u001b]')
+  expect(terminal.written).not.toContain('\u001b]52')
+  expect(terminal.onScreen()).toContain('quoted'.slice(0, 1))
+})
+
+test('what is printed is colored by what it says', async () => {
+  const { terminal, screen } = open()
+
+  screen.print('Verified: every check passed.')
+  await terminal.press()
+
+  expect(terminal.written).toContain('\x1b[32mVerified: every check passed.')
 })

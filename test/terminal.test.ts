@@ -501,22 +501,23 @@ test('cancelling one question cancels them all', async () => {
 
 function fakePlan(choice: string | symbol) {
   const printed: string[] = []
+  const said: string[] = []
   const asked: { message: string; initialValue?: string; options: { value: string; label: string }[] }[] = []
   const prompts = {
     select: async (options: (typeof asked)[number]) => (asked.push(options), choice),
     isCancel: (value: unknown) => value === cancelled,
   } as unknown as ReviewPrompts
-  return { printed, asked, offer: createPlanOffer(prompts, (text) => printed.push(text)) }
+  return { printed, said, asked, offer: createPlanOffer(prompts, (text) => printed.push(text), (text) => said.push(text)) }
 }
 
 test('offers to plan a large task, after showing what the agent said', async () => {
-  const { offer, printed, asked } = fakePlan('plan')
+  const { offer, printed, said, asked } = fakePlan('plan')
 
-  expect(await offer('It takes \u001b[2Jdays.', [])).toBe('plan')
+  expect(await offer('It takes **days**.', [])).toBe('plan')
 
-  expect(printed).toHaveLength(1)
-  expect(printed[0]).toContain('It takes')
-  expect(printed[0]).not.toContain('\u001b')
+  // As an answer, so the screen gives it its format.
+  expect(said).toEqual(['It takes **days**.'])
+  expect(printed).toEqual([])
   expect(asked[0]?.options.map((option) => option.value)).toEqual(['plan', 'here', 'leave'])
   expect(asked[0]?.initialValue).toBe('plan')
 })

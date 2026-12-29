@@ -560,8 +560,9 @@ test('shows the lines a change rewrote in the plan', () => {
 
 const reply = { status: 'unchanged' as const, summary: 'It is in a.ts.\u001b[2J', checks: [], files: [], diff: '' }
 
-test('an answer that changed nothing is shown alone', () => {
-  expect(formatReply(reply)).toBe('It is in a.ts.[2J')
+test('what the agent answered is shown apart, so an answer that changed nothing leaves nothing to add', () => {
+  expect(formatReply(reply)).toBe('')
+  expect(formatReply({ ...changedReply, summary: 'Renamed the helper.' })).not.toContain('Renamed the helper.')
 })
 
 test('an answer that changed files shows how it was checked, and how to commit it', () => {

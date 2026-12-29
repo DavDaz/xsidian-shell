@@ -242,12 +242,12 @@ function worked(work: Outcome, decided: string[] = []): string[] {
   ]
 }
 
-/** What the agent of the screen answered, and how what it changed was checked. */
+/** How what the agent of the screen changed was checked. What it answered is shown apart, with its format. */
 export function formatReply(reply: Outcome & Partial<Pick<Triage, 'risks'>>): string {
   const stopped = reply.error === 'Stopped.'
-  if (reply.files.length === 0) return [cleanLines(reply.summary), reply.error && clean(reply.error)].filter(Boolean).join('\n\n')
+  if (reply.files.length === 0) return reply.error ? clean(reply.error) : ''
 
-  const parts = worked(reply)
+  const parts = worked({ ...reply, summary: '' })
   if (stopped) {
     // The verdict, which is before the diff, speaks of a worker.
     parts.splice(parts.length - (reply.diff ? 2 : 1), 1, 'Stopped. Review any change before keeping it.')

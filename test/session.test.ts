@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { runSession, type Actions } from '../src/adapters/tui/session.ts'
+import { completions, runSession, type Actions } from '../src/adapters/tui/session.ts'
 import { XsidianError } from '../src/core/errors.ts'
 
 /** A screen that sends these messages and then is left. */
@@ -140,4 +140,16 @@ test('a message an extension sends is shown as its own, and said to be one', asy
   // Never taken for a command of ours.
   expect(done).toEqual(['say [Sent by an extension]\n/commit'])
   expect(printed).toContain('\n[extension] > /commit')
+})
+
+test('completes the commands of /help, then those extensions add that ours do not hide', async () => {
+  const screen = fakeScreen('/help')
+  await runSession(screen, fakeActions().actions)
+  const help = screen.printed.join('\n')
+
+  const offered = completions([...added, { name: 'help', description: 'not ours' }])
+
+  expect(offered.map((command) => command.name)).toEqual(['help', 'new', 'compact', 'model', 'commit', 'doctor', 'resume', 'exit', 'gentle:status'])
+  for (const { name } of offered.slice(0, -1)) expect(help).toContain(`\n/${name}`)
+  expect(offered.find((command) => command.name === 'model')?.description).toBe('[text] chooses the model of every agent, from a list to search')
 })

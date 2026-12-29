@@ -25,7 +25,7 @@ import { TaskDocuments } from './adapters/task-documents.ts'
 import { saveFindings } from './adapters/task-store.ts'
 import { consoleFront, createApprove, createAsk, createBlocked, createConfirm, createCorrect, createLeftovers, createNewCommand, createNext, createOffer, createPlanOffer, createQuestions, createRetry, createReview, type Front } from './adapters/terminal.ts'
 import { createScreen, type Screen } from './adapters/tui/screen.ts'
-import { runSession } from './adapters/tui/session.ts'
+import { completions, runSession } from './adapters/tui/session.ts'
 import { createChat } from './core/chat.ts'
 import { commitSmall } from './core/commit.ts'
 import { runDoctor } from './core/doctor.ts'
@@ -452,7 +452,7 @@ async function converse({ chat, conversation, packages }: Open, text: string, fl
         newCommand,
         onBaseline,
         onStep,
-        offerPlan: createPlanOffer(front.prompts, print),
+        offerPlan: createPlanOffer(front.prompts, print, front.say),
         large: (input, signal) => startLarge({ ...large, signal }, input),
       },
       signal,
@@ -461,7 +461,11 @@ async function converse({ chat, conversation, packages }: Open, text: string, fl
 
   if (reply.large) print(`\n${formatLarge(reply.large, true)}`)
   else if (reply.left) print('\nLeft as it is. Nothing was changed.')
-  else print(`\n${formatReply(reply)}`)
+  else {
+    if (reply.summary.trim()) front.say(reply.summary)
+    const checked = formatReply(reply)
+    if (checked) print(`\n${checked}`)
+  }
   print(`\nTokens:   ${formatTokens(reply.tokens, meter.total())}`)
   print(formatContext(conversation.context()))
 }
@@ -486,6 +490,7 @@ async function screen(flags: ModelFlags) {
     close = open.close
     const { chat, conversation } = open
     const { print, prompts } = front
+    front.complete(() => completions(open.added.commands()))
     front.shortcuts(() => open.added.shortcuts())
 
     await runSession(front, {

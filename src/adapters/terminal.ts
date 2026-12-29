@@ -172,10 +172,15 @@ export function createReview(
 }
 
 /** Shows what the agent found too large to do in one go and asks how to go on. A plan needs a clean tree. */
-export function createPlanOffer(prompts: Pick<ReviewPrompts, 'select' | 'isCancel'>, print: (text: string) => void): ChatRun['offerPlan'] {
+export function createPlanOffer(
+  prompts: Pick<ReviewPrompts, 'select' | 'isCancel'>,
+  print: (text: string) => void,
+  /** Shows what the agent answered. */
+  say: (text: string) => void,
+): ChatRun['offerPlan'] {
   return async (reply, uncommitted) => {
     const blocked = uncommitted.length > 0
-    print(`\n${cleanLines(reply)}`)
+    say(reply)
     if (blocked) {
       print(`\nThere are uncommitted changes (${uncommitted.map(clean).join(', ')}), so no plan can start. For one, commit them (/commit for what xsidian-shell changed) or discard them, and ask again.`)
     }

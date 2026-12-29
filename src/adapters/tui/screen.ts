@@ -25,6 +25,9 @@ import {
 } from '@earendil-works/pi-tui'
 import { cleanLines, plain } from '../report.ts'
 import type { Front } from '../terminal.ts'
+import { createCompletion, type Completion } from './complete.ts'
+import { markdown } from './markdown.ts'
+import { dim, paint } from './paint.ts'
 import { createParts, fenced, type Drawn, type Panel } from './extension-parts.ts'
 import { createPrompts, type Hold, type Open, type ScreenPrompts } from './prompts.ts'
 
@@ -58,6 +61,8 @@ export interface Shortcut {
 
 export interface Screen extends Front, Stage {
   prompts: ScreenPrompts
+  /** Shows what the agent answered, with its format. */
+  say(text: string): void
   /** Runs something Esc can stop. */
   interruptible<T>(run: (signal: AbortSignal) => Promise<T>): Promise<T>
   /** The next message of the person, or one that was sent to the screen. Undefined when they leave. */
@@ -66,6 +71,8 @@ export interface Screen extends Front, Stage {
   send(text: string): void
   /** Forgets what was sent and not read. */
   drop(): void
+  /** The commands completed while a message is written. */
+  complete(from: () => Completion[]): void
   /** The keys extensions add, used while a message is written. Ours, and those of typing, are not theirs to take. */
   shortcuts(from: () => Shortcut[]): void
   /** Those of them that work. */
@@ -100,7 +107,6 @@ const STOPPABLE = 'Working… (Esc stops, Ctrl-C quits)'
 const TYPED = /^(shift\+)?(.|space)$/
 
 const same = (text: string) => text
-const dim = (text: string) => `\x1b[2m${text}\x1b[22m`
 
 const THEME: EditorTheme = {
   borderColor: dim,
@@ -135,6 +141,8 @@ export function createScreen(
   /** The messages sent to the screen and not read yet. */
   let waiting: string[] = []
   let added: () => Shortcut[] = () => []
+  let commands: () => Completion[] = () => []
+  editor.setAutocompleteProvider(createCompletion(() => commands()))
 
   const holdsKeys = () => layers.findLast((layer) => !layer.passive)
 
@@ -177,7 +185,13 @@ export function createScreen(
   }
 
   function print(text: string): void {
-    history.addChild(text.trim() ? new Text(cleanLines(text), 0, 0) : new Spacer(1))
+    history.addChild(text.trim() ? new Text(paint(cleanLines(text)), 0, 0) : new Spacer(1))
+    tui.requestRender()
+  }
+
+  function say(text: string): void {
+    history.addChild(new Spacer(1))
+    history.addChild(markdown(text))
     tui.requestRender()
   }
 
@@ -304,6 +318,7 @@ export function createScreen(
   return {
     interactive: true,
     print,
+    say,
     prompts: createPrompts(tui, THEME, hold),
     read: () =>
       new Promise((resolve) => {
@@ -362,6 +377,7 @@ export function createScreen(
       kept.clear()
       draw()
     },
+    complete: (from) => void (commands = from),
     shortcuts: (from) => void (added = from),
     usableShortcuts,
     close: async () => {

@@ -89,6 +89,10 @@ To keep the cost down:
 
 The [extensions](#extensions) of your packages can add commands and keys of their own, which `/help` lists.
 
+A slash lists the commands, those of extensions included, and what you write narrows the list to the ones that start so. The arrows move along it, Tab completes the one pointed at, Enter runs it and Esc closes the list.
+
+**How it looks.** An answer is shown with its Markdown format, and the address of a link is always in sight; only web links can be opened. Diffs and the result of the checks are colored. A name such as `__init__.py` written without backticks loses its underscores, as in any Markdown.
+
 **What the agent can do.** It reads any file that may not hold secrets, ignored or outside the project included; edits and writes files of the project; runs commands under [the same rules](#commands) as the rest of xsidian-shell; keeps a task list; asks you questions, with options or your own answer; and reads the skills of your [packages](#packages-beta). It is given the same project notes as the other agents.
 
 **A large task.** When the agent finds that a task could not be finished from your message and `git diff` alone (work for several sessions, a wait on something outside, parts you want delivered apart), it looks at the code, asks what only you can decide and, before changing anything, you are asked how to go on. Touching several parts is not enough.

@@ -971,7 +971,17 @@ David wants to operate xsidian from a screen, as with Claude Code or Pi, startin
 - Tried with the built binary and no tokens: the commands, several lines, a long paste, zoom and leaving; with a scripted model, an approval and Ctrl-C during `sleep`.
 - pi-tui writes a space where it leaves the cursor on stopping, which overwrote the first letter of the last line. The screen leaves the cursor on an empty line.
 - Tried with Ergo on a toy repository (2026-12-27): a question, and a small change committed on a new branch; about 0.011 USD. Not tried on the screen with Bedrock: a large change, `/resume` and a delicate command.
-- Next, each with its own plan: completion, switching models (done, see "Choosing the model"), Markdown and colors.
+- Next, each with its own plan: completion, switching models (done, see "Choosing the model"), Markdown and colors (all done).
+
+### Completion, format and colors (2026-12-29, branch `feat/screen-format`)
+
+The commands had to be remembered or asked with `/help`, and an answer showed its signs (`**this**`, `## this`) in one color. Both parts use what `pi-tui` has, so there is no new dependency.
+
+- **Completion is of the command name only,** by how it starts and not by the fuzzy search of the library: Enter runs the one pointed at, and a mistake such as `/nw` would run `/new` and forget the conversation. Files and arguments are not completed. The list of commands and `/help` come from one table.
+- **Only what the agent answered is read as Markdown.** Everything else is colored line by line without changing a letter, and the command line stays without colors, as it may go to a file. The document of a large change is not formatted either: it is approved by its exact text, and Markdown hides HTML comments.
+- Options of the Markdown that keep the text: no formulas (`$NAME` was read as one), the numbers of a list as written (`1.` and `3.` came out as 1 and 2) and the backslashes as written.
+- A link shows its address even where the terminal can open it, and only `http` and `https` are opened.
+- Limits: `__name__` without backticks is read as bold; an HTML comment in an answer is hidden; code is in one color, as coloring it by language would load Pi every time.
 
 ## Resume a document in gentle-shell
 

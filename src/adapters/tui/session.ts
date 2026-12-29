@@ -1,6 +1,7 @@
 // The loop of the screen: read a message, do what it asks, show what came of it, and again.
 import { parseInput, SCREEN_COMMANDS, type Input } from '../arguments.ts'
 import { clean, formatError } from '../report.ts'
+import type { Completion } from './complete.ts'
 import type { Screen } from './screen.ts'
 
 /** What a message can set off. Each one shows its own result. */
@@ -28,17 +29,36 @@ export interface Actions {
 /** Said before a message an extension sends, so it is not taken for something the person wrote. */
 const SENT_BY_EXTENSION = '[Sent by an extension]'
 
+/** Each command of the screen, in the order it is listed. */
+const COMMANDS: Record<(typeof SCREEN_COMMANDS)[number], { argument?: string; description: string }> = {
+  help: { description: 'shows this' },
+  new: { description: 'forgets the conversation' },
+  compact: { argument: '[focus]', description: 'summarizes the older messages now, so each one sends less' },
+  model: { argument: '[text]', description: 'chooses the model of every agent, from a list to search' },
+  commit: { description: 'commits what xsidian-shell changed' },
+  doctor: { description: 'checks Git, the configuration and the visible files; calls no model' },
+  resume: { argument: '[name]', description: 'continues the large change of this branch, or changes it' },
+  exit: { description: 'leaves' },
+}
+
+const LISTED = Object.entries(COMMANDS)
+  .map(([name, { argument, description }]) => `${`/${name} ${argument ?? ''}`.padEnd(18)}${description}`)
+  .join('\n')
+
+/** What can be completed: our commands, and those extensions add that ours do not hide. */
+export function completions(added: ReturnType<Actions['commands']>): Completion[] {
+  const ours = Object.entries(COMMANDS).map(([name, { argument, description }]) => ({
+    name,
+    description: argument ? `${argument} ${description}` : description,
+  }))
+  return [...ours, ...added.filter(({ name }) => !(name.toLowerCase() in COMMANDS))]
+}
+
 const HELP = `
-/help             shows this
-/new              forgets the conversation
-/compact [focus]  summarizes the older messages now, so each one sends less
-/model [text]     chooses the model of every agent, from a list to search
-/commit           commits what xsidian-shell changed
-/doctor           checks Git, the configuration and the visible files; calls no model
-/resume [name]    continues the large change of this branch, or changes it
-/exit             leaves
+${LISTED}
 
 Enter sends, Alt+Enter adds a line and the up arrow brings back an earlier message.
+A slash lists the commands, and Tab completes the one pointed at.
 Anything else is a message: it calls Bedrock and spends tokens. It is remembered until
 /new or leaving. A large task is offered as a plan in tasks before anything is changed.
 Esc stops it, or cancels a question. Ctrl-C closes a window of an extension, clears the
