@@ -197,7 +197,14 @@ export function createShell(
       if (signal?.aborted) return { approved: true }
 
       const restore = hold()
-      const spawned = spawnBackground(root, command, env, onOutput)
+      let spawned: ReturnType<typeof spawnBackground>
+      try {
+        spawned = spawnBackground(root, command, env, onOutput)
+      } catch (error) {
+        // Such as a command too long to be given to a program.
+        running--
+        throw error
+      }
       // Should the program end while it starts.
       const abandon = () => {
         spawned.kill('SIGKILL')

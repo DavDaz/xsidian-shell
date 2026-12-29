@@ -468,3 +468,15 @@ test('a group that is gone is not signalled, though something outside it holds t
     process.kill(pid, 'SIGKILL')
   }
 }, 10_000)
+
+test('one that cannot be launched does not leave the configuration held as it was', async () => {
+  const { start, shell, root } = open()
+  write(root, CONFIG, 'before')
+  expect(await failure(start('echo a\0b'))).not.toBe('')
+
+  // An edit of the person, which the next command must keep.
+  write(root, CONFIG, 'edited')
+  await shell.run('true')
+
+  expect(readFileSync(join(root, CONFIG), 'utf8')).toBe('edited')
+})
