@@ -236,9 +236,11 @@ export function createShell(
       if (refused) return refused
       const restore = hold()
       try {
-        const options = { timeoutMs, maxOutput, env, stopLeftovers, live, signal: live?.signal ?? signal, onInterrupt: restore }
+        let changed = false
+        const onEnd = () => void (changed = restore())
+        const options = { timeoutMs, maxOutput, env, stopLeftovers, live, signal: live?.signal ?? signal, onEnd }
         const result = await execute(root, command, options)
-        if (!restore()) return { approved: true, ...result }
+        if (!changed) return { approved: true, ...result }
 
         live?.onOutput(PUT_BACK)
         onRestored(command)
@@ -319,7 +321,7 @@ function execute(
     stopLeftovers,
     live,
     signal,
-    onInterrupt,
+    onEnd,
   }: {
     timeoutMs: number
     maxOutput: number
@@ -327,8 +329,8 @@ function execute(
     stopLeftovers: boolean
     live?: Live
     signal?: AbortSignal
-    /** Run before the program ends, when the terminal stops it with the command running. */
-    onInterrupt(): void
+    /** Run once the command ended, or was killed as the program ends. A signal finds it done. */
+    onEnd(): void
   },
 ): Promise<Omit<Extract<CommandResult, { approved: true }>, 'approved'>> {
   // Cancelled while the person was being asked.
@@ -345,11 +347,11 @@ function execute(
       stdio: ['ignore', 'pipe', 'ignore'],
     })
 
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     // A detached group does not get the Ctrl-C of the terminal, nor that it closed, so it is passed on.
     const interrupted = (signal: NodeJS.Signals) => {
       kill()
-      onInterrupt()
+      onEnd()
       process.exit(128 + constants.signals[signal])
     }
     const unlisten = () => void process.off('SIGINT', interrupted).off('SIGTERM', interrupted).off('SIGHUP', interrupted)
@@ -402,6 +404,11 @@ function execute(
       clearTimeout(timer)
       clearTimeout(quiet)
       signal?.removeEventListener('abort', cancel)
+      try {
+        onEnd()
+      } catch (error) {
+        reject(error)
+      }
       unlisten()
       resolve({ exitCode, output: `${cut ? CUT : ''}${output}${note}`, ...(stopped ? { stopped } : {}) })
     }

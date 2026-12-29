@@ -399,6 +399,21 @@ test.each([
   }
 }, 20_000)
 
+test('a signal that comes just as a command ends finds the configuration put back', async () => {
+  // It comes as soon as the command no longer listens to it.
+  const { root, child } = program(`const off = process.off.bind(process)
+process.off = (name, listener) => {
+  off(name, listener)
+  if (name === 'SIGTERM') process.kill(process.pid, 'SIGTERM')
+  return process
+}
+await shell.run('echo x > ${CONFIG}')`)
+  await child.exited
+
+  expect(child.signalCode).toBe('SIGTERM')
+  expect(existsSync(join(root, CONFIG))).toBe(false)
+})
+
 test('no listener is left when a command cannot be launched or is refused', async () => {
   const before = counts()
   const { start, bash } = open()

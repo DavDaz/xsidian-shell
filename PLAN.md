@@ -1128,7 +1128,7 @@ David asked whether commands in the background could be seen. They could not: on
 - Tried without tokens: the real program on a pseudo-terminal, with a package model (`test/cli.test.ts`).
 - Trial with Bedrock (2026-12-29, Ergo, about 0.10 USD, a toy repository). Asked to leave a server running, the agent used `background` by itself, asked it with `curl` and read its output with `jobs`. `s` stopped it, Esc left another running and `/exit` took it. The planner, the worker and the reviewer of a large task were seen in their purple cards; it was stopped in its first task.
 - An independent check before the commit found that a job stopped in its first second was told as failed, and that a group already gone could be signalled again if its number was reused. Both fixed.
-- A test that failed once in many runs was a real gap: a signal that came just after a command was launched, and before it was listened to, ended the program and left the command running. The signals are now listened to from before the launch, for a job and for a command in the foreground, which had it too.
+- A test that failed once in many runs was a real gap: a signal that came just after a command was launched, and before it was listened to, ended the program and left the command running. The signals are now listened to from before the launch, for a job and for a command in the foreground, which had it too. In the same way, the configuration is put back before a command that ended stops listening, and closing the terminal also removes the copy of a review.
 
 ## Resume a document in gentle-shell
 

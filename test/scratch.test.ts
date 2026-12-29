@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
 import { existsSync, lstatSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { createScratch } from '../src/adapters/scratch.ts'
 import { git, tempDirectory, tempRepo, write } from './temp-repo.ts'
 
@@ -147,4 +147,30 @@ test('commands get a clean environment with its home and temporary folder inside
   expect(scratch.env.PATH).toBe(process.env.PATH)
   delete process.env.XSIDIAN_SHELL_SECRET
   await scratch.close()
+})
+
+test.each([
+  ['SIGINT', 130],
+  ['SIGTERM', 143],
+  ['SIGHUP', 129],
+] as const)('%s removes the copy, though nothing runs in it', async (signal, code) => {
+  const root = tempRepo({ 'a.ts': 'a\n' })
+  const folder = tempDirectory()
+  write(
+    folder,
+    'program.ts',
+    `import { createScratch } from ${JSON.stringify(resolve(import.meta.dirname, '../src/adapters/scratch.ts'))}
+console.log((await createScratch(${JSON.stringify(root)})).work)
+setInterval(() => {}, 1000)
+`,
+  )
+  const child = Bun.spawn([process.execPath, join(folder, 'program.ts')], { stdout: 'pipe', timeout: 20_000 })
+  const { value } = await child.stdout.getReader().read()
+  const work = new TextDecoder().decode(value).trim()
+  expect(existsSync(work)).toBe(true)
+
+  child.kill(signal)
+
+  expect(await child.exited).toBe(code)
+  expect(existsSync(work)).toBe(false)
 })

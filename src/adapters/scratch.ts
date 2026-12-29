@@ -2,7 +2,7 @@
 // what was there before it. After gentle-shell's verifier. It is not a sandbox.
 import { existsSync, rmSync } from 'node:fs'
 import { copyFile, lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rm, symlink } from 'node:fs/promises'
-import { homedir, tmpdir } from 'node:os'
+import { constants, homedir, tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { isOutside, isSensitive, runGit } from './git-project.ts'
 import { DATA_FOLDER } from './task-store.ts'
@@ -50,11 +50,11 @@ export async function createScratch(root: string, { from }: { from?: string } = 
   const remove = () => rmSync(folder, { recursive: true, force: true })
   // A signal ends the program without closing. With a command running, its shell ends it, after killing the command.
   const interrupted = (signal: NodeJS.Signals) => {
-    if (process.listenerCount(signal) === 0) process.exit(signal === 'SIGINT' ? 130 : 143)
+    if (process.listenerCount(signal) === 0) process.exit(128 + constants.signals[signal])
   }
-  process.once('exit', remove).once('SIGINT', interrupted).once('SIGTERM', interrupted)
+  process.once('exit', remove).once('SIGINT', interrupted).once('SIGTERM', interrupted).once('SIGHUP', interrupted)
   const close = async () => {
-    process.off('exit', remove).off('SIGINT', interrupted).off('SIGTERM', interrupted)
+    process.off('exit', remove).off('SIGINT', interrupted).off('SIGTERM', interrupted).off('SIGHUP', interrupted)
     await rm(folder, { recursive: true, force: true })
   }
 
