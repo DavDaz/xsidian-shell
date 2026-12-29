@@ -1,0 +1,4 @@
+# Loaded before every test file, so its cleanup runs after every test. Loaded only by an import, it would
+# clean up in the first file that imports it, and the others would leave their folders in /tmp.
+[test]
+preload = ["./test/temp-repo.ts"]

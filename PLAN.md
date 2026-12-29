@@ -929,6 +929,15 @@ gentle-shell asks whoever writes a change to update the help text and the docs t
 - The planner already asks each task to carry its documentation. The reviewer is not told, as in gentle-shell the rule is for the writer only, so a stale document blocks nothing.
 - Limits: the program cannot tell whether a document was missed. It costs a search and the reading of what it finds, within the same turns and reading budget. Not tried with a real model.
 
+### The temporary folders of the tests (2026-12-29, branch `fix/test-temp-folders`)
+
+`/tmp` ran out of inodes, so no command could start: 34,841 `xsidian-*` folders, 2.6 GB, all 1,048,576 inodes used. One full run of the tests left 495 of them.
+
+- **Cause:** `test/temp-repo.ts` registers its `afterEach` when it is loaded. Bun runs all test files in one process and loads the module once, so the hook belonged only to the first file that imported it. Alone, a file left nothing; two together left those of the second.
+- `bunfig.toml` preloads the helper, so the hook applies to every file. The build already keeps the executable from reading a `bunfig.toml`.
+- A run now leaves one folder, the output of a long command, which `coding-tools/output.ts` removes when the process exits: the test runner does not get there.
+- A new hook for every test goes in a preloaded file, not at the top of a helper.
+
 ## Pending: gaps against gentle-shell
 
 Reviewed on 2026-12-26 and 2026-12-27 against gentle-shell 5.4.0, installed in `~/.local/lib/node_modules/gentle-pi/`. The aim is to follow its way of working; a difference needs a reason David agreed to. Done: which commands ask, test first, statuses (A), the risk list (B), the final review (C) and the probes (D).
