@@ -385,6 +385,30 @@ test('a signal while a job starts kills it and puts the configuration back', asy
   expect(existsSync(join(root, CONFIG))).toBe(false)
 })
 
+test.each([
+  ['a job', 'jobs.start'],
+  ['a command', 'shell.run'],
+])('a signal that comes just as %s is launched leaves nothing running', async (_, launch) => {
+  // The command signals the program itself, before anything else it does.
+  const all = Array.from({ length: 5 }, () => program(`${launch}('kill -TERM $PPID; sleep 30 & echo $! > job.pid; wait')`))
+  for (const { root, child } of all) {
+    expect(await child.exited).toBe(143)
+    // It may have been killed before it wrote it.
+    await Bun.sleep(100)
+    if (existsSync(join(root, 'job.pid'))) await gone(await pidIn(join(root, 'job.pid')))
+  }
+}, 20_000)
+
+test('no listener is left when a command cannot be launched or is refused', async () => {
+  const before = counts()
+  const { start, bash } = open()
+  await failure(start('echo a\0b'))
+  await failure(bash({ command: 'echo a\0b' }))
+  await failure(open({ answer: 'no' }).start('rm -rf old'))
+
+  expect(counts()).toEqual(before)
+})
+
 test('a program that ends by itself or by an error leaves no job', async () => {
   for (const [body, code] of [
     ['await job()\nawait Bun.sleep(200)\nprocess.exit(0)', 0],
@@ -480,3 +504,13 @@ test('one that cannot be launched does not leave the configuration held as it wa
 
   expect(readFileSync(join(root, CONFIG), 'utf8')).toBe('edited')
 })
+
+test('one that is slow to stop, and is stopped as it starts, is told as stopped', async () => {
+  const { start, jobs } = open({ graceMs: 500 })
+  const said = failure(start("trap '' TERM; echo ready; sleep 30"))
+  await until(() => jobs.list()[0]?.output().text === 'ready\n')
+
+  void jobs.stop(1, 'person')
+
+  expect(await said).toContain('The person stopped it as it started')
+}, 10_000)

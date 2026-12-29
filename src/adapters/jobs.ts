@@ -44,15 +44,20 @@ export function createJobs(
   }
   const held: Held[] = []
   let listening = false
+  /** The ones being started. */
+  let starting = 0
 
   const running = () => held.filter((one) => !one.job.end)
   const killAll = () => running().forEach((one) => one.kill())
   // Later, so who else listens to the signal runs first: a command in course puts the configuration back.
   const interrupted = (signal: NodeJS.Signals) => void setImmediate(() => process.exit(128 + constants.signals[signal]))
 
-  /** Only while a job runs: a signal does nothing by itself once it is listened to. */
+  /**
+   * Only while a job runs or starts: a signal does nothing by itself once it is listened to. From before it is launched, as
+   * a signal that came just after would end the program and leave it.
+   */
   function listen(): void {
-    const on = running().length > 0
+    const on = starting > 0 || running().length > 0
     if (on === listening) return
     listening = on
     const change = on ? 'on' : 'off'
@@ -85,8 +90,20 @@ export function createJobs(
         kept = kept.slice(-TRIMMED)
         cut = true
       }
-      const started = await shell.start(command, { onOutput: add, signal })
-      if (!started.approved || !started.process) return started
+      starting++
+      listen()
+      const launched = () => {
+        starting--
+        listen()
+      }
+      const started = await shell.start(command, { onOutput: add, signal }).catch((error: unknown) => {
+        launched()
+        throw error
+      })
+      if (!started.approved || !started.process) {
+        launched()
+        return started
+      }
 
       const spawned = started.process
       const since = performance.now()
@@ -123,10 +140,11 @@ export function createJobs(
         },
       }
       held.push(one)
-      listen()
+      launched()
 
-      // One that ended by now is answered with the call, which tells the agent.
-      if ((await spawned.settled) !== undefined) {
+      // One that ended by now, or is being stopped, is answered with the call, which tells the agent.
+      const exitCode = await spawned.settled
+      if (exitCode !== undefined || stopping) {
         await done
         one.told = true
       } else void done.then(() => end!.stopped || onEnd(job))

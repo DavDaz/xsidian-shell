@@ -336,14 +336,32 @@ function execute(
   const program = (live && Bun.which('bash')) || '/bin/sh'
   const limit = live ? live.timeoutMs : timeoutMs
 
-  return new Promise((resolve) => {
-    // The script sends errors to the same pipe, so both keep their order. Its own group can be killed whole.
-    const child = spawn(program, ['-c', 'exec 2>&1; eval "$1"', 'sh', command], {
+  // The script sends errors to the same pipe, so both keep their order. Its own group can be killed whole.
+  const launch = () =>
+    spawn(program, ['-c', 'exec 2>&1; eval "$1"', 'sh', command], {
       cwd,
       env,
       detached: true,
       stdio: ['ignore', 'pipe', 'ignore'],
     })
+
+  return new Promise((resolve) => {
+    // A detached group does not get the Ctrl-C of the terminal, nor that it closed, so it is passed on.
+    const interrupted = (signal: NodeJS.Signals) => {
+      kill()
+      onInterrupt()
+      process.exit(128 + constants.signals[signal])
+    }
+    const unlisten = () => void process.off('SIGINT', interrupted).off('SIGTERM', interrupted).off('SIGHUP', interrupted)
+    // From before it is launched, as a signal that came just after would end the program and leave it.
+    process.once('SIGINT', interrupted).once('SIGTERM', interrupted).once('SIGHUP', interrupted)
+    let child: ReturnType<typeof launch>
+    try {
+      child = launch()
+    } catch (error) {
+      unlisten()
+      throw error
+    }
 
     let output = ''
     let cut = false
@@ -371,13 +389,6 @@ function execute(
         // The group is already gone.
       }
     }
-    // A detached group does not get the Ctrl-C of the terminal, nor that it closed, so it is passed on.
-    const interrupted = (signal: NodeJS.Signals) => {
-      kill()
-      onInterrupt()
-      process.exit(128 + constants.signals[signal])
-    }
-    process.once('SIGINT', interrupted).once('SIGTERM', interrupted).once('SIGHUP', interrupted)
     const stop = (why: 'timeout' | 'cancelled') => {
       stopped = why
       kill()
@@ -391,7 +402,7 @@ function execute(
       clearTimeout(timer)
       clearTimeout(quiet)
       signal?.removeEventListener('abort', cancel)
-      process.off('SIGINT', interrupted).off('SIGTERM', interrupted).off('SIGHUP', interrupted)
+      unlisten()
       resolve({ exitCode, output: `${cut ? CUT : ''}${output}${note}`, ...(stopped ? { stopped } : {}) })
     }
 
