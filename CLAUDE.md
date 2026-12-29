@@ -115,6 +115,10 @@ The interfaces in `core/project.ts` are split by permission, and each has one ad
 - `fakeRegistry(files, published)`: a `fetch` that answers as the npm registry for one package.
 - `providerSource(id)` and `modelSource(answer)`: the source of a package with code, for the loader and the program. `cli.test.ts` runs the program with a home of its own and no way to reach AWS.
 
+## Our own packages
+
+`packages/` holds packages for xsidian-shell that are not part of the program: they are installed with `add ./packages/<name>`. `xsidian-package-creator` is a skill whose `references/guide.md` is the guide for authors: a change to what a package can bring updates it.
+
 ## Not part of the application
 
 `.claude/skills/` (installed AWS skills) and `.engram/` (synced memory, committed on its own as `chore: sync engram memories`) are most of the tracked files. Leave them out of searches and of feature commits.

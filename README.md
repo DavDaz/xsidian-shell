@@ -251,7 +251,7 @@ A package is an npm package that adds what does not come with xsidian-shell. Non
 - **code that adds models**, so the agents can run on something other than Amazon Bedrock.
 
 ```bash
-xsidian-shell add npm:@dietrichgebert/ponytail   # or npm:name@version
+xsidian-shell add npm:@dietrichgebert/ponytail   # or npm:name@version, or ./folder
 xsidian-shell packages                           # what is installed, what each skill is for and which bring code
 xsidian-shell remove @dietrichgebert/ponytail
 ```
@@ -283,68 +283,17 @@ xsidian-shell remove @dietrichgebert/ponytail
 
 ### Making a package
 
-`package.json` declares the files that are loaded in `xsidian.extensions`, each one by its path, without globs. With an `xsidian` field the `pi` one is not read, so skills are declared there too. Publish it to npm with the keyword `xsidian-package`, so it can be told apart.
+**[How to make a package](packages/xsidian-package-creator/skills/create-xsidian-package/references/guide.md)** goes step by step, from an empty folder to npm: a skill, which needs no code, and a model. It is part of a skill that makes them with you. From the folder of this repository, install it, then ask for the package you want:
 
-```json
-{
-  "name": "xsidian-echo",
-  "version": "1.0.0",
-  "keywords": ["xsidian-package"],
-  "xsidian": { "extensions": ["./index.ts"], "skills": ["./skills"] },
-  "peerDependencies": { "@strands-agents/sdk": "*" }
-}
+```bash
+xsidian-shell add ./packages/xsidian-package-creator
 ```
 
-An entry exports by default a function, which may be `async`. It gets `xsidian.Model`, the class of [Strands](https://github.com/strands-agents/harness-sdk) that xsidian-shell runs, to extend, and `xsidian.provider()`, to add models. This `index.ts` answers with what it was told:
+In short:
 
-```ts
-import type { Message, Model, ModelStreamEvent } from '@strands-agents/sdk'
-
-interface Xsidian {
-  Model: typeof Model
-  provider(provider: { id: string; models: { id: string; name: string; contextWindow: number; maxTokens: number }[]; create(modelId: string): Model }): void
-}
-
-export default function (xsidian: Xsidian) {
-  class Echo extends xsidian.Model {
-    private config = {}
-
-    updateConfig(config: object) {
-      this.config = { ...this.config, ...config }
-    }
-
-    getConfig() {
-      return this.config
-    }
-
-    // Call your service here, and give back its answer as these events.
-    async *stream(messages: Message[]): AsyncIterable<ModelStreamEvent> {
-      const last = messages.at(-1)?.content.map((block) => (block.type === 'textBlock' ? block.text : '')).join('')
-      yield { type: 'modelMessageStartEvent', role: 'assistant' }
-      yield { type: 'modelContentBlockStartEvent' }
-      yield { type: 'modelContentBlockDeltaEvent', delta: { type: 'textDelta', text: `You said: ${last}` } }
-      yield { type: 'modelContentBlockStopEvent' }
-      yield { type: 'modelMessageStopEvent', stopReason: 'endTurn' }
-    }
-
-    // Optional. Called when this model is not used any more.
-    close() {}
-  }
-
-  xsidian.provider({
-    id: 'echo',
-    models: [{ id: 'one', name: 'Echo', contextWindow: 100_000, maxTokens: 8_000 }],
-    create: () => new Echo(),
-  })
-}
-```
-
-It installs and loads, but it cannot do a step: **every step of xsidian-shell ends with a tool call**, so a real model has to take the system prompt and the tools in the second argument of `stream()` and answer with the calls it asks for.
-
-- `create` gives a new model each time: one for each run of a step, and one for the conversation of the screen until `/new` or `/model`. Keep in it what belongs to one conversation, and end in `close()` what you started. What `close()` throws is ignored, and it is waited for 5 seconds at most.
-- `updateConfig` has to merge, as xsidian-shell sets `contextWindowLimit` with it.
-- The provider id has only lowercase letters, digits and dashes, and cannot be one another package added. A model id has no spaces.
-- Import from `@strands-agents/sdk` for types only: peers are not installed.
+- `package.json` says what it brings: `"xsidian": { "skills": ["./skills"], "extensions": ["./index.ts"] }`. Each entry of `extensions` is the path of one file, without globs. With an `xsidian` field the `pi` one is not read.
+- `xsidian-shell add ./folder` installs a package you are writing, without npm. It is a copy, without hidden files, `node_modules`, links or what may hold secrets, so add it again after a change.
+- Publish it to npm with the keyword `xsidian-package`, so it can be told apart.
 
 xsidian-shell does not run the extensions of Pi (`pi.extensions`), which are written for Pi: for them, use [gentle-shell](https://github.com/Gentleman-Programming/gentle-shell). `packages` names a package installed before only for them, so you can remove it; `~/.xsidian-shell/pi`, where they kept their settings, can be deleted.
 

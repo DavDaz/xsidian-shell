@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, join, sep } from 'node:path'
+import { dirname, join, resolve, sep } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { z } from 'zod'
 import { XsidianError } from '../core/errors.ts'
@@ -66,6 +66,8 @@ export interface InstalledPackage {
 export const packagesFolder = (home: string = homedir()) => join(home, DATA_FOLDER, 'packages')
 
 const Release = z.object({ name: z.string(), version: z.string(), dist: z.object({ tarball: z.string(), integrity: z.string() }) })
+/** The `package.json` of a folder. */
+const Authored = z.object({ name: z.string().regex(new RegExp(`^${NAME}$`)), version: z.string().min(1) })
 const Index = z.object({
   name: z.string(),
   version: z.string(),
@@ -273,13 +275,21 @@ export async function installDependencies(folder: string): Promise<void> {
   }
 }
 
-/** Installs `npm:name` or `npm:name@version`. Without `code`, only the documents of its skills are kept. */
-export async function installPackage(home: string, source: string, fetch: Fetch = globalThis.fetch, code?: Code): Promise<Installation> {
-  const [, asked, wanted = 'latest'] = SOURCE.exec(source) ?? []
-  if (!asked) throw new XsidianError(`xsidian-shell only installs packages from npm, written as npm:name or npm:name@version, not ${visible(source)}`)
+/** What is to be installed, wherever it comes from. */
+interface Package {
+  name: string
+  version: string
+  /** How to name it to the person. */
+  what: string
+  files: Map<string, Blob>
+}
 
-  const what = `${asked}@${wanted}`
-  const answer = await download(fetch, `${REGISTRY}${asked}/${wanted}`, what)
+async function fromNpm(source: string, fetch: Fetch): Promise<Package> {
+  const [, name, wanted = 'latest'] = SOURCE.exec(source) ?? []
+  if (!name) throw new XsidianError(`xsidian-shell installs packages from npm, written as npm:name or npm:name@version, or from a folder, as ./name, not ${visible(source)}`)
+
+  const what = `${name}@${wanted}`
+  const answer = await download(fetch, `${REGISTRY}${name}/${wanted}`, what)
   let release: z.infer<typeof Release>
   try {
     release = Release.parse(JSON.parse(Buffer.from(answer).toString()))
@@ -287,7 +297,7 @@ export async function installPackage(home: string, source: string, fetch: Fetch 
     throw new XsidianError(`What npm says of ${what} cannot be read`)
   }
   const { version, dist } = release
-  if (release.name !== asked) throw new XsidianError(`npm answered with another package for ${what}`)
+  if (release.name !== name) throw new XsidianError(`npm answered with another package for ${what}`)
   if (!dist.tarball.startsWith(REGISTRY)) throw new XsidianError(`${what} is not stored in registry.npmjs.org, so it is not installed`)
 
   const tarball = await download(fetch, dist.tarball, what)
@@ -295,8 +305,46 @@ export async function installPackage(home: string, source: string, fetch: Fetch 
   if (!hashes.includes(`sha512-${createHash('sha512').update(tarball).digest('base64')}`)) {
     throw new XsidianError(`The integrity of ${what} does not match what npm announced: nothing was installed`)
   }
+  return { name, version, what, files: await unpack(tarball, what) }
+}
 
-  const files = await unpack(tarball, what)
+/** A path, and not a name: `demo` alone would be read as one of npm by mistake. */
+const isFolder = (source: string) => /^(\/|\.\.?(\/|$))/.test(source)
+
+/** A package its author is writing, copied as npm would publish it: without what is hidden, installed, linked or secret. */
+async function fromFolder(source: string): Promise<Package> {
+  const root = resolve(source)
+  const what = visible(source)
+  const files = new Map<string, Blob>()
+  let size = 0
+  const walk = async (inside: string) => {
+    const found = await readdir(join(root, inside), { withFileTypes: true }).catch((error: Error) => {
+      throw new XsidianError(`Cannot read ${what}: ${error.message}`)
+    })
+    for (const entry of found) {
+      const path = inside ? `${inside}/${entry.name}` : entry.name
+      if (isHidden(entry.name) || isSensitive(path)) continue
+      if (entry.isDirectory()) await walk(path)
+      if (!entry.isFile()) continue
+      const file = Bun.file(join(root, path))
+      size += file.size
+      if (size > MAX_UNPACKED) throw new XsidianError(`${what} is too large to install`)
+      files.set(path, file)
+    }
+  }
+  await walk('')
+
+  try {
+    const { name, version } = Authored.parse(JSON.parse((await files.get('package.json')?.text()) ?? ''))
+    return { name, version, what, files }
+  } catch {
+    throw new XsidianError(`${what} needs a package.json with a name npm would take and a version`)
+  }
+}
+
+/** Installs `npm:name`, `npm:name@version` or a folder. Without `code`, only the documents of its skills are kept. */
+export async function installPackage(home: string, source: string, fetch: Fetch = globalThis.fetch, code?: Code): Promise<Installation> {
+  const { name: asked, version, what, files } = isFolder(source) ? await fromFolder(source) : await fromNpm(source, fetch)
   const { manifest, code: declaredCode, ofPi } = await declared(files)
   const own = new Map([...files].filter(([path]) => path !== INDEX && !INSTALL_SETTINGS.test(path)))
   const entries = entryFiles(declaredCode, own, what)

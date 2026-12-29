@@ -84,7 +84,7 @@ test('says which files of the skills folders are not skills it can read', async 
   expect(result).toMatchObject({ skills: ['a'], unread: ['skills/b/SKILL.md'] })
 })
 
-test.each(['git:github.com/me/demo', './demo', 'demo', 'npm:../demo', 'npm:demo@../x', 'npm:@me/../x'])(
+test.each(['git:github.com/me/demo', 'demo', 'npm:../demo', 'npm:demo@../x', 'npm:@me/../x'])(
   'takes only npm packages, so %p is refused without asking anyone',
   async (source) => {
     const registry = await fakeRegistry({ 'skills/a/SKILL.md': skill('a') })
@@ -422,4 +422,57 @@ test('the code for Pi is said as unused when the code for xsidian-shell is accep
   const result = await installPackage(tempDirectory(), 'npm:demo', registry.fetch, { accept: async () => true, dependencies: async () => {} })
 
   expect(result).toMatchObject({ unused: ['pi.extensions'], extensions: true })
+})
+
+/** A package being written, which npm does not have. */
+function authored(files: Record<string, string> = {}) {
+  const folder = tempDirectory()
+  const all = { 'package.json': JSON.stringify({ name: 'mine', version: '0.1.0', xsidian: { extensions: ['index.ts'], skills: ['skills'] } }), 'index.ts': 'one', 'skills/a/SKILL.md': skill('a'), ...files }
+  for (const [path, content] of Object.entries(all)) write(folder, path, content)
+  return folder
+}
+
+const nobody: Fetch = async (url) => {
+  throw new Error(`asked ${url}`)
+}
+
+test('installs a package from a folder, asking for its code, and again when it changes', async () => {
+  const home = tempDirectory()
+  const folder = authored({ 'node_modules/big/index.js': '', '.git/config': '', 'src/id_rsa': 'private', '.env': 'TOKEN=1' })
+  symlinkSync(join(folder, 'src/id_rsa'), join(folder, 'link.txt'))
+  const { code, asked } = codeAnswer(true, async () => {})
+
+  const result = await installPackage(home, folder, nobody, code)
+
+  expect(result).toMatchObject({ name: 'mine', version: '0.1.0', skills: ['a'], extensions: true })
+  expect(filesIn(installed(home, 'mine'))).toEqual(['index.ts', 'package.json', 'skills/a/SKILL.md', 'xsidian-shell.json'])
+
+  write(folder, 'index.ts', 'two')
+  await installPackage(home, folder, nobody, code)
+
+  expect(readFileSync(installed(home, 'mine', 'index.ts'), 'utf8')).toBe('two')
+  expect(asked).toEqual(['mine 0.1.0', 'mine 0.1.0'])
+})
+
+test('the code of a folder that is not accepted is not saved', async () => {
+  const home = tempDirectory()
+
+  await installPackage(home, authored(), nobody, codeAnswer(false).code)
+
+  expect(filesIn(installed(home, 'mine'))).toEqual(['package.json', 'skills/a/SKILL.md', 'xsidian-shell.json'])
+})
+
+test.each([
+  ['no package.json', 'not json'],
+  ['a name that leads out', JSON.stringify({ name: '../x', version: '1.0.0' })],
+  ['no version', JSON.stringify({ name: 'mine' })],
+])('refuses a folder with %s', async (_, content) => {
+  const home = tempDirectory()
+
+  await expect(installPackage(home, authored({ 'package.json': content }), nobody)).rejects.toThrow('package.json')
+  untouched(home)
+})
+
+test('says when the folder is not there', async () => {
+  await expect(installPackage(tempDirectory(), './not-here', nobody)).rejects.toThrow('not-here')
 })

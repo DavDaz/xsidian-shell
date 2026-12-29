@@ -40,7 +40,7 @@ Usage:
   xsidian-shell [--model <id>] [--region <region>] [--profile <profile>]
   xsidian-shell "<request>" [--model <id>] [--region <region>] [--profile <profile>]
   xsidian-shell resume [feature] [--model <id>] [--region <region>] [--profile <profile>]
-  xsidian-shell add npm:<package>[@version]
+  xsidian-shell add npm:<package>[@version] | ./<folder>
   xsidian-shell packages
   xsidian-shell remove <package>
   xsidian-shell doctor
@@ -74,14 +74,15 @@ task left uncommitted. Between tasks and on resume you can change something: the
 plan is rewritten and only the tasks it affects are done again. resume <feature>
 also takes a change to a finished feature, on its branch. xsidian-shell never pushes.
 What it explored is saved in .xsidian-shell/.
-add installs a package from npm for all your projects, in
-~/.xsidian-shell/packages; packages lists them and remove deletes one. A package
-can bring skills, those of a Pi package (pi.dev/packages) included: guides the agent
-of the screen, the planner and the worker read when one fits. It can also bring code
-that adds models, which it declares in xsidian.extensions. add asks before it saves
-code: it runs with all your permissions, past the checks of xsidian-shell. Without a
-terminal no code is saved. A request, resume and the screen load it. No installation
-script is run, and a screen already open does not see what is added.
+add installs a package from npm, or from a folder while you write one, for all your
+projects, in ~/.xsidian-shell/packages; packages lists them and remove deletes one.
+The README says how to make one. A package can bring skills, those of a Pi package
+(pi.dev/packages) included: guides the agent of the screen, the planner and the
+worker read when one fits. It can also bring code that adds models, which it
+declares in xsidian.extensions. add asks before it saves code: it runs with all your
+permissions, past the checks of xsidian-shell. Without a terminal no code is saved.
+A request, resume and the screen load it. No installation script is run, and a
+screen already open does not see what is added.
 /model on the screen chooses the model of every agent, from those of Bedrock your
 account offers and those of your packages, named <provider>/<model>, and saves it in
 ~/.xsidian-shell/settings.json for every project, commands included. --model and the
