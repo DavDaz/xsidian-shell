@@ -1023,7 +1023,7 @@ David wants packages as in Pi: what does not come with xsidian-shell can be adde
 - **Spike before it (not in the repository).** A subclass of the Strands `Model` over `query()` of the Claude Agent SDK, with Claude Haiku on the subscription, ran with `openSession` unchanged: its tools served by an in-process MCP server that waits for Strands to run them, two tools in a turn, structured answer, memory across two messages, the limit of turns, abort with no process left, and loading from a compiled program. Not tried: `/compact`, changing model midway, several agents at once, larger models, the whole flow.
 - **`add ./folder`** (2026-12-29) installs a package that is being written, as an author could only try one by publishing it. It is a copy that goes through the same question, not a link: what runs is what was accepted.
 - **Our own packages live in `packages/`** (2026-12-29). The first is `xsidian-package-creator`, a skill that helps to make packages, asked for by David. The guide for authors is one of its documents, so people and agents read the same one, and `test/package-guide.test.ts` installs the skill and installs and loads the examples of the guide.
-- **Not tried with a real model:** no package with models exists yet, so every test uses a scripted one.
+- **Tried with real models** (2026-12-29) through `xsidian-claude-bridge`, a package of its own in `~/Work/xsidian-claude-bridge`, with a compiled program and the subscription of David: a question, a small change with its review, a large one of three tasks with its final review, and the screen with `/compact`, a change of model, Esc and `/new`. Not tried: a package downloaded from npm.
 
 ## Pending: gaps against gentle-shell
 
