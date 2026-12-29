@@ -1,5 +1,6 @@
 import type { ContextUse, Tokens, ToolCall } from '../core/agent-runner.ts'
 import type { Committed } from '../core/commit.ts'
+import type { Notes } from '../core/context.ts'
 import { AgentError, XsidianError } from '../core/errors.ts'
 import type { FlowResult, Step } from '../core/flow.ts'
 import type { LargeResult } from '../core/large.ts'
@@ -79,6 +80,12 @@ export function formatHeader(version: string, root: string, home: string, models
   const where = root === home || root.startsWith(`${home}/`) ? `~${root.slice(home.length)}` : root
   const used = [...new Set(models)].map(clean).join(', ')
   return `xsidian-shell ${version} · ${clean(where)} · ${used}\nIt remembers the conversation, and /new forgets it. /help shows the commands.`
+}
+
+/** Said as the screen opens: the file with the conventions of the project that its agents are given. */
+export function formatNotes(notes: Pick<Notes, 'name' | 'cut'> | undefined): string {
+  if (!notes) return 'Notes: none, as there is no AGENTS.md, CLAUDE.md or README.md'
+  return `Notes: ${notes.name}${notes.cut ? ', only its start, as it is too long to send whole' : ''}`
 }
 
 /** The files of a call that edits several places. */
@@ -255,7 +262,7 @@ export function formatReply(reply: Outcome & Partial<Pick<Triage, 'risks'>>): st
   return [...parts, ...named, ...(committable ? ['/commit commits it.'] : [])].join('\n\n')
 }
 
-const thousands = (tokens: number) => `${Math.floor(tokens / 1000).toLocaleString('en-US')}k`
+export const thousands = (tokens: number) => `${Math.floor(tokens / 1000).toLocaleString('en-US')}k`
 
 export function formatContext({ used, window }: ContextUse): string {
   return `Context: ${thousands(used)} of ${thousands(window)} (${Math.round((used / window) * 100)}%)`

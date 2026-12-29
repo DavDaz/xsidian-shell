@@ -754,3 +754,39 @@ test('a line that fits is not cut when expanded, in the chat or in a window', as
   expect(seen).toContain('short worker line')
   expect(seen).not.toContain('…')
 })
+
+test('the status stays under what is written, asked or at work, as it is now', async () => {
+  const { terminal, screen } = open()
+  let spent = 1
+  screen.status(() => `Spent ${spent}`)
+  const last = () => terminal.onScreen().trimEnd().split('\n').at(-1)
+
+  const message = screen.read()
+  await terminal.type('hello')
+  expect(last()).toBe('Spent 1')
+
+  await terminal.press(ENTER)
+  await message
+  spent = 2
+  screen.print('done')
+  await terminal.press()
+  expect(terminal.onScreen()).toContain('Working…')
+  expect(last()).toBe('Spent 2')
+
+  const answer = screen.prompts.confirm({ message: 'Go on?' })
+  await terminal.press()
+  expect(last()).toBe('Spent 2')
+  await terminal.press(ENTER)
+  await answer
+})
+
+test('a long status is cut to the terminal, and leaving takes it off', async () => {
+  const { terminal, screen } = open()
+  screen.status(() => 'x'.repeat(200))
+  void screen.read()
+  await terminal.press()
+  expect(terminal.onScreen()).toContain(`${'x'.repeat(59)}…`)
+
+  await screen.close()
+  expect(terminal.onScreen()).not.toContain('xxx')
+})

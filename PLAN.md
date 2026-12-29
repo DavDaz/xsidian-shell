@@ -1089,6 +1089,18 @@ David asked for a command that shows the agents, as `/gentle:agents` of gentle-s
 - **Known limits.** The tokens of a run are known only once it ends. If the terminal changes size while the view is open, or a line above the screen changes, closing it draws the history again and clears the scrollback, as before.
 - Tried without tokens on a real pseudo-terminal: opened while a scripted run worked, moved, closed with `q` and with Esc, and a message written after. Not tried with Bedrock.
 
+### The status line and what was loaded (2026-12-29)
+
+David asked to see the context and the cost all the time, and what is loaded as the screen opens, as Pi and gentle-shell show them. This widens "the simple screen" of "Out of scope for now", with his approval.
+
+- **The line is at the bottom, not at the top** (`tui/status.ts`). On the main screen of the terminal a line at the top scrolls away, and changing it clears the scrollback. Keeping it there needs the alternate screen, which has no scrollback of its own.
+- What the session spends is added up where every run of an agent ends (`RunWatch.end`), so failed runs, the planner and the reviewers count. `/compact` has no run and is added apart.
+- A run without a known price takes the cost off for the rest of the session: a partial sum would read as the whole.
+- The notes are named with whether they were cut: the `CLAUDE.md` of this repository was over the limit by 19 characters and nothing said so.
+- **Known limits.** The context and the cost change when a run ends, not during it. The notes are read again with each message, and named only as the screen opens.
+- Tried without tokens on a real pseudo-terminal, with a scripted model: opening, `/doctor`, a run that failed (counted), yellow at 86% and `/new`. Not tried with Bedrock.
+- Next, each with its own approval: processes in the background with `/jobs`.
+
 ## Resume a document in gentle-shell
 
 `gentle-shell` runs apart from Pi, in `~/.gentle-shell`, and uses the AWS credentials of the terminal.
@@ -1104,7 +1116,7 @@ Then ask: `Resume the feature in odd/tasks/<feature>.md`. It spends tokens.
 
 ## Out of scope for now
 
-Saving a conversation, parallel writers, an HTML canvas for screens, a terminal UI beyond the simple screen, memory across sessions, MCP, the themes and prompts of packages, the tools and commands they could add ("Packages with code" adds models only), the extensions of Pi (see "One engine"), providers of models built in besides Amazon Bedrock, and AWS deployment.
+Saving a conversation, parallel writers, an HTML canvas for screens, a terminal UI beyond the simple screen and its status line, memory across sessions, MCP, the themes and prompts of packages, the tools and commands they could add ("Packages with code" adds models only), the extensions of Pi (see "One engine"), providers of models built in besides Amazon Bedrock, and AWS deployment.
 
 ## Technical decisions
 
@@ -1159,7 +1171,7 @@ src/
     pricing.ts        estimates the cost of a run
     task-store.ts     writes .xsidian-shell/
     terminal.ts       questions and approvals
-    tui/              the screen: screen.ts, prompts.ts, choice.ts, search.ts, session.ts
+    tui/              the screen: screen.ts, prompts.ts, choice.ts, search.ts, session.ts, status.ts
 test/
 ```
 

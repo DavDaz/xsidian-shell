@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { documentedTests, outline, projectContext, sequenceLists } from '../src/core/context.ts'
+import { documentedTests, outline, projectContext, projectNotes, sequenceLists } from '../src/core/context.ts'
 import { fakeProject } from './fake-project.ts'
 
 test('gives every file name when they fit', () => {
@@ -143,4 +143,13 @@ test('leaves out text, other commands and files the project does not have', asyn
   ].join('\n')
 
   expect(await documented({ 'README.md': notes, 'docs/guide.md': fence('python3 tests/verify.py') }, ['tests/verify.py', 'src/server.js'])).toBe('')
+})
+
+test('says which notes are read, and whether only their start', async () => {
+  const both = fakeProject(['CLAUDE.md', 'README.md'], { 'CLAUDE.md': 'use tabs', 'README.md': 'a readme' })
+  const long = fakeProject(['AGENTS.md'], { 'AGENTS.md': 'x'.repeat(12_001) })
+
+  expect(await projectNotes(both)).toEqual({ name: 'CLAUDE.md', text: 'use tabs', cut: false })
+  expect(await projectNotes(long)).toMatchObject({ name: 'AGENTS.md', cut: true })
+  expect(await projectNotes(fakeProject(['a.ts']))).toBeUndefined()
 })

@@ -10,8 +10,8 @@ import { loadExtensions, modelOptions, modelsOf, type Loaded } from './adapters/
 import { chooseModel, listModels } from './adapters/models.ts'
 import { createOpenFiles } from './adapters/open-files.ts'
 import { installDependencies, installPackage, listPackages, removePackage, type Code } from './adapters/packages.ts'
-import { createMeter, estimateCost } from './adapters/pricing.ts'
-import { clean, cleanLines, formatBaseline, formatChange, formatCodeWarning, formatCommit, formatContext, formatError, formatExtensions, formatFinal, formatHeader, formatInstalled, formatLarge, formatOffered, formatPackages, formatReply, formatReport, formatStep, formatTask, formatTokens, outputTail, visible } from './adapters/report.ts'
+import { createMeter, createSpending, estimateCost } from './adapters/pricing.ts'
+import { clean, cleanLines, formatBaseline, formatChange, formatCodeWarning, formatCommit, formatContext, formatError, formatExtensions, formatFinal, formatHeader, formatInstalled, formatNotes, formatLarge, formatOffered, formatPackages, formatReply, formatReport, formatStep, formatTask, formatTokens, outputTail, visible } from './adapters/report.ts'
 import { openProbe } from './adapters/probe.ts'
 import { createStrandsConversation, createStrandsRunner, logWarningsTo } from './adapters/strands/agent.ts'
 import type { Writer } from './adapters/strands/tools.ts'
@@ -25,8 +25,10 @@ import { saveFindings } from './adapters/task-store.ts'
 import { consoleFront, createApprove, createAsk, createBlocked, createConfirm, createCorrect, createLeftovers, createNewCommand, createNext, createOffer, createPlanOffer, createQuestions, createRetry, createReview, type Front } from './adapters/terminal.ts'
 import { createScreen, type Screen } from './adapters/tui/screen.ts'
 import { completions, runSession } from './adapters/tui/session.ts'
+import { countRuns, formatStatus } from './adapters/tui/status.ts'
 import { createChat } from './core/chat.ts'
 import { commitSmall } from './core/commit.ts'
+import { projectNotes } from './core/context.ts'
 import { runDoctor } from './core/doctor.ts'
 import { runFlow } from './core/flow.ts'
 import type { Actions } from './core/agent-runner.ts'
@@ -429,7 +431,10 @@ async function screen(flags: ModelFlags) {
   // Before the screen opens: outside a repository, or with a broken configuration, there is nothing to do in it.
   const project = await openProject()
   const { config } = await loadConfig(project.root)
-  const front = createScreen()
+  const opened = createScreen()
+  const spending = createSpending()
+  // Every agent passes through here, so what the session spends is added up in one place.
+  const front: Screen = { ...opened, watch: countRuns(opened.watch, spending.add) }
   logWarningsTo(front.print)
   const restoreConsole = consoleTo(front.print)
   let close = async () => {}
@@ -441,12 +446,15 @@ async function screen(flags: ModelFlags) {
     const packages = await readPackages((text) => said.push(text), front.print)
     dropGone(flags, packages.loaded, (text) => said.push(text))
     front.print(formatHeader(pkg.version, project.root, homedir(), PHASES.map((phase) => resolveModel(config, flags, phase).model)))
+    // They are read again with each message, so one that cannot be read does not keep the screen from opening.
+    front.print(await projectNotes(project).then(formatNotes, formatError))
     said.forEach((text) => front.print(text))
     const open = openConversation(project, config, flags, front, packages)
     const { chat, conversation } = open
     close = () => conversation.close()
     const { print, prompts } = front
     front.complete(completions)
+    front.status(() => formatStatus({ context: conversation.context(), spent: spending.total(), model: resolveModel(config, flags, 'chat').model }))
 
     await runSession(front, {
       say: (text) => converse(open, text, flags, front),
@@ -457,7 +465,9 @@ async function screen(flags: ModelFlags) {
       compact: async (focus) => {
         const spent = await conversation.compact(focus)
         if (!spent) return print('\nNothing old enough to summarize.')
-        const cost = estimateCost(spent, resolveModel(config, flags, 'chat').model)
+        const { model } = resolveModel(config, flags, 'chat')
+        spending.add(spent, model)
+        const cost = estimateCost(spent, model)
         print(`\nSummarized.\nTokens:   ${formatTokens(spent, cost)}\n${formatContext(conversation.context())}`)
       },
       reset: () => {

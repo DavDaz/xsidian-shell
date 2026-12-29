@@ -15,6 +15,7 @@ import {
   TUI_KEYBINDINGS,
   type Component,
   type EditorTheme,
+  truncateToWidth,
   type Terminal,
 } from '@earendil-works/pi-tui'
 import type { RunWatch } from '../../core/agent-runner.ts'
@@ -39,6 +40,8 @@ export interface Screen extends Front {
   read(): Promise<string | undefined>
   /** The commands completed while a message is written. */
   complete(from: () => Completion[]): void
+  /** The line kept under everything, asked for each time it is drawn. */
+  status(from: () => string): void
   /** Opens the view of what each agent did. The person closes it. */
   agents(): void
   /** Takes the runs out of that view. */
@@ -89,6 +92,8 @@ export function createScreen(
   /** What Esc stops, when what runs can be stopped. */
   let running: AbortController | undefined
   let commands: () => Completion[] = () => []
+  /** The line under everything, once there is one. */
+  let footer: Component | undefined
   /** Ctrl+O: everything an agent did is shown, or only the last of it. */
   let expanded = false
   /** What the view of the agents lists, oldest first. */
@@ -111,7 +116,7 @@ export function createScreen(
     spin(current.includes(spinner))
 
     below.clear()
-    if (current.length > 0) for (const part of [new Spacer(1), ...current]) below.addChild(part)
+    if (current.length > 0) for (const part of [new Spacer(1), ...current, ...(footer ? [footer] : [])]) below.addChild(part)
     tui.requestRender()
   }
 
@@ -292,6 +297,10 @@ export function createScreen(
     agents: () => showAgents(true),
     forgetAgents: () => void (runs = []),
     complete: (from) => void (commands = from),
+    status: (from) => {
+      footer = { render: (width) => [truncateToWidth(from(), width, '…')], invalidate: () => {} }
+      draw()
+    },
     close: async () => {
       if (stopped) return
       // So a key still on its way does not reach the shell.

@@ -17,7 +17,7 @@ const NAMES: Partial<Record<Phase, string>> = { work: 'worker', verify: 'reviewe
 export const agentName = (phase: Phase) => NAMES[phase] ?? phase
 
 /** A model by its own name, without the region and the maker before it. */
-const shortModel = (model: string) => clean(model).replace(/^.*\//, '').replace(/^([a-z-]+\.)+(?=[a-z])/, '')
+export const shortModel = (model: string) => clean(model).replace(/^.*\//, '').replace(/^([a-z-]+\.)+(?=[a-z])/, '')
 
 export function formatElapsed(ms: number): string {
   const seconds = Math.floor(ms / 1000)

@@ -16,6 +16,25 @@ export function estimateCost({ input, output, cached, cacheWrite }: Tokens, mode
   return (plain * price.input + cached * price.cacheRead + cacheWrite * price.cacheWrite + output * price.output) / 1_000_000
 }
 
+/** What was spent. The cost is undefined when a part had no price: a partial sum would read as the whole. */
+export interface Spent {
+  tokens: number
+  cost: number | undefined
+}
+
+/** Adds up what the runs of a session spend. */
+export function createSpending() {
+  let spent: Spent = { tokens: 0, cost: 0 }
+
+  return {
+    add(tokens: Tokens, model: string): void {
+      const cost = estimateCost(tokens, model)
+      spent = { tokens: spent.tokens + tokens.total, cost: cost === undefined || spent.cost === undefined ? undefined : spent.cost + cost }
+    },
+    total: () => spent,
+  }
+}
+
 /** Adds up the cost of the steps of a run. Each phase may use its own model. */
 export function createMeter(modelOf: (phase: Step['name']) => string) {
   let total: number | undefined = 0

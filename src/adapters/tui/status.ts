@@ -1,0 +1,34 @@
+// The line under everything on the screen: how full the window of the model is, what the session spent and the model.
+import type { ContextUse, Tokens } from '../../core/agent-runner.ts'
+import type { Spent } from '../pricing.ts'
+import { thousands } from '../report.ts'
+import type { Front } from '../terminal.ts'
+import { dim, yellow } from './paint.ts'
+import { shortModel } from './steps.ts'
+
+/** The cells of the gauge, and from which share of the window it is a warning: those of gentle-shell. */
+const CELLS = 8
+const WARNING = 0.8
+
+/** The model goes last, as a narrow terminal cuts the end. */
+export function formatStatus({ context: { used, window }, spent: { tokens, cost }, model }: { context: ContextUse; spent: Spent; model: string }): string {
+  const share = used / window
+  const full = Math.min(CELLS, Math.round(share * CELLS))
+  const gauge = `${'▰'.repeat(full)}${'▱'.repeat(CELLS - full)} ${Math.round(share * 100)}%`
+  const spent = `${tokens < 1000 ? tokens : thousands(tokens)} tokens${cost === undefined ? '' : `, ~$${cost.toFixed(3)}`}`
+  return `${dim('Context ')}${(share >= WARNING ? yellow : dim)(gauge)}${dim(` of ${thousands(window)} · Spent ${spent} · ${shortModel(model)}`)}`
+}
+
+/** Tells what each run took as it ends, whether it ends well or not. */
+export function countRuns(watch: Front['watch'], add: (tokens: Tokens, model: string) => void): Front['watch'] {
+  return (phase, model, about) => {
+    const seen = watch(phase, model, about)
+    return {
+      ...seen,
+      end: (end) => {
+        add(end.tokens, model)
+        seen.end(end)
+      },
+    }
+  }
+}

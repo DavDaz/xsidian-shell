@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { colorsOnly, formatBaseline, formatCall, formatChange, formatCodeWarning, formatCommit, formatContext, formatError, formatExtensions, formatFinal, formatHeader, formatInstalled, formatLarge, formatOffered, formatPackages, formatReply, formatReport, formatSpent, formatStep, formatTask, formatTokens } from '../src/adapters/report.ts'
+import { colorsOnly, formatBaseline, formatCall, formatChange, formatCodeWarning, formatCommit, formatContext, formatError, formatExtensions, formatFinal, formatHeader, formatInstalled, formatNotes, formatLarge, formatOffered, formatPackages, formatReply, formatReport, formatSpent, formatStep, formatTask, formatTokens } from '../src/adapters/report.ts'
 import type { Skill } from '../src/adapters/skills.ts'
 import { AgentError, XsidianError } from '../src/core/errors.ts'
 import type { FlowResult } from '../src/core/flow.ts'
@@ -474,6 +474,12 @@ test('a failed model run also says what it spent', () => {
 test('any other error names itself', () => {
   expect(formatError(new TypeError('boom'))).toBe('Error (TypeError): boom')
   expect(formatError('text')).toBe('Error (Error): text')
+})
+
+test('the screen says which notes of the project it reads', () => {
+  expect(formatNotes({ name: 'AGENTS.md', cut: false })).toBe('Notes: AGENTS.md')
+  expect(formatNotes({ name: 'CLAUDE.md', cut: true })).toBe('Notes: CLAUDE.md, only its start, as it is too long to send whole')
+  expect(formatNotes(undefined)).toBe('Notes: none, as there is no AGENTS.md, CLAUDE.md or README.md')
 })
 
 test('the screen says where it is and with which models', () => {

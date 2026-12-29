@@ -92,6 +92,16 @@ A slash lists the commands, and what you write narrows the list to the ones that
 
 **How it looks.** An answer is shown with its Markdown format, and the address of a link is always in sight; only web links can be opened. Diffs and the result of the checks are colored. A name such as `__init__.py` written without backticks loses its underscores, as in any Markdown.
 
+**What it loaded.** Under its version and models, the screen names the notes of the project its agents are given, the first there is of `AGENTS.md`, `CLAUDE.md` and `README.md`, and says so when they are too long and only their start is sent. Then come the skills and the extensions of your [packages](#packages-beta), when there are.
+
+**The status line.** Under everything, while you write, answer or wait:
+
+```
+Context ▰▰▱▱▱▱▱▱ 25% of 200k · Spent 45k tokens, ~$0.123 · ergo-1.0
+```
+
+It says how much of the model's window the conversation takes, in yellow from 80%, and what every agent spent since the screen opened, with those that failed and `/compact`. Both change as a run ends, not during it. `/new` empties the context and not what was spent. When a run used a model without a known price only the tokens are shown.
+
 **What it shows while it works.** What the agent says between tools appears with its format, and each tool on a line with `✓` or `✗`. The planner, the worker and the reviewer have a window of their own with their name, what they work on, their model and their last 3 steps. Once one ends well its window is one line with its steps, tokens, cost and time; one that failed keeps why and its last steps, and one you stopped is marked `–`. **Ctrl+O** opens all of it, what ended included, with everything each tool gave, and closes it again. The terminal may jump to the end when you do. Expanding shows what the model was given, which may include private content of your files.
 
 <a id="the-agents"></a>**The agents.** `/agents`, or **Alt+A** at any time, also while one works, opens a view over the whole terminal: the runs of this session on the left, those at work first and then the newest, and on the right all that the one pointed at did, as it does it, with its model, steps and time, and its tokens and cost once it ends. The conversation is not listed, so a change that needed no plan and no review leaves the list empty.
