@@ -2,6 +2,7 @@
   "name": "xsidian-package-creator",
   "version": "1.0.0",
   "description": "A skill that helps to make packages for xsidian-shell",
+  "license": "MIT",
   "keywords": ["xsidian-package"],
   "xsidian": { "skills": ["./skills"] }
 }

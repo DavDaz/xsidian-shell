@@ -371,4 +371,8 @@ bun run build
 
 Tests spend no tokens.
 
-Built with TypeScript and [Strands](https://github.com/strands-agents/harness-sdk). Some of its code and texts come from other projects: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Built with TypeScript and [Strands](https://github.com/strands-agents/harness-sdk).
+
+## License
+
+[MIT](LICENSE). Some of its code and texts come from other projects, with their own licenses: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
