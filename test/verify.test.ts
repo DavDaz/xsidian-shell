@@ -122,6 +122,34 @@ test('the second check asks only about what blocked', async () => {
   expect(verdict.findings).toEqual([])
 })
 
+test('the second check is told to look at the correction only, and which tests the first review wrote', async () => {
+  const wrote = { command: 'bun test x', requirements: ['S2'], content: 'TEST', passed: false }
+  const tests = [{ ...wrote, path: 'test/owner.test.ts' }, { ...wrote, path: 'test/name.test.ts', advisory: true as const }]
+  const first = { ...(await rejected()), tests }
+  const fake = fakeRunner({ requirements: [met('S2'), met('B1')], findings: [] })
+
+  await recheck(fake.runner, fakeProject(['src/a.ts']), input, first, 12)
+
+  const prompt = fake.requests[0]?.prompt
+  expect(prompt).toContain('check of a correction')
+  expect(prompt).toContain('what the correction could have broken')
+  expect(prompt).toContain('test/owner.test.ts')
+  // The correction was not given it.
+  expect(prompt).not.toContain('test/name.test.ts')
+})
+
+test('the second check names no test when the first review wrote none, and the first check is not called one', async () => {
+  const first = await rejected()
+  const fake = fakeRunner({ requirements: [met('S2'), met('B1')], findings: [] })
+  const firstCheck = run({ requirements: all, findings: [] })
+
+  await recheck(fake.runner, fakeProject(['src/a.ts']), input, first, 12)
+  await firstCheck.result
+
+  expect(fake.requests[0]?.prompt).not.toContain('previous review wrote')
+  expect(firstCheck.fake.requests[0]?.prompt).not.toContain('check of a correction')
+})
+
 test.each([
   ['a blocker is not fixed', { requirements: [met('S2'), { ...met('B1'), verdict: 'unmet' }], findings: [] }],
   ['a blocker is not confirmed', { requirements: [met('S2')], findings: [] }],
@@ -249,6 +277,8 @@ test('in a copy the reviewer may run commands, and is told where the project was
   expect(request?.instructions).toContain('nothing outside this folder')
   expect(request?.instructions).toContain('sets no variables')
   expect(request?.instructions).toContain('a file of its own')
+  expect(request?.instructions).toContain('Leave out every case that a test of the project already checks')
+  expect(request?.instructions).toContain('A case that fails is never left out')
   expect(request?.instructions).toContain('in both folders')
   expect(request?.instructions).toContain('Do not delete your temporary folders')
   expect(request?.prompt).toContain('/tmp/probe/baseline')

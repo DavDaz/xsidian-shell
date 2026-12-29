@@ -883,6 +883,14 @@ Trial of the comparison (2026-12-28, Ergo, a toy project where `add` and `limit`
 
 One run of each and none without the new instruction, so it is not shown that the instruction is what made the reviewer compare.
 
+### The tests of a reviewer do not repeat (2026-12-29, branch `fix/repeated-tests`)
+
+The trial of the comparison (`shared-code-fault`) ended with four new test files for a change of one line: `add 12,50` was checked four times, counting the worker's test, and `limit 12,50` three. There were three reviews (the task, its correction, the final one), each by a new agent; none was told to leave out what already had a test, and the program only drops a test whose file has the name of another.
+
+- gentle-shell tells its verifier to derive its probes "rather than duplicating every existing check", and on a recheck to verify only the blockers and their direct regressions. Both are copied: the first into `PROBING`, the second into what `recheck()` asks, with the names of the tests of the earlier review.
+- Cases already tested go to a file the reviewer does not give, as the program keeps whole files. A case that fails is never left out.
+- Limits: the program does not look for repeated cases, which would need it to read tests of any language. A feature of one task is still reviewed twice. The check of a correction now looks for less than a first review. Not tried with a real model.
+
 ### Choosing the model (2026-12-28, branch `feat/model-picker`)
 
 The only way to change model was to write its id in the configuration. `/model` on the screen lists them to pick from. David decided that the one picked runs every agent, not only the conversation.
@@ -943,10 +951,6 @@ gentle-shell asks whoever writes a change to update the help text and the docs t
 Reviewed on 2026-12-26 and 2026-12-27 against gentle-shell 5.4.0, installed in `~/.local/lib/node_modules/gentle-pi/`. The aim is to follow its way of working; a difference needs a reason David agreed to. Done: which commands ask, test first, statuses (A), the risk list (B), the final review (C) and the probes (D).
 
 **How to work a new one:** on its own branch, with a plan David approves first. Test first. `bun check` and `bun run build`. Update `README.md` and add a dated section here. Commit, merge and push only when asked. A trial with the real model spends tokens, so it needs David's approval (see "Trials" below).
-
-### Smaller differences, not scheduled
-
-- The tests a reviewer leaves overlap: the trial of the comparison, a change of one line with one correction, ended with four test files that repeat each other. Seen, not looked into.
 
 ### Trials
 
