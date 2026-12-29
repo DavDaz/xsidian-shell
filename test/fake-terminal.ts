@@ -57,17 +57,21 @@ export class FakeTerminal implements Terminal {
     return plain(this.written.slice(this.written.lastIndexOf('\x1b[?2026h')))
   }
 
-  /** What is left on screen: enough of a terminal to replay moves, line clearing and overwriting. */
+  /** What is left on screen: enough of a terminal to replay moves, line clearing, overwriting and the alternate screen. */
   onScreen(): string {
-    const lines: string[] = ['']
+    let lines: string[] = ['']
     let row = 0
     let column = 0
-    for (const [token, count, command] of this.written.matchAll(/\x1b\[([0-9]*)([ABGHJK])|\x1b(?:\[[0-?]*[ -/]*[@-~]|[\]_][^\x07\x1b]*(?:\x07|\x1b\\))|\r|\n|[^\x1b\r\n]/g)) {
+    /** The main screen, while the alternate one is shown. */
+    let main: { lines: string[]; row: number; column: number } | undefined
+    for (const [token, count, across, command] of this.written.matchAll(/\x1b\[([0-9]*)(?:;([0-9]*))?([ABGHJK])|\x1b(?:\[[0-?]*[ -/]*[@-~]|[\]_][^\x07\x1b]*(?:\x07|\x1b\\))|\r|\n|[^\x1b\r\n]/g)) {
       const times = Number(count || 1)
-      if (command === 'A') row = Math.max(0, row - times)
+      if (token === '\x1b[?1049h') (main = { lines, row, column }), (lines = ['']), (row = 0), (column = 0)
+      else if (token === '\x1b[?1049l' && main) ({ lines, row, column } = main), (main = undefined)
+      else if (command === 'A') row = Math.max(0, row - times)
       else if (command === 'B') row += times
       else if (command === 'G') column = times - 1
-      else if (command === 'H') (row = 0), (column = 0)
+      else if (command === 'H') (row = times - 1), (column = Number(across || 1) - 1)
       else if (command === 'J') lines.length = 1, (lines[0] = '')
       else if (command === 'K') lines[row] = ''
       else if (token === '\r') column = 0
@@ -77,7 +81,8 @@ export class FakeTerminal implements Terminal {
         lines[row] = line.slice(0, column) + token + line.slice(column + 1)
         column++
       }
-      while (lines.length <= row) lines.push('')
+      // Clearing leaves the cursor where it was, on a line that is not there until something is written.
+      while (command !== 'J' && lines.length <= row) lines.push('')
     }
     return lines.map((line) => line.trimEnd()).join('\n')
   }

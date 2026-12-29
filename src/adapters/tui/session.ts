@@ -16,6 +16,8 @@ export interface Actions {
   reset(): void
   /** Chooses the model, with what was written after the command. */
   model(query: string | undefined): Promise<unknown>
+  /** Shows what each agent did. */
+  agents(): void
   resume(feature: string | undefined): Promise<unknown>
   doctor(): Promise<unknown>
 }
@@ -26,6 +28,7 @@ const COMMANDS: Record<(typeof SCREEN_COMMANDS)[number], { argument?: string; de
   new: { description: 'forgets the conversation' },
   compact: { argument: '[focus]', description: 'summarizes the older messages now, so each one sends less' },
   model: { argument: '[text]', description: 'chooses the model of every agent, from a list to search' },
+  agents: { description: 'shows the planners, workers and reviewers, and what each one did' },
   commit: { description: 'commits what xsidian-shell changed' },
   doctor: { description: 'checks Git, the configuration and the visible files; calls no model' },
   resume: { argument: '[name]', description: 'continues the large change of this branch, or changes it' },
@@ -47,6 +50,7 @@ ${LISTED}
 Enter sends, Alt+Enter adds a line and the up arrow brings back an earlier message.
 A slash lists the commands, and Tab completes the one pointed at.
 Ctrl+O shows everything the agents did, with what each tool gave, or only the last of it.
+Alt+A opens /agents, also while one works.
 Anything else is a message: it calls Bedrock and spends tokens. It is remembered until
 /new or leaving. A large task is offered as a plan in tasks before anything is changed.
 Esc stops it, or cancels a question. Ctrl-C clears the text, leaves when there
@@ -69,6 +73,7 @@ async function answer(input: Input, print: Screen['print'], actions: Actions): P
     actions.reset()
     print('The conversation is forgotten.')
   } else if (input.name === 'resume') await actions.resume(input.feature)
+  else if (input.name === 'agents') actions.agents()
   else if (input.name === 'doctor') await actions.doctor()
   else if (input.name === 'help') print(HELP)
   else if (input.name === 'unknown') print(`Unknown command: ${input.input}. /help shows the commands.`)

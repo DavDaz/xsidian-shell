@@ -17,6 +17,7 @@ function fakeActions(overrides: Partial<Actions> = {}) {
     reset: () => void done.push('reset'),
     resume: async (feature) => void done.push(`resume ${feature ?? ''}`.trim()),
     model: async (query) => void done.push(`model ${query ?? ''}`.trim()),
+    agents: () => void done.push('agents'),
     doctor: async () => void done.push('doctor'),
     ...overrides,
   }
@@ -40,6 +41,14 @@ test('/model asks for a model, with what was written after it', async () => {
   await runSession(screen, actions)
 
   expect(done).toEqual(['model', 'model sonnet'])
+})
+
+test('/agents shows the agents, and sends nothing to a model', async () => {
+  const { done, actions } = fakeActions()
+
+  await runSession(fakeScreen('/agents'), actions)
+
+  expect(done).toEqual(['agents'])
 })
 
 test('/exit leaves before reading anything else', async () => {
@@ -113,7 +122,7 @@ test('completes the commands of /help, which speaks of no extension', async () =
 
   const offered = completions()
 
-  expect(offered.map((command) => command.name)).toEqual(['help', 'new', 'compact', 'model', 'commit', 'doctor', 'resume', 'exit'])
+  expect(offered.map((command) => command.name)).toEqual(['help', 'new', 'compact', 'model', 'agents', 'commit', 'doctor', 'resume', 'exit'])
   for (const { name } of offered) expect(help).toContain(`\n/${name}`)
   expect(offered.find((command) => command.name === 'model')?.description).toBe('[text] chooses the model of every agent, from a list to search')
   expect(help).not.toContain('extension')

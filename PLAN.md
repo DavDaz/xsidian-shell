@@ -1077,6 +1077,18 @@ The screen printed one line for each tool: what the agent said, whether a tool w
 - Found in it and fixed: a command of the worker that failed, was blocked or was refused showed `✓`, as its tool answers in words. Only what is shown changed, not what the model is given.
 - Seen in it, not looked into: the review blocked T1 as not committed, which the program does only after it: the planner had written the commit as a spec.
 
+### The view of the agents (2026-12-29, branch `feat/agents-view`)
+
+David asked for a command that shows the agents, as `/gentle:agents` of gentle-shell: the runs of the session on the left, and on the right all that the one pointed at did.
+
+- Decided by David: `/agents`, and Alt+A too. What is typed while it works is discarded, so with the command alone no agent could be seen at work.
+- **It is drawn on the alternate screen of the terminal** (`tui/covering.ts`), while the history stops being drawn. Closing it goes on from where the history was, so opening it clears no scrollback. A terminal with the Kitty protocol keeps the keys of each screen apart, so they are asked for again there.
+- **A question that comes stays under the view,** which announces it. Closing the view by itself would let a key meant for it answer a question nobody had seen, and it may be the approval of a command.
+- It lists what each window already knew (`ShownRun` in `tui/steps.ts`), so nothing new is told, kept or sent to a model. The conversation is not listed, as the orchestrator is not in gentle-shell.
+- Left out of the one of gentle-shell: stopping one agent (on the screen they run one at a time, and Esc stops the message), the sessions of other terminals, opening the run in an editor, and the mouse.
+- **Known limits.** The tokens of a run are known only once it ends. If the terminal changes size while the view is open, or a line above the screen changes, closing it draws the history again and clears the scrollback, as before.
+- Tried without tokens on a real pseudo-terminal: opened while a scripted run worked, moved, closed with `q` and with Esc, and a message written after. Not tried with Bedrock.
+
 ## Resume a document in gentle-shell
 
 `gentle-shell` runs apart from Pi, in `~/.gentle-shell`, and uses the AWS credentials of the terminal.

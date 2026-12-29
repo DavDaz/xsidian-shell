@@ -460,7 +460,11 @@ async function screen(flags: ModelFlags) {
         const cost = estimateCost(spent, resolveModel(config, flags, 'chat').model)
         print(`\nSummarized.\nTokens:   ${formatTokens(spent, cost)}\n${formatContext(conversation.context())}`)
       },
-      reset: () => chat.reset(),
+      reset: () => {
+        chat.reset()
+        front.forgetAgents()
+      },
+      agents: () => front.agents(),
       model: (query) => changeModel(query, open, config, flags, front),
       resume: (feature) => chat.large(() => front.interruptible((signal) => resume(feature, flags, front, signal, open.packages))),
       doctor: () => doctor(front),

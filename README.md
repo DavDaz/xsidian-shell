@@ -82,6 +82,7 @@ To keep the cost down:
 | `/new` | Forgets the conversation. The files it changed stay, and `/commit` still knows them |
 | `/compact [focus]` | Summarizes the older messages now, so each later call sends less |
 | `/model [text]` | [Chooses the model](#choosing-the-model), from a list to search |
+| `/agents` | Shows the planners, workers and reviewers of this session, and [what each one did](#the-agents) |
 | `/commit` | Commits what xsidian-shell changed |
 | `/doctor` | Checks Git, the configuration and the visible files; calls no model |
 | `/resume [feature]` | Continues a large change |
@@ -92,6 +93,14 @@ A slash lists the commands, and what you write narrows the list to the ones that
 **How it looks.** An answer is shown with its Markdown format, and the address of a link is always in sight; only web links can be opened. Diffs and the result of the checks are colored. A name such as `__init__.py` written without backticks loses its underscores, as in any Markdown.
 
 **What it shows while it works.** What the agent says between tools appears with its format, and each tool on a line with `✓` or `✗`. The planner, the worker and the reviewer have a window of their own with their name, what they work on, their model and their last 3 steps. Once one ends well its window is one line with its steps, tokens, cost and time; one that failed keeps why and its last steps, and one you stopped is marked `–`. **Ctrl+O** opens all of it, what ended included, with everything each tool gave, and closes it again. The terminal may jump to the end when you do. Expanding shows what the model was given, which may include private content of your files.
+
+<a id="the-agents"></a>**The agents.** `/agents`, or **Alt+A** at any time, also while one works, opens a view over the whole terminal: the runs of this session on the left, those at work first and then the newest, and on the right all that the one pointed at did, as it does it, with its model, steps and time, and its tokens and cost once it ends. The conversation is not listed, so a change that needed no plan and no review leaves the list empty.
+
+- The arrows, or `j` and `k`, choose the agent. Page Up and Page Down, or Ctrl-K and Ctrl-J, scroll what it did, and `f` follows it again.
+- Enter, Tab or `F` gives it the whole width, where the arrows scroll, and Esc goes back. Under 60 columns the list and the agent are shown one at a time.
+- `q`, Esc, Ctrl-C or Alt+A closes it. It stops nothing: Esc stops the work only once the view is closed.
+- A question that comes while it is open waits under it, and the last line says so.
+- `/new` empties the list, and nothing of it is saved.
 
 **What the agent can do.** It reads any file that may not hold secrets, ignored or outside the project included; edits and writes files of the project; runs commands under [the same rules](#commands) as the rest of xsidian-shell; keeps a task list; asks you questions, with options or your own answer; and reads the skills of your [packages](#packages-beta). It is given the same project notes as the other agents.
 
@@ -112,7 +121,7 @@ After a plan, or `/resume`, the agent is told what was done and reads the files 
 - Enter sends, Alt+Enter or Ctrl-J adds a line, and the up arrow brings back an earlier message. One word is a message too, unless it is the name of a command.
 - Esc cancels a question, which says no or stops. In a question with several answers, space marks and Enter sends.
 - Ctrl-C cancels a question, clears the message, or leaves when there is none. While xsidian-shell works it closes xsidian-shell and stops the command that runs.
-- What you type while it works is discarded, except Ctrl+O, so it cannot answer a question you have not seen.
+- What you type while it works is discarded, except Ctrl+O and Alt+A, so it cannot answer a question you have not seen.
 - Ctrl+O shows or hides what the agents did, also while one works or over a question, and keeps what you are writing.
 - After each answer you see its tokens and how much of the model's window the conversation takes. Near the end of the window the older messages are summarized. Nothing is saved when you leave.
 - Without a terminal, `xsidian-shell` shows the help.

@@ -35,6 +35,7 @@ export type Input =
   | { name: 'exit' }
   | { name: 'doctor' }
   | { name: 'new' }
+  | { name: 'agents' }
   | { name: 'commit' }
   | { name: 'compact'; focus?: string }
   | { name: 'model'; query?: string }
@@ -46,7 +47,7 @@ export type Input =
   | { name: 'short'; input: string }
 
 /** The commands of the screen, without their slash. */
-export const SCREEN_COMMANDS = ['help', 'exit', 'doctor', 'new', 'commit', 'compact', 'model', 'resume'] as const
+export const SCREEN_COMMANDS = ['help', 'exit', 'doctor', 'new', 'commit', 'compact', 'model', 'agents', 'resume'] as const
 
 /** A slash and letters alone. A path, such as /api/users, is part of a request. */
 const SLASH_COMMAND = /^\/[a-z]*(?=\s|$)/i
@@ -63,6 +64,6 @@ export function parseInput(message: string): Input {
   if (name === 'resume' && rest.length <= 1) return { name, ...(rest[0] ? { feature: rest[0] } : {}) }
   if (name === 'compact') return { name, ...(rest.length > 0 ? { focus: text.slice(command.length).trim() } : {}) }
   if (name === 'model') return { name, ...(rest.length > 0 ? { query: text.slice(command.length).trim() } : {}) }
-  if (rest.length === 0 && (name === 'help' || name === 'exit' || name === 'doctor' || name === 'new' || name === 'commit')) return { name }
+  if (rest.length === 0 && (name === 'help' || name === 'exit' || name === 'doctor' || name === 'new' || name === 'agents' || name === 'commit')) return { name }
   return { name: 'unknown', input: text }
 }

@@ -13,7 +13,6 @@ import {
   Spacer,
   Text,
   TUI_KEYBINDINGS,
-  TuiMainScreen,
   type Component,
   type EditorTheme,
   type Terminal,
@@ -22,11 +21,13 @@ import type { RunWatch } from '../../core/agent-runner.ts'
 import type { Phase } from '../config.ts'
 import { cleanLines } from '../report.ts'
 import type { Front } from '../terminal.ts'
+import { createAgentsView, type AgentsView } from './agents.ts'
 import { createCompletion, type Completion } from './complete.ts'
+import { CoveringScreen } from './covering.ts'
 import { markdown } from './markdown.ts'
 import { dim, paint } from './paint.ts'
 import { createPrompts, type Hold, type Open, type ScreenPrompts } from './prompts.ts'
-import { agentName, agentWindow, formatElapsed, speaking } from './steps.ts'
+import { agentName, agentWindow, formatElapsed, speaking, type ShownRun } from './steps.ts'
 
 export interface Screen extends Front {
   prompts: ScreenPrompts
@@ -38,6 +39,10 @@ export interface Screen extends Front {
   read(): Promise<string | undefined>
   /** The commands completed while a message is written. */
   complete(from: () => Completion[]): void
+  /** Opens the view of what each agent did. The person closes it. */
+  agents(): void
+  /** Takes the runs out of that view. */
+  forgetAgents(): void
   /** Gives the terminal back. */
   close(): Promise<void>
 }
@@ -69,7 +74,7 @@ export function createScreen(
   // Alt+Enter is what reaches every terminal, tmux included.
   setKeybindings(new KeybindingsManager(TUI_KEYBINDINGS, { 'tui.input.newLine': ['shift+enter', 'ctrl+j', 'alt+enter'] }))
 
-  const tui = new TuiMainScreen(terminal)
+  const tui = new CoveringScreen(terminal)
   const history = new Container()
   const below = new Container()
   const editor = new Editor(tui, THEME)
@@ -86,6 +91,10 @@ export function createScreen(
   let commands: () => Completion[] = () => []
   /** Ctrl+O: everything an agent did is shown, or only the last of it. */
   let expanded = false
+  /** What the view of the agents lists, oldest first. */
+  let runs: ShownRun[] = []
+  /** That view, while it is open. It takes every key. */
+  let view: AgentsView | undefined
   const seen = { open: () => expanded, changed: () => tui.requestRender() }
   editor.setAutocompleteProvider(createCompletion(() => commands()))
 
@@ -104,6 +113,13 @@ export function createScreen(
     below.clear()
     if (current.length > 0) for (const part of [new Spacer(1), ...current]) below.addChild(part)
     tui.requestRender()
+  }
+
+  function showAgents(on: boolean): void {
+    if (on === Boolean(view)) return
+    // A question that comes stays under it: a key meant for the view must not answer it.
+    view = on ? createAgentsView({ runs: () => runs, asked: () => layers.length > 0, close: () => showAgents(false) }) : undefined
+    tui.cover(view?.render)
   }
 
   /** Something was opened or closed, so the keys may go somewhere else. */
@@ -136,7 +152,7 @@ export function createScreen(
     // Said once Esc is pressed, and it stays until what runs ends.
     if (running?.signal.aborted) return
     if (!working) return spinner.setMessage(running ? STOPPABLE : WORKING)
-    const keys = `Ctrl+O expands, ${running ? 'Esc stops, ' : ''}Ctrl-C quits`
+    const keys = `Ctrl+O expands, ${running ? 'Esc stops, ' : ''}Alt+A agents, Ctrl-C quits`
     spinner.setMessage(`${working.name} · ${formatElapsed(performance.now() - working.since)} (${keys})`)
   }
 
@@ -150,8 +166,9 @@ export function createScreen(
     const add = (part: Component) => history.addChild(part)
     if (phase === 'chat') return speaking(add, seen)
 
-    const { part, watch } = agentWindow({ phase, model, about }, seen)
+    const { part, watch, run } = agentWindow({ phase, model, about }, seen)
     add(part)
+    runs.push(run)
     idle()
     // The time is on the spinner: a line that has scrolled away cannot change without everything being drawn again.
     working = { name: agentName(phase), since: performance.now(), clock: setInterval(status, 1000) }
@@ -184,6 +201,7 @@ export function createScreen(
     if (stopped) return
     stopped = true
     idle()
+    showAgents(false)
     // What is under the history, a spinner included, would stay in the terminal.
     layers.splice(0)
     base = 'idle'
@@ -197,6 +215,15 @@ export function createScreen(
   tui.addInputListener((data) => {
     // A key being let go is not a second press.
     if (isKeyRelease(data)) return undefined
+    if (matchesKey(data, 'alt+a')) {
+      showAgents(!view)
+      return { consume: true }
+    }
+    if (view) {
+      view.press(data)
+      tui.requestRender()
+      return { consume: true }
+    }
     if (matchesKey(data, 'ctrl+o')) {
       expanded = !expanded
       tui.requestRender()
@@ -262,6 +289,8 @@ export function createScreen(
         status()
       }
     },
+    agents: () => showAgents(true),
+    forgetAgents: () => void (runs = []),
     complete: (from) => void (commands = from),
     close: async () => {
       if (stopped) return

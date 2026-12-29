@@ -117,9 +117,25 @@ export interface AgentRun {
   about?: string
 }
 
+/** A run as the view of the agents shows it. */
+export interface ShownRun {
+  /** Who it is and what it works on. */
+  name: string
+  /** The name, with the model. */
+  title: string
+  glyph(): string
+  ended(): boolean
+  /** What it took. Its tokens are known once it ends. */
+  spent(): string
+  /** Everything it said and did, with what each tool gave. */
+  whole(width: number): string[]
+}
+
 /** The window of one run of an agent. */
-export function agentWindow({ phase, model, about }: AgentRun, { open, changed }: Seen): { part: Component; watch: RunWatch } {
-  const title = [agentName(phase), about && clean(about), shortModel(model)].filter(Boolean).join(' · ')
+export function agentWindow({ phase, model, about }: AgentRun, { open, changed }: Seen): { part: Component; watch: RunWatch; run: ShownRun } {
+  const since = performance.now()
+  const name = [agentName(phase), about && clean(about)].filter(Boolean).join(' · ')
+  const title = `${name} · ${shortModel(model)}`
   const steps: Step[] = []
   /** What it said and did, in order. */
   const told: ({ said: Component } | Step)[] = []
@@ -138,6 +154,12 @@ export function agentWindow({ phase, model, about }: AgentRun, { open, changed }
   const mark = (end: RunEnd) => GLYPHS[end.stopped ? 'left' : end.error ? 'failed' : 'ok']
   const why = (end: RunEnd) => (end.error ? [new Text(cleanLines(end.error), 2, 0)] : [])
 
+  /** All it said and did, and why it failed. */
+  const everything = () => [
+    ...told.flatMap((one) => ('said' in one ? [one.said] : one.output ? [row(one), one.output] : [row(one)])),
+    ...(ended ? why(ended) : []),
+  ]
+
   /** Inside the frame, which takes 2 columns. */
   const framed = (parts: Component[], width: number) =>
     parts.flatMap((part) => part.render(Math.max(1, width - 2)).map((line) => fit(`${dim('│')} ${line}`, width)))
@@ -146,9 +168,8 @@ export function agentWindow({ phase, model, about }: AgentRun, { open, changed }
 
   /** Everything. Its head never changes, as a long one is above what the terminal can redraw in place. */
   function whole(width: number): string[] {
-    const body = told.flatMap((one) => ('said' in one ? [one.said] : one.output ? [row(one), one.output] : [row(one)]))
     const foot = ended ? `${dim('╰')} ${mark(ended)} ${summary(ended)}` : dim('╰')
-    return [fit(`${dim('╭')} ${title}`, width), ...framed([...body, ...(ended ? why(ended) : [])], width), fit(foot, width)]
+    return [fit(`${dim('╭')} ${title}`, width), ...framed(everything(), width), fit(foot, width)]
   }
 
   function closed(width: number): string[] {
@@ -161,6 +182,14 @@ export function agentWindow({ phase, model, about }: AgentRun, { open, changed }
   }
 
   return {
+    run: {
+      name,
+      title,
+      glyph: () => (ended ? mark(ended) : '◐'),
+      ended: () => ended !== undefined,
+      spent: () => (ended ? summary(ended) : `${count()} · ${formatElapsed(performance.now() - since)}`),
+      whole: (width) => everything().flatMap((part) => [...part.render(width)]),
+    },
     part: {
       render: (width) => ['', ...(open() ? whole(width) : closed(width))],
       invalidate: () => told.forEach((one) => ('said' in one ? one.said.invalidate() : one.output?.invalidate())),
