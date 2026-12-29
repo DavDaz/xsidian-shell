@@ -250,7 +250,7 @@ Result (2026-12-24, Ergo): the planted fault was rejected with its tests green, 
 
 ## Comparison
 
-xsidian (70f63b8), gentle-shell 5.4.0 and Claude Code 2.1.358 from the same commit of the trial project (7f680ba). Run on 2026-12-24, one run per tool and test. The person launched the question; Claude Code (the session working on xsidian) launched and scored the rest through herdr, with the person's approval.
+xsidian (1bf050b), gentle-shell 5.4.0 and Claude Code 2.1.358 from the same commit of the trial project (7f680ba). Run on 2026-12-24, one run per tool and test. The person launched the question; Claude Code (the session working on xsidian) launched and scored the rest through herdr, with the person's approval.
 
 | | xsidian | gentle-shell | Claude Code |
 |---|---|---|---|
@@ -809,7 +809,7 @@ Found in the trial of the packages: on the screen, a change of who may delete, a
 
 #### The same case in gentle-shell (2026-12-28)
 
-Measured to know whether gentle-shell misses it too. It does. 10 conversations each with the four messages above (`commit this change` for `/commit` in gentle-shell), on Ergo, about 1.95 USD in all (1.65 gentle-shell, 0.30 ours), approved by David. gentle-shell 5.4.0 with Gentle AI 5.3.1, from a copy of its home with every agent on Ergo, thinking medium; xsidian-shell at 162c1bb, with no Pi package.
+Measured to know whether gentle-shell misses it too. It does. 10 conversations each with the four messages above (`commit this change` for `/commit` in gentle-shell), on Ergo, about 1.95 USD in all (1.65 gentle-shell, 0.30 ours), approved by David. gentle-shell 5.4.0 with Gentle AI 5.3.1, from a copy of its home with every agent on Ergo, thinking medium; xsidian-shell at e1af4af, with no Pi package.
 
 | | Permission change reviewed | Additions marked |
 |---|---|---|
@@ -829,7 +829,7 @@ David renamed the project, the command and the GitHub repository from xsidian-cl
 - A project with `xsidian.config.json` and no file of the new name stops, asking to rename it: left out in silence, its `verify` commands would not run and what its `exclude` names would be read. Agents can write neither name.
 - Nothing else is looked for under the old names: an old `.xsidian/` can be deleted, and packages are added again.
 - Kept on purpose: `XsidianError`, which only the code sees; what the sections above say; and the trial folders `~/Work/xsidian-compare*`.
-- The memory of Engram stays under the project name `xsidian-cli`, set in `.engram/config.json`.
+- The memory of Engram stays under the project name `xsidian-cli`, set in `.engram/config.json`. That folder is not in Git since the repository became public (2026-12-29): it held private notes, so it was also left out of the history, which gave the commits new hashes.
 
 ### The tests of a correction, and a reviewer's temporary folders (2026-12-28, branch `fix/reviewer-tests`)
 
@@ -889,13 +889,13 @@ One run of each and none without the new instruction, so it is not shown that th
 
 The trial of the comparison (`shared-code-fault`) ended with four new test files for a change of one line: `add 12,50` was checked four times, counting the worker's test, and `limit 12,50` three. There were three reviews (the task, its correction, the final one), each by a new agent.
 
-- **Tried and removed:** a reviewer was told to leave out of its tests every case a test of the project already checks, and the check of a correction was given the names of the earlier tests (831e6a8). It was taken as a rule of gentle-shell, and it is not one: "derive independent probes from the request rather than duplicating every existing check" is about what to probe, which `PROBING` already asked. Of the tests, gentle-shell only asks for the probes back; it drops none.
+- **Tried and removed:** a reviewer was told to leave out of its tests every case a test of the project already checks, and the check of a correction was given the names of the earlier tests (d53d84a). It was taken as a rule of gentle-shell, and it is not one: "derive independent probes from the request rather than duplicating every existing check" is about what to probe, which `PROBING` already asked. Of the tests, gentle-shell only asks for the probes back; it drops none.
 - **Kept:** the check of a correction is told to look only at what blocked and at what the correction could have broken, as gentle-shell's recheck.
 - David chose to do as gentle-shell, so test files that repeat each other stay. It is not a gap.
 
 Trial (2026-12-29, Ergo, about 2 USD in all; `resume` on copies of `shared-code-fault` with the fault planted again, three for each build; a command that asked for approval was refused). Counted by running the tests of each copy with a CLI that records its arguments, the worker's test included:
 
-| | Before (b191b8d) | Told not to repeat (831e6a8) | Now |
+| | Before (9003693) | Told not to repeat (d53d84a) | Now |
 |---|---|---|---|
 | Fault blocked and fixed | 3 of 3 | 3 of 3 | 3 of 3 |
 | New test files | 4, 4, 5 | 4, 4, 4 | 5, 4, 4 |
@@ -955,7 +955,7 @@ gentle-shell asks whoever writes a change to update the help text and the docs t
 - The planner already asks each task to carry its documentation. The reviewer is not told, as in gentle-shell the rule is for the writer only, so a stale document blocks nothing.
 - Limits: the program cannot tell whether a document was missed. It costs a search and the reading of what it finds, within the same turns and reading budget.
 
-Trial (2026-12-29, Ergo, about 0.9 USD, approved by David): a toy project whose `list` command is described in `src/help.ts`, `README.md` and `docs/usage.md`, asked to `add a --done option to the list command that shows only the finished tasks`. Two builds of 88838f3, with and without the sentence, run through a pseudo-terminal, questions answered with their default. Runs whose file came to describe `--done`:
+Trial (2026-12-29, Ergo, about 0.9 USD, approved by David): a toy project whose `list` command is described in `src/help.ts`, `README.md` and `docs/usage.md`, asked to `add a --done option to the list command that shows only the finished tasks`. Two builds of 11aae72, with and without the sentence, run through a pseudo-terminal, questions answered with their default. Runs whose file came to describe `--done`:
 
 | | Runs | Help text | `README.md` | `docs/usage.md` | All three |
 |---|---|---|---|---|---|
@@ -984,7 +984,7 @@ xsidian-shell runs on Strands alone. Pi, its extensions and the Claude subscript
 
 - **Why:** too much depended on Pi for what only the extensions used: 753 lines of adapter and 905 of tests, and a second engine that every change of behavior had to be kept in step with.
 - **What is gone:** the commands, windows, keys and tools of extensions, and the models they add. A package brings its skills only, and `add` rejects one that has none. A package installed before, for its code, is named by `packages` so it can be removed.
-- **To bring it back:** the code is in Git (162c1bb, ca69a48, 29ed513, 214e53a). A bridge of our own for the subscription is left for later, only if David misses it.
+- **To bring it back:** the code is in Git (e1af4af, 3c9c507, 32f1a94, c38cfb3). A bridge of our own for the subscription is left for later, only if David misses it.
 - **A saved `provider/model`** (from `/model`) is ignored, and said. In `--model` or the configuration it is an error before AWS is called, which would not say why it refuses it.
 - **Since the same day a package can bring code again, only to add models:** see "Packages with code". The two points above on what is gone and on a saved `provider/model` say how it was before that.
 - **Of Pi only `pi-tui` is used**, the library of the screen. `test/architecture.test.ts` holds that, in `src` and in the dependencies.
@@ -1014,7 +1014,7 @@ David wants packages as in Pi: what does not come with xsidian-shell can be adde
 
 - **The difference with what "One engine" took out:** no engine of Pi and none of its API. A package is written for xsidian-shell (`xsidian.extensions`), is given the `Model` of Strands of the host and one function, `provider()`. A model it adds goes through our session, tools, permissions and limits like a Bedrock one. `adapters/extensions.ts` is all of it, with no new dependency.
 - **The code runs with all the permissions of the person, past our checks.** So `add` warns and asks, default no, and no installation script runs. Without a terminal no code is saved.
-- **The installer is the one that was taken out** (from e38b79d^), but only what `xsidian.extensions` declares is code, and the index lists those files. A folder installed for Pi has `extensions: true` and is never run.
+- **The installer is the one that was taken out** (from dec5f4f^), but only what `xsidian.extensions` declares is code, and the index lists those files. A folder installed for Pi has `extensions: true` and is never run.
 - **One model for each run**, from `create`, as a provider may keep the state of a conversation; `close()` ends it. A Strands `Model` has no way to be ended, so it is ours.
 - **Missing models.** A saved one that no package gives is said and not used; in `--model` or the configuration it is an error before AWS is called. Only the steps a command uses are looked at, so `models.chat` does not stop a request. On the screen, a saved one that cannot be created gives way to the usual one, so `/model` can choose another.
 - **Ending.** What a package leaves open would keep the program running, so after loading any it ends with `process.exit`. In Bun 1.5.0 that cuts what `process.stdout.write` left waiting in a pipe at 64 KB, and the callback of an empty write does not wait for it: `stream.end` does.

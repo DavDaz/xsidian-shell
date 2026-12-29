@@ -39,7 +39,7 @@ The sizing follows the ODD workflow of [gentle-shell](https://github.com/Gentlem
 ## Build
 
 ```bash
-git clone <repository-url>
+git clone https://github.com/DavDaz/xsidian-shell.git
 cd xsidian-shell
 bun install
 bun run build     # creates dist/xsidian-shell
@@ -371,4 +371,4 @@ bun run build
 
 Tests spend no tokens.
 
-Built with TypeScript and [Strands](https://github.com/strands-agents/harness-sdk).
+Built with TypeScript and [Strands](https://github.com/strands-agents/harness-sdk). Some of its code and texts come from other projects: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
