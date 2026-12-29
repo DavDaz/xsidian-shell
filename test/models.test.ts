@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from 'bun:test'
 import list from '../src/adapters/bedrock-models.json'
 import { catalogModel, type ModelEntry } from '../src/adapters/catalog.ts'
-import { chooseModel, listBedrockModels } from '../src/adapters/models.ts'
+import { chooseModel, listBedrockModels, listModels } from '../src/adapters/models.ts'
 import { XsidianError } from '../src/core/errors.ts'
 
 const SONNET = 'global.anthropic.claude-sonnet-5-6'
@@ -212,4 +212,29 @@ test('takes the name given when the models cannot be listed, and says why', asyn
 
   // Not a model of Bedrock, so it is not taken.
   expect(await chooseModel('claude-bridge/claude-opus-5-6', ERGO, chooser(SONNET, failing))).toBeUndefined()
+})
+
+const BRIDGE = { id: 'claude-bridge/opus', name: 'Claude Opus on a package', contextWindow: 1_000_000, maxTokens: 64_000 }
+
+test('lists the models of the packages among those of Bedrock, by name', async () => {
+  const offered = async () => [
+    { id: SONNET, enabled: true },
+    { id: ERGO, enabled: false },
+  ]
+
+  const models = await listModels({ model: ERGO }, [BRIDGE], () => {}, offered)
+
+  expect(models.map((one) => one.name)).toEqual(models.map((one) => one.name).toSorted((a, b) => a.localeCompare(b)))
+  expect(models.map((one) => one.id).toSorted()).toEqual([BRIDGE.id, ERGO, SONNET].toSorted())
+})
+
+test('keeps those of the packages when AWS does not list its own, and says why', async () => {
+  const printed: string[] = []
+  const refused = async () => {
+    throw new Error('not authorized')
+  }
+
+  expect(await listModels({ model: ERGO }, [BRIDGE], (text) => printed.push(text), refused)).toEqual([BRIDGE])
+  expect(printed.join('\n')).toContain('not authorized')
+  await expect(listModels({ model: ERGO }, [], () => {}, refused)).rejects.toBeInstanceOf(XsidianError)
 })

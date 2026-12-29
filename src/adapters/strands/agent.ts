@@ -1,9 +1,10 @@
-// The only module that creates Bedrock models, and what gives the program its agents.
+// The only module that creates Bedrock models, and what gives the program its agents. It also opens the models of
+// packages, and ends them.
 import { BedrockRuntimeClient } from '@aws-sdk/client-bedrock-runtime'
-import { BedrockModel, configureLogging, Message, TextBlock, type InvokableTool, type Model } from '@strands-agents/sdk'
+import { BedrockModel, configureLogging, Message, Model, TextBlock, type InvokableTool } from '@strands-agents/sdk'
 import type { z } from 'zod'
-import type { Access, Actions, AgentRequest, AgentResponse, AgentRunner, Conversation, ToolCall } from '../../core/agent-runner.ts'
-import { XsidianError } from '../../core/errors.ts'
+import { addTokens, type Access, type Actions, type AgentRequest, type AgentResponse, type AgentRunner, type Conversation, type ToolCall } from '../../core/agent-runner.ts'
+import { AgentError, XsidianError } from '../../core/errors.ts'
 import type { Project } from '../../core/project.ts'
 import { catalogModel } from '../catalog.ts'
 import { namesProvider } from '../config.ts'
@@ -21,6 +22,8 @@ export interface ModelOptions {
   profile?: string
   /** A smaller window than the model has. For a model Strands does not know, its window. */
   contextWindow?: number
+  /** Gives a new model of a package, which is used instead of one of Bedrock. */
+  create?: () => Model
 }
 
 type StrandsRequest<T extends z.ZodType> = AgentRequest<T> &
@@ -51,10 +54,43 @@ export function createStrandsRunner(
   }
 }
 
+/** A new model for what `options` name. Whoever opens it closes it. */
+export function openModel(options: ModelOptions): Model {
+  if (!options.create) return bedrock(options)
+  const failed = (why: string) => new AgentError(visible(`The package of ${options.model} could not give its model: ${why}`), addTokens())
+  let model: Model | undefined
+  try {
+    model = options.create()
+    // Strands would take anything else for no model, and use one of Bedrock.
+    if (!(model instanceof Model)) throw new Error('it is not a Model of xsidian.Model')
+    if (options.contextWindow) model.updateConfig({ contextWindowLimit: options.contextWindow })
+    return model
+  } catch (error) {
+    if (model) void closeModel(model)
+    throw failed((error as Error | undefined)?.message ?? String(error))
+  }
+}
+
+const CLOSE_MS = 5_000
+
+/** A model of a package may have to be ended. What that fails with, or never ending, is not the error of what used it. */
+export async function closeModel(model: Model, ms = CLOSE_MS): Promise<void> {
+  let timer: Timer | undefined
+  try {
+    const late = new Promise((done) => (timer = setTimeout(done, ms)))
+    await Promise.race([(model as Model & { close?: () => unknown }).close?.(), late])
+  } catch {
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 /** A conversation that can go on with another model. What was said stays. */
 export interface StrandsConversation extends Conversation {
   /** Tests pass their own model. */
   use(options: ModelOptions, model?: Model): Promise<void>
+  /** Ends its model. */
+  close(): Promise<void>
 }
 
 /** The reasoning of a model is signed by it, and another one refuses it. */
@@ -71,13 +107,21 @@ function withoutReasoning(messages: Message[]): Message[] {
 export function createStrandsConversation(
   options: ModelOptions,
   tools: (actions: Actions) => InvokableTool<never, unknown>[],
-  model: Model = bedrock(options),
+  model?: Model,
   onToolCall?: (call: ToolCall) => void,
   /** Guides it is told of. Reading them is one of its tools. */
   skills: Skill[] = [],
 ): StrandsConversation {
   const actions: Actions = { edits: 0, commands: [] }
-  let current = model
+  let chosen = options
+  let current = model ?? openModel(options)
+  /** Whether it is one of a package opened here, so it is ended here. */
+  let owned = !model && options.create !== undefined
+  let closing: Promise<unknown> = Promise.resolve()
+  const release = () => {
+    if (owned) closing = Promise.all([closing, closeModel(current)])
+    owned = false
+  }
   let own = tools(actions)
   // Edits and approvals must not overlap.
   const open = (history?: { messages: Message[]; used: number }) => openSession(current, own, { sequential: true, onToolCall, history })
@@ -94,14 +138,31 @@ export function createStrandsConversation(
     context: () => session.context(),
     compact: (focus) => session.compact(focus),
     reset: () => {
+      // A package may keep the conversation in its model, so a new one forgets it. Opened first: if that fails, the
+      // one in use stays.
+      if (owned) {
+        const next = openModel(chosen)
+        release()
+        current = next
+        owned = true
+      }
       // With new tools: what they keep, such as the list of tasks, is forgotten too.
       own = tools(actions)
       session = open()
     },
     // With the same tools, as the conversation goes on.
-    use: async (options, next = bedrock(options)) => {
+    use: async (options, given) => {
+      const next = given ?? openModel(options)
+      const history = { messages: withoutReasoning(session.history()), used: session.context().used }
+      release()
       current = next
-      session = open({ messages: withoutReasoning(session.history()), used: session.context().used })
+      chosen = options
+      owned = !given && options.create !== undefined
+      session = open(history)
+    },
+    close: async () => {
+      release()
+      await closing
     },
   }
 }
@@ -113,8 +174,8 @@ export function logWarningsTo(write: (text: string) => void): void {
 }
 
 export function bedrock({ model, region, profile, contextWindow }: ModelOptions): Model {
-  // One of an extension of Pi, which only --model or the configuration can still name. AWS would not say why it refuses it.
-  if (namesProvider(model)) throw new XsidianError(`${visible(model)} is not a model of Amazon Bedrock, the only ones xsidian-shell runs: change it in --model or the configuration`)
+  // One of a package, which is opened by what loaded it. AWS would not say why it refuses it.
+  if (namesProvider(model)) throw new XsidianError(`${visible(model)} is not a model of Amazon Bedrock, and no installed package gives it: change it in --model or the configuration`)
   const listed = catalogModel(model)
   // Bedrock refuses a call that asks for a longer answer than the model gives.
   const most = Math.min(MAX_OUTPUT_TOKENS, listed?.maxTokens ?? MAX_OUTPUT_TOKENS)
@@ -153,7 +214,13 @@ function fitAnswers(model: BedrockModel, window: number, most: number): void {
 }
 
 /** Runs one phase on a fresh agent and returns schema-validated data. Tests pass their own model. */
-export function runAgent<T extends z.ZodType>(request: StrandsRequest<T>, model: Model = bedrock(request)): Promise<AgentResponse<z.infer<T>>> {
-  const session = openSession(model, request.tools ?? [], { sequential: acts(request.access), onToolCall: request.onToolCall })
-  return session.send(request)
+export async function runAgent<T extends z.ZodType>(request: StrandsRequest<T>, model?: Model): Promise<AgentResponse<z.infer<T>>> {
+  // Of its own, as a model of a package may keep the state of a conversation.
+  const used = model ?? openModel(request)
+  try {
+    const session = openSession(used, request.tools ?? [], { sequential: acts(request.access), onToolCall: request.onToolCall })
+    return await session.send(request)
+  } finally {
+    if (!model && request.create) await closeModel(used)
+  }
 }

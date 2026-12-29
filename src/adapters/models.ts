@@ -60,6 +60,16 @@ export async function listBedrockModels(options: ModelOptions, offered: Offered 
     .sort((a, b) => a.name.localeCompare(b.name))
 }
 
+/** The models of Bedrock and those of the packages, by name. Without the first list, the second still serves. */
+export async function listModels(options: ModelOptions, added: ModelEntry[], print: (text: string) => void, offered?: Offered): Promise<ModelEntry[]> {
+  const bedrock = await listBedrockModels(options, offered).catch((error: Error) => {
+    if (added.length === 0) throw error
+    print(`\n${error.message}`)
+    return []
+  })
+  return [...bedrock, ...added].sort((a, b) => a.name.localeCompare(b.name))
+}
+
 export interface Chooser {
   list(): Promise<ModelEntry[]>
   pick(question: {
@@ -89,7 +99,7 @@ export async function chooseModel(query: string | undefined, current: string, { 
     models = await list()
   } catch (error) {
     print(`\n${(error as Error).message}`)
-    // A name can still be given, without a list to check it against. One with a provider is not of Bedrock.
+    // A name can still be given, without a list to check it against. That of a package needs its list.
     if (query && !/\s/.test(query) && !namesProvider(query)) return query
     print('Write the id of the one you want: /model <id>')
     return undefined

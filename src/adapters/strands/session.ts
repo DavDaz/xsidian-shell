@@ -14,7 +14,7 @@ import {
 import type { z } from 'zod'
 import { addTokens, toolTurns, writingRule, type AgentRequest, type AgentResponse, type ContextUse, type Tokens, type ToolCall } from '../../core/agent-runner.ts'
 import { AgentError } from '../../core/errors.ts'
-import { clean } from '../report.ts'
+import { clean, visible } from '../report.ts'
 import { countTokens } from './tokens.ts'
 import { createWindow, summariesOf } from './window.ts'
 
@@ -213,7 +213,8 @@ export function openSession(model: Model, tools: InvokableTool<never, unknown>[]
           })
           .catch((error: unknown) => {
             const { name, message } = error instanceof Error ? error : new Error(String(error))
-            throw fail(signal?.aborted ? STOPPED : `${name}: ${message}`)
+            // The error may be of a package, so it cannot steer the terminal.
+            throw fail(signal?.aborted ? STOPPED : visible(`${name}: ${message}`))
           })
 
         // A valid structured response can end with stopReason 'toolUse', so check the data itself.

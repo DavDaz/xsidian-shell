@@ -54,3 +54,10 @@ test('core does not depend on adapters, Strands, disk or terminal', () => {
 
   expect(violations).toEqual([])
 })
+
+test('only one module imports code by a path, which is how the code of a package is run', () => {
+  const files = readdirSync(join(ROOT, 'src'), { recursive: true, encoding: 'utf8' }).filter((file) => file.endsWith('.ts'))
+  const importing = files.filter((file) => /\bawait import\(/.test(readFileSync(join(ROOT, 'src', file), 'utf8')))
+
+  expect(importing).toEqual([join('adapters', 'extensions.ts')])
+})

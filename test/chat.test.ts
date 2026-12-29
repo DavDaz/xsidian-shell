@@ -34,6 +34,7 @@ async function setup({
   tasks = (): string => '',
   choice = 'leave' as PlanChoice,
   planning = async (): Promise<LargeResult> => planned(),
+  resetting = (): void => {},
 } = {}) {
   const root = tempRepo({ 'a.ts': '1\n', 'b.ts': '1\n', 'AGENTS.md': 'Use tabs.\n' })
   git(root, 'symbolic-ref', 'HEAD', 'refs/heads/main')
@@ -51,7 +52,10 @@ async function setup({
     },
     context: () => ({ used: 0, window: 1 }),
     compact: async () => undefined,
-    reset: () => void resets++,
+    reset: () => {
+      resetting()
+      resets++
+    },
   }
   const exclude = async () => []
   const reviewer = fakeRunner(...reviews)
@@ -319,6 +323,19 @@ test('reset forgets what was said, but not the files it changed', async () => {
   expect(resets()).toBe(1)
   expect(reviews[0]?.prompt).not.toContain('the first thing')
   expect(await commit()).toMatchObject({ status: 'committed' })
+})
+
+test('a reset the conversation refuses forgets nothing', async () => {
+  const refuses = () => {
+    throw new Error('no model')
+  }
+  const { chat, say, reviews } = await setup({ turns: [changing('a.ts', '2\n'), changing('b.ts', '2\n', risk)], resetting: refuses })
+  await say('the first thing')
+
+  expect(() => chat.reset()).toThrow('no model')
+  await say('the second thing')
+
+  expect(reviews[0]?.prompt).toContain('the first thing')
 })
 
 test('stopped during the first checks, it asks for no other command', async () => {

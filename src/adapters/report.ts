@@ -355,16 +355,29 @@ export function formatReport(result: FlowResult): string {
   return [`Route: ${route.name}. ${route.reason}`, ...explored(explorations), ...ending(result)].join('\n\n')
 }
 
-export function formatInstalled({ name, version, skills, unused, unsaved, unread }: Installation): string {
+export function formatInstalled({ name, version, skills, unused, unsaved, unread, extensions }: Installation): string {
+  const taken = extensions ? 'the skills and the xsidian.extensions of a package' : 'the skills of a package, and runs none of its code'
   return [
     `Installed ${clean(name)} ${clean(version)}`,
     skills.length > 0 && `Skills:  ${skills.map(clean).join(', ')}`,
-    unused.length > 0 && `Not used: ${unused.join(', ')}. xsidian-shell takes only the skills of a package, and runs none of its code`,
+    extensions && 'Extensions: saved with their dependencies. A request, resume or the screen loads them from the next time',
+    unused.length > 0 && `Not used: ${unused.join(', ')}. xsidian-shell takes only ${taken}`,
     unsaved > 0 && `Not saved: ${unsaved} files of the skills that are not documents. A skill that runs them will not work as written`,
     unread.length > 0 && `Not a skill xsidian-shell can read: ${unread.map(clean).join(', ')}`,
   ]
     .filter(Boolean)
     .join('\n')
+}
+
+/** Said before the code of a package is saved. */
+export function formatCodeWarning({ name, version }: { name: string; version: string }): string {
+  return `${clean(name)} ${clean(version)} brings code (extensions) that runs with all your permissions, past the checks of xsidian-shell. It is saved with its dependencies.`
+}
+
+/** Said as the code of packages is loaded: whose runs, and whose did not load. */
+export function formatExtensions(names: string[], problems: string[]): string {
+  const running = names.length > 0 ? [`Extensions: ${names.map(clean).join(', ')}. Their code runs with all your permissions.`] : []
+  return [...running, ...problems.map((problem) => `Not loaded: ${clean(problem)}`)].join('\n')
 }
 
 /** Enough to tell what a skill is for. */
@@ -387,10 +400,11 @@ export function formatPackages({ packages, broken }: { packages: InstalledPackag
     return text.length <= MAX_PURPOSE ? text : `${text.slice(0, MAX_PURPOSE - 1)}…`
   }
 
-  const listed = packages.flatMap(({ name, version, skills }) => [
+  const listed = packages.flatMap(({ name, version, skills, extensions }) => [
     `${clean(name)} ${clean(version)}`,
-    // One installed before, for its code alone.
-    ...(skills.length === 0 ? [`  no skills, so nothing of it is used: remove it with xsidian-shell remove ${clean(name)}`] : []),
+    ...(extensions ? ['  extensions: code that requests and the screen run, with all your permissions'] : []),
+    // One installed before, for its code of Pi alone.
+    ...(skills.length === 0 && !extensions ? [`  no skills, so nothing of it is used: remove it with xsidian-shell remove ${clean(name)}`] : []),
     ...skills.map((skill) => `  ${clean(skill.name)}: ${purpose(skill)}`),
   ])
   return [...listed, ...unreadable].join('\n')

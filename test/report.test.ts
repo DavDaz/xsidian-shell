@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { colorsOnly, formatBaseline, formatCall, formatChange, formatCommit, formatContext, formatError, formatFinal, formatHeader, formatInstalled, formatLarge, formatOffered, formatPackages, formatReply, formatReport, formatSpent, formatStep, formatTask, formatTokens } from '../src/adapters/report.ts'
+import { colorsOnly, formatBaseline, formatCall, formatChange, formatCodeWarning, formatCommit, formatContext, formatError, formatExtensions, formatFinal, formatHeader, formatInstalled, formatLarge, formatOffered, formatPackages, formatReply, formatReport, formatSpent, formatStep, formatTask, formatTokens } from '../src/adapters/report.ts'
 import type { Skill } from '../src/adapters/skills.ts'
 import { AgentError, XsidianError } from '../src/core/errors.ts'
 import type { FlowResult } from '../src/core/flow.ts'
@@ -637,6 +637,32 @@ test('says what a package brought and what is not used', () => {
   expect(text).toContain('Not used: extensions, prompts. xsidian-shell takes only the skills of a package, and runs none of its code')
   expect(text).toContain('Not saved: 3 files of the skills that are not documents')
   expect(text).toContain('skills/b/SKILL.md')
+})
+
+test('warns what the code of a package may do before it is saved', () => {
+  expect(formatCodeWarning({ name: 'de\x1bmo', version: '1.0.0' })).toBe(
+    'demo 1.0.0 brings code (extensions) that runs with all your permissions, past the checks of xsidian-shell. It is saved with its dependencies.',
+  )
+})
+
+test('says the code of a package was saved, and when it runs', () => {
+  const text = formatInstalled({ name: 'demo', version: '1.0.0', skills: [], unused: ['prompts'], unsaved: 0, unread: [], extensions: true })
+
+  expect(text).toBe(
+    'Installed demo 1.0.0\nExtensions: saved with their dependencies. A request, resume or the screen loads them from the next time\nNot used: prompts. xsidian-shell takes only the skills and the xsidian.extensions of a package',
+  )
+})
+
+test('says which packages bring code', () => {
+  const text = formatPackages({ packages: [{ name: 'demo', version: '1.0.0', skills: [], extensions: ['index.ts'] }], broken: [] })
+
+  expect(text).toBe('demo 1.0.0\n  extensions: code that requests and the screen run, with all your permissions')
+})
+
+test('says which packages have their code running, and which did not load', () => {
+  expect(formatExtensions(['demo', 'other'], [])).toBe('Extensions: demo, other. Their code runs with all your permissions.')
+  expect(formatExtensions(['demo'], ['bad: two\nlines\x1b[2J'])).toBe('Extensions: demo. Their code runs with all your permissions.\nNot loaded: bad: two lines[2J')
+  expect(formatExtensions([], ['bad: broken'])).toBe('Not loaded: bad: broken')
 })
 
 test('says that nothing of a package without skills is used, as one installed before for its code', () => {

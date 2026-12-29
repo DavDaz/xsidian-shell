@@ -986,6 +986,7 @@ xsidian-shell runs on Strands alone. Pi, its extensions and the Claude subscript
 - **What is gone:** the commands, windows, keys and tools of extensions, and the models they add. A package brings its skills only, and `add` rejects one that has none. A package installed before, for its code, is named by `packages` so it can be removed.
 - **To bring it back:** the code is in Git (162c1bb, ca69a48, 29ed513, 214e53a). A bridge of our own for the subscription is left for later, only if David misses it.
 - **A saved `provider/model`** (from `/model`) is ignored, and said. In `--model` or the configuration it is an error before AWS is called, which would not say why it refuses it.
+- **Since the same day a package can bring code again, only to add models:** see "Packages with code". The two points above on what is gone and on a saved `provider/model` say how it was before that.
 - **Of Pi only `pi-tui` is used**, the library of the screen. `test/architecture.test.ts` holds that, in `src` and in the dependencies.
 - **The list of models is ours:** `adapters/bedrock-models.json`, the 209 Bedrock models of `pi-ai` 1.12.0 (MIT) with only what is read: name, window, longest answer and price. The dependency was 118 KB of data that brought 14 packages, the libraries of OpenAI, Google and Anthropic among them. Its price tiers are not copied, as nothing read them.
 - **The cost of that:** a model newer than the list is not listed by `/model` until it is updated. `--model` and the configuration take its id meanwhile.
@@ -1006,6 +1007,21 @@ xsidian-shell runs on Strands alone. Pi, its extensions and the Claude subscript
 
 - With no model: `add` of `@dietrichgebert/ponytail` kept its skills and no code, and `pi-claude-bridge` was rejected and left nothing. `/model` listed 59 models and said 61 are not enabled. A saved bridge model was named and not used, and `/model default` forgot it.
 - With the model (about 0.02 USD, approved by David, through a pseudo-terminal): a question, a change with its test, `/commit` on a new branch, then `/model zai.glm-4.7-flash`, which said what had been added without reading any file.
+
+### Packages with code (2026-12-29, branch `feat/package-extensions`)
+
+David wants packages as in Pi: what does not come with xsidian-shell can be added by whoever wants it, such as a bridge to the Claude subscription like `pi-claude-bridge`, without it being there for everyone. Approved: phase 1, packages that add models. Strands stays the only engine.
+
+- **The difference with what "One engine" took out:** no engine of Pi and none of its API. A package is written for xsidian-shell (`xsidian.extensions`), is given the `Model` of Strands of the host and one function, `provider()`. A model it adds goes through our session, tools, permissions and limits like a Bedrock one. `adapters/extensions.ts` is all of it, with no new dependency.
+- **The code runs with all the permissions of the person, past our checks.** So `add` warns and asks, default no, and no installation script runs. Without a terminal no code is saved.
+- **The installer is the one that was taken out** (from e38b79d^), but only what `xsidian.extensions` declares is code, and the index lists those files. A folder installed for Pi has `extensions: true` and is never run.
+- **One model for each run**, from `create`, as a provider may keep the state of a conversation; `close()` ends it. A Strands `Model` has no way to be ended, so it is ours.
+- **Missing models.** A saved one that no package gives is said and not used; in `--model` or the configuration it is an error before AWS is called. Only the steps a command uses are looked at, so `models.chat` does not stop a request. On the screen, a saved one that cannot be created gives way to the usual one, so `/model` can choose another.
+- **Ending.** What a package leaves open would keep the program running, so after loading any it ends with `process.exit`. In Bun 1.5.0 that cuts what `process.stdout.write` left waiting in a pipe at 64 KB, and the callback of an empty write does not wait for it: `stream.end` does.
+- **The build needs `--compile-autoload-package-json`** (Bun 1.5.0): without it a package does not find its own dependencies. `test/compiled.test.ts` compiles a small program with the flags of `package.json`.
+- **Limits.** A package that loops without yielding while it loads stops the program. An error nobody handles, of a promise or a timer, is said and the run goes on, as it would end the program: it cannot be told from one of ours. A `close()` is waited for 5 s at most, and what it left open goes on until the program ends. No cost is estimated for its models. When AWS does not list its models and there are some of packages, a Bedrock id written after `/model` searches the list instead of being taken. Tools, MCP and commands of packages wait for their phase.
+- **Spike before it (not in the repository).** A subclass of the Strands `Model` over `query()` of the Claude Agent SDK, with Claude Haiku on the subscription, ran with `openSession` unchanged: its tools served by an in-process MCP server that waits for Strands to run them, two tools in a turn, structured answer, memory across two messages, the limit of turns, abort with no process left, and loading from a compiled program. Not tried: `/compact`, changing model midway, several agents at once, larger models, the whole flow.
+- **Not tried with a real model:** no package with models exists yet, so every test uses a scripted one.
 
 ## Pending: gaps against gentle-shell
 
@@ -1059,12 +1075,12 @@ Then ask: `Resume the feature in odd/tasks/<feature>.md`. It spends tokens.
 
 ## Out of scope for now
 
-Saving a conversation, parallel writers, an HTML canvas for screens, a terminal UI beyond the simple screen, memory across sessions, MCP, the themes and the extensions of packages (taken out: see "One engine"), providers of models other than Amazon Bedrock, and AWS deployment.
+Saving a conversation, parallel writers, an HTML canvas for screens, a terminal UI beyond the simple screen, memory across sessions, MCP, the themes and prompts of packages, the tools and commands they could add ("Packages with code" adds models only), the extensions of Pi (see "One engine"), providers of models built in besides Amazon Bedrock, and AWS deployment.
 
 ## Technical decisions
 
 - **Base:** strict TypeScript and Bun 1.4.5 or later. `@strands-agents/sdk` 1.29.0 pinned, **without the harness**: most of what it adds would have to be turned off, and its dependencies complicate the executable.
-- **Provider:** AWS Bedrock with `BedrockModel` and an AWS profile. Default model: `global.amazon.ergo-1.0`.
+- **Provider:** AWS Bedrock with `BedrockModel` and an AWS profile. Default model: `global.amazon.ergo-1.0`. Others come only from [packages](#packages-with-code-2026-12-29-branch-featpackage-extensions) the person adds.
 - **Validation:** Zod 4.
 - **Terminal:** simple questions with `@clack/prompts` on the command line; `@earendil-works/pi-tui` 1.12.0 for the screen.
 - **Tests:** `bun test`, with fake runners and a scripted Strands model. Tests spend no tokens.
@@ -1106,7 +1122,8 @@ src/
     models.ts         lists the Bedrock models of the account
     catalog.ts        limits and prices of the Bedrock models
     bedrock-models.json  their list, a copy of pi-ai's
-    packages.ts       the only module that downloads Pi packages; keeps only the documents of their skills
+    packages.ts       the only module that downloads packages; keeps code only when the person accepts it
+    extensions.ts     the only module that runs the code of a package: the models it adds
     skills.ts         reads a skill and writes the list an agent is given
     arguments.ts      reads the command line
     report.ts         formats the output
@@ -1136,6 +1153,7 @@ test/
 | Facade | `GitProject` hides Git, paths and safety rules | 1 |
 | Adapter | Strands behind the `AgentRunner` interface | 2 |
 | Factory | `createTools(access)` returns tools by permission: `none`, `read` or `write` | 3 and 5 |
+| Factory method | The `create` of a provider of a package gives each run its own model | Packages with code |
 
 Not used for now: Abstract Factory, Builder, Prototype and Singleton.
 
@@ -1184,6 +1202,7 @@ odd/tasks/<feature>.md       large work only, committed
 - Only a command `command-policy.ts` finds delicate or destructive is stopped. It reads text, so it is not a sandbox. The question of a delicate command that names a path outside the project says so.
 - A commit would run the project's Git hooks, and the worker can edit files they call, so xsidian-shell runs no hook.
 - Only `adapters/git-history.ts` creates branches and commits. The worker has no tool for it.
+- The code of a package the person accepted runs in the process, with all their permissions: nothing above limits it. Only `adapters/extensions.ts` loads it, only for a request, `resume` or the screen, and no model can ask for it.
 
 ## Strands and Bun notes
 

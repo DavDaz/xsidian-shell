@@ -350,10 +350,11 @@ export function createChat({ conversation, project, workspace, history, tasks }:
     },
     /** Forgets the conversation. The files it changed are still there to commit. */
     reset() {
+      // First: it may fail, and then nothing is forgotten.
+      conversation.reset()
       said = []
       ;[wanted, decided] = [[], []]
       note = undefined
-      conversation.reset()
     },
   }
 }

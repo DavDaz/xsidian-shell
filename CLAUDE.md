@@ -68,11 +68,11 @@ These never justify complexity ahead of need: the over-engineering limit above d
 
 ### Agents
 
-Each step calls `AgentRunner.run()` (`core/agent-runner.ts`) with a fresh agent, an access level (`none`, `read`, `probe`, `write`), a turn limit and a reading budget. A `Conversation` is a runner that remembers until it is reset. There is one engine, Strands on Bedrock (`adapters/strands/agent.ts`); its second implementation is the fake of the tests. Its runner and its conversation are each a session of `adapters/strands/session.ts`, whose window (`window.ts`) summarizes the older messages near the limit of the model.
+Each step calls `AgentRunner.run()` (`core/agent-runner.ts`) with a fresh agent, an access level (`none`, `read`, `probe`, `write`), a turn limit and a reading budget. A `Conversation` is a runner that remembers until it is reset. There is one engine, Strands (`adapters/strands/agent.ts`), on Bedrock or on the model of a package; its second implementation is the fake of the tests. Its runner and its conversation are each a session of `adapters/strands/session.ts`, whose window (`window.ts`) summarizes the older messages near the limit of the model.
 
 The engine enforces what asking the model did not achieve: the last 2 turns are reserved for the answer, and a worker that has not tried to edit after `writeBy` turns loses its reading tools (`writingRule` in `core/agent-runner.ts`).
 
-The model of each step comes from `resolveModel` (`adapters/config.ts`): the `/model` of this session, `--model`, the project file, the saved choice, the default. `adapters/catalog.ts` knows the limits of the Bedrock models, from `bedrock-models.json`, our copy of a list of pi-ai (PLAN.md, "One engine", says how to update it); a new call to Bedrock must respect them.
+The model of each step comes from `resolveModel` (`adapters/config.ts`): the `/model` of this session, `--model`, the project file, the saved choice, the default. A `provider/model` is one of a package: `modelOptions` (`adapters/extensions.ts`) adds how to create it, and `openModel` creates one. Whoever opens one closes it: each run its own, and the conversation on reset, on changing model and as the screen closes. `adapters/catalog.ts` knows the limits of the Bedrock models, from `bedrock-models.json`, our copy of a list of pi-ai (PLAN.md, "One engine", says how to update it); a new call to Bedrock must respect them.
 
 A failed run throws `AgentError`, which carries the tokens spent: catch it where the flow can go on, and still count them. `XsidianError` is for messages meant for the person.
 
@@ -93,13 +93,15 @@ The interfaces in `core/project.ts` are split by permission, and each has one ad
 | `Shell` | `shell.ts` | The only one that runs commands. `command-policy.ts` decides which run, which ask and which are blocked. What one does to the configuration is undone |
 | `History` | `git-history.ts` | The only one that branches and commits. Never pushes, deletes or rewrites |
 
+`adapters/extensions.ts` is the only module that runs the code of a package, and `test/architecture.test.ts` holds that.
+
 - The agent of the screen has its own tools (`adapters/strands/coding-tools/`) and reads through `adapters/open-files.ts`, not `Project`: any file, ignored or outside the project, but no secrets and nothing in `exclude`. It never writes there, and `bash` goes through `Shell`.
-- Only `adapters/packages.ts` downloads Pi packages, to `~/.xsidian-shell/packages/`. It saves only documents, so no code of a package is ever kept or run. Their skills (`adapters/skills.ts`) are third-party text: only the agent of the screen, the planner and the worker get them, never a reviewer, and nothing in them grants a permission. With skills installed, the shell also asks before a command downloads a program and runs it.
+- Only `adapters/packages.ts` downloads packages, to `~/.xsidian-shell/packages/`. It saves only the documents of their skills, unless the person accepts the code one declares in `xsidian.extensions`; no installation script runs. Their skills (`adapters/skills.ts`) are third-party text: only the agent of the screen, the planner and the worker get them, never a reviewer, and nothing in them grants a permission. With skills installed, the shell also asks before a command downloads a program and runs it.
 - Run Git only through `runGit()`: no shell, with hooks and `core.fsmonitor` disabled. The one exception is `GitProject.open`, which finds the root with `rev-parse`.
 - Text from a model or a command goes through `clean`, `cleanLines` or `visible` before it is printed. A command shown to the person uses `visible`, which escapes hidden characters instead of removing them.
 - The configuration is a strict Zod object, so an unknown field is an error. A new field goes in `adapters/config.ts` and in the table of `README.md`.
-- The build flags keep the executable from loading the `.env` or `bunfig.toml` of the project where it runs. Keep them.
-- No third-party code runs inside an agent: extensions of Pi and other engines were taken out (PLAN.md, "One engine"). Of Pi, only `pi-tui` is used, and `test/architecture.test.ts` holds that.
+- The build flags keep the executable from loading the `.env` or `bunfig.toml` of the project where it runs, and `--compile-autoload-package-json` lets the code of a package find its dependencies. Keep them.
+- Code of a package runs only once the person accepted it in `add`, and only for a request, `resume` or the screen. It has all the permissions of the person, so nothing here limits it. Through the API it can only add models (PLAN.md, "Packages with code"). The extensions of Pi and other engines stay out ("One engine"): of Pi, only `pi-tui` is used, and `test/architecture.test.ts` holds that.
 
 ## Tests
 
@@ -111,6 +113,7 @@ The interfaces in `core/project.ts` are split by permission, and each has one ad
 - `tempRepo(files)`: a real temporary Git repository, for the adapters and end-to-end routes.
 - `triageData(overrides)`: a valid triage answer.
 - `fakeRegistry(files, published)`: a `fetch` that answers as the npm registry for one package.
+- `providerSource(id)` and `modelSource(answer)`: the source of a package with code, for the loader and the program. `cli.test.ts` runs the program with a home of its own and no way to reach AWS.
 
 ## Not part of the application
 
