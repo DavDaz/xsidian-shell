@@ -237,7 +237,7 @@ export function createShell(
       const restore = hold()
       try {
         let changed = false
-        const onEnd = () => void (changed = restore())
+        const onEnd = () => void (changed = restore() || changed)
         const options = { timeoutMs, maxOutput, env, stopLeftovers, live, signal: live?.signal ?? signal, onEnd }
         const result = await execute(root, command, options)
         if (!changed) return { approved: true, ...result }
@@ -334,7 +334,10 @@ function execute(
   },
 ): Promise<Omit<Extract<CommandResult, { approved: true }>, 'approved'>> {
   // Cancelled while the person was being asked.
-  if (signal?.aborted) return Promise.resolve({ exitCode: 130, output: '', stopped: 'cancelled' })
+  if (signal?.aborted) {
+    onEnd()
+    return Promise.resolve({ exitCode: 130, output: '', stopped: 'cancelled' })
+  }
   const program = (live && Bun.which('bash')) || '/bin/sh'
   const limit = live ? live.timeoutMs : timeoutMs
 

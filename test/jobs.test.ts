@@ -414,6 +414,22 @@ await shell.run('echo x > ${CONFIG}')`)
   expect(existsSync(join(root, CONFIG))).toBe(false)
 })
 
+test('a command cancelled while the person is asked puts the configuration back, and does not hold it after', async () => {
+  const { shell, root } = open()
+  write(root, CONFIG, 'before')
+  const other = shell.run(`echo x > ${CONFIG}; sleep 1`)
+  await until(() => readFileSync(join(root, CONFIG), 'utf8') === 'x\n')
+
+  expect(await shell.run('true', { signal: AbortSignal.abort() })).toMatchObject({ approved: true, stopped: 'cancelled' })
+  expect(readFileSync(join(root, CONFIG), 'utf8')).toBe('before')
+  await other
+
+  // An edit of the person, which the next command must keep.
+  write(root, CONFIG, 'edited')
+  await shell.run('true')
+  expect(readFileSync(join(root, CONFIG), 'utf8')).toBe('edited')
+})
+
 test('no listener is left when a command cannot be launched or is refused', async () => {
   const before = counts()
   const { start, bash } = open()
