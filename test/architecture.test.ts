@@ -22,6 +22,19 @@ test.each([
   expect(isAllowed(specifier, file)).toBe(allowed)
 })
 
+const ROOT = join(import.meta.dir, '..')
+
+// The engine of Pi was taken out, as it was too much to depend on (PLAN.md, "One engine").
+test('of Pi, only the library of the screen is used', async () => {
+  const files = readdirSync(join(ROOT, 'src'), { recursive: true, encoding: 'utf8' }).filter((file) => file.endsWith('.ts'))
+  // Every mention in quotes, so an import made while it runs counts too.
+  const used = files.flatMap((file) => [...readFileSync(join(ROOT, 'src', file), 'utf8').matchAll(/['"](@earendil-works\/[^'"]+)['"]/g)].map((found) => found[1]!))
+  const { dependencies } = await Bun.file(join(ROOT, 'package.json')).json()
+
+  expect([...new Set(used)]).toEqual(['@earendil-works/pi-tui'])
+  expect(Object.keys(dependencies).filter((name) => name.startsWith('@earendil-works/'))).toEqual(['@earendil-works/pi-tui'])
+})
+
 test('core does not depend on adapters, Strands, disk or terminal', () => {
   const transpiler = new Bun.Transpiler({ loader: 'ts' })
   const files = readdirSync(CORE, { recursive: true, encoding: 'utf8' }).filter((file) => file.endsWith('.ts'))

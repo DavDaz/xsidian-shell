@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from 'bun:test'
+import list from '../src/adapters/bedrock-models.json'
 import { catalogModel, type ModelEntry } from '../src/adapters/catalog.ts'
-import { chooseModel, listBedrockModels, listModels } from '../src/adapters/models.ts'
+import { chooseModel, listBedrockModels } from '../src/adapters/models.ts'
 import { XsidianError } from '../src/core/errors.ts'
 
 const SONNET = 'global.anthropic.claude-sonnet-5-6'
@@ -10,6 +11,18 @@ test('knows the limits and the price of a Bedrock model', () => {
   expect(catalogModel(ERGO)).toMatchObject({ id: ERGO, contextWindow: 1_048_576, cost: { input: 1, output: 3 } })
   expect(catalogModel('us.amazon.nova-pro-v1:0')).toMatchObject({ maxTokens: 10_000 })
   expect(catalogModel('some.other-model')).toBeUndefined()
+})
+
+// The list is a copy that is updated by hand.
+test('every model of the list says its name, its limits and its price', () => {
+  const ids = Object.keys(list)
+
+  expect(ids.length).toBeGreaterThan(200)
+  for (const id of ids) {
+    const { name, contextWindow, maxTokens, cost } = catalogModel(id)!
+    expect([id, name.length > 0, contextWindow > 0, maxTokens > 0]).toEqual([id, true, true, true])
+    expect([id, ...Object.values(cost!).map((price) => price >= 0)]).toEqual([id, true, true, true, true])
+  }
 })
 
 const offers = (...ids: string[]) => ids.map((id) => ({ id, enabled: true }))
@@ -23,7 +36,7 @@ test('lists what the account offers that can use tools, by name', async () => {
   expect(models[0]!.name).toContain('Claude Sonnet 5.6')
 })
 
-test('puts last, and marks, what the account has not enabled', async () => {
+test('marks what the account has not enabled', async () => {
   const offered = async () => [
     { id: SONNET, enabled: false },
     { id: ERGO, enabled: true },
@@ -32,8 +45,8 @@ test('puts last, and marks, what the account has not enabled', async () => {
   const models = await listBedrockModels({ model: ERGO }, offered)
 
   expect(models.map((one) => [one.id, one.enabled])).toEqual([
-    [ERGO, true],
     [SONNET, false],
+    [ERGO, true],
   ])
 })
 
@@ -128,14 +141,44 @@ test('asks which one, from the model in use', async () => {
 
   expect(ui.asked[0]).toMatchObject({ initialValue: ERGO, options: [{ value: ERGO, label: 'Ergo' }, { value: SONNET, label: 'Sonnet' }] })
   expect(ui.asked[0]!.options[0]!.hint).toContain(ERGO)
+  expect(ui.printed).toEqual([])
 })
 
-test('says in the list which are not enabled', async () => {
-  const ui = chooser(SONNET, async () => [{ ...entry(SONNET, 'Sonnet'), enabled: false }])
+const PARTLY = async () => [
+  { ...entry(ERGO, 'Ergo'), enabled: true },
+  { ...entry(SONNET, 'Sonnet'), enabled: false },
+  { ...entry('zai.glm-5', 'GLM-5'), enabled: false },
+]
+
+test('leaves out of the list the models not enabled, and says how many', async () => {
+  const ui = chooser(ERGO, PARTLY)
 
   await chooseModel(undefined, ERGO, ui)
 
-  expect(ui.asked[0]!.options[0]!.hint).toStartWith('not enabled in your account')
+  expect(ui.asked[0]!.options.map((one) => one.value)).toEqual([ERGO])
+  expect(ui.printed.join('\n')).toContain('2 more are not enabled in your account')
+
+  const one = chooser(ERGO, async () => (await PARTLY()).slice(0, 2))
+  await chooseModel(undefined, ERGO, one)
+  expect(one.printed.join('\n')).toContain('1 more is not enabled in your account')
+})
+
+test('keeps the one in use in the list though it is not enabled, and marks it', async () => {
+  const ui = chooser(ERGO, PARTLY)
+
+  await chooseModel(undefined, SONNET, ui)
+
+  expect(ui.asked[0]!.options.map((one) => one.value)).toEqual([ERGO, SONNET])
+  expect(ui.asked[0]!.options[1]!.hint).toStartWith('not enabled in your account')
+  expect(ui.printed.join('\n')).toContain('1 more is not enabled in your account')
+})
+
+// AWS enables some at their first use.
+test('takes the exact name of one not enabled', async () => {
+  const ui = chooser(ERGO, PARTLY)
+
+  expect(await chooseModel(SONNET, ERGO, ui)).toBe(SONNET)
+  expect(ui.asked).toHaveLength(0)
 })
 
 test('takes an exact name without asking, and searches for anything else', async () => {
@@ -167,30 +210,6 @@ test('takes the name given when the models cannot be listed, and says why', asyn
   expect(unnamed.printed.join('\n')).toContain('/model <id>')
   expect(unnamed.asked).toHaveLength(0)
 
-  // The reviewer and the planner cannot run the model of an extension yet.
+  // Not a model of Bedrock, so it is not taken.
   expect(await chooseModel('claude-bridge/claude-opus-5-6', ERGO, chooser(SONNET, failing))).toBeUndefined()
-})
-
-const BRIDGE = { id: 'claude-bridge/claude-opus-5-6', name: 'Claude Opus 5.6', contextWindow: 1_000_000, maxTokens: 64_000 }
-
-test('lists the models of the extensions among those of Bedrock', async () => {
-  const offered = async () => [
-    { id: SONNET, enabled: true },
-    { id: ERGO, enabled: false },
-  ]
-
-  const models = await listModels({ model: ERGO }, [BRIDGE], () => {}, offered)
-
-  expect(models.map((one) => one.id)).toEqual([BRIDGE.id, SONNET, ERGO])
-})
-
-test('keeps those of the extensions when AWS does not list its own, and says why', async () => {
-  const printed: string[] = []
-  const refused = async () => {
-    throw new Error('not authorized')
-  }
-
-  expect(await listModels({ model: ERGO }, [BRIDGE], (text) => printed.push(text), refused)).toEqual([BRIDGE])
-  expect(printed.join('\n')).toContain('not authorized')
-  await expect(listModels({ model: ERGO }, [], () => {}, refused)).rejects.toBeInstanceOf(XsidianError)
 })

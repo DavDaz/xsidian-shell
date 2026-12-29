@@ -70,6 +70,10 @@ test('asks a model for no longer an answer than it gives, in its own window', as
   expect(conversation.context().window).toBe(300_000)
 })
 
+test('refuses a model that is not of Bedrock, instead of asking AWS for it', () => {
+  expect(() => bedrock({ model: 'claude-bridge/claude-opus-5-6', region: 'us-east-2' })).toThrow('not a model of Amazon Bedrock')
+})
+
 test('takes the window of the catalog for a model Strands does not know', () => {
   const window = (model: string, contextWindow?: number) =>
     createStrandsConversation({ model }, () => [], bedrock({ model, contextWindow, region: 'us-east-2' })).context().window

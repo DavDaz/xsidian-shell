@@ -55,7 +55,7 @@ xsidian-shell "add a budgets screen"            # sizes it, asks or explores if 
 xsidian-shell "where is the session checked?"   # answers it
 xsidian-shell resume                            # continues the large change of this branch
 xsidian-shell doctor                            # checks Git, the configuration and the visible files; calls no model
-xsidian-shell add npm:<package>                 # installs a Pi package: skills and extensions, see Packages
+xsidian-shell add npm:<package>                 # installs the skills of a Pi package, see Packages
 ```
 
 Add `.xsidian-shell/` to your project's `.gitignore`, then run xsidian-shell from that project. A request goes in quotes and has at least two words. `--model`, `--region` and `--profile` are optional.
@@ -87,9 +87,7 @@ To keep the cost down:
 | `/resume [feature]` | Continues a large change |
 | `/exit` | Leaves |
 
-The [extensions](#extensions) of your packages can add commands and keys of their own, which `/help` lists.
-
-A slash lists the commands, those of extensions included, and what you write narrows the list to the ones that start so. The arrows move along it, Tab completes the one pointed at, Enter runs it and Esc closes the list.
+A slash lists the commands, and what you write narrows the list to the ones that start so. The arrows move along it, Tab completes the one pointed at, Enter runs it and Esc closes the list.
 
 **How it looks.** An answer is shown with its Markdown format, and the address of a link is always in sight; only web links can be opened. Diffs and the result of the checks are colored. A name such as `__init__.py` written without backticks loses its underscores, as in any Markdown.
 
@@ -111,22 +109,23 @@ After a plan, or `/resume`, the agent is told what was done and reads the files 
 - **Esc stops** the message, with its command, its checks or its review, and also a plan, a task or `/resume`: nothing more is committed, and `/resume` goes on with it. What was already changed stays in the tree.
 - Enter sends, Alt+Enter or Ctrl-J adds a line, and the up arrow brings back an earlier message. One word is a message too, unless it is the name of a command.
 - Esc cancels a question, which says no or stops. In a question with several answers, space marks and Enter sends.
-- Ctrl-C cancels a question, closes a window of an extension, clears the message, or leaves when there is none. While xsidian-shell works it closes xsidian-shell and stops the command that runs.
+- Ctrl-C cancels a question, clears the message, or leaves when there is none. While xsidian-shell works it closes xsidian-shell and stops the command that runs.
 - What you type while it works is discarded, so it cannot answer a question you have not seen.
 - After each answer you see its tokens and how much of the model's window the conversation takes. Near the end of the window the older messages are summarized. Nothing is saved when you leave.
 - Without a terminal, `xsidian-shell` shows the help.
 
 ### Choosing the model
 
-`/model` lists the models of Amazon Bedrock that your account offers in your region and that can use tools, with their price and how much they remember, and the models that your [extensions](#extensions) add. Type to search, Enter picks and Esc leaves it as it is. `/model sonnet` opens the list searching for that, `/model <id>` takes one by name and `/model default` goes back.
+`/model` lists the models of Amazon Bedrock that your account offers in your region, has enabled and can use tools, with their price and how much they remember. Type to search, Enter picks and Esc leaves it as it is. `/model sonnet` opens the list searching for that, `/model <id>` takes one by name and `/model default` goes back.
 
 - **The one you pick does everything:** the conversation, which goes on with what was said, and also the triage, plans, workers and reviews.
 - It is saved in `~/.xsidian-shell/settings.json`, for every project and for `xsidian-shell "<request>"` and `resume` too, which say so.
 - When you open xsidian-shell again, `--model` comes first, then the `models` of the project's configuration, then what you picked, then the default.
-- Those your account has not enabled come last and say so. AWS may still enable one on first use, so they are not left out. Being listed does not promise access: if Bedrock refuses, pick another.
-- Listing needs `bedrock:ListInferenceProfiles`, `bedrock:ListFoundationModels` and `bedrock:GetFoundationModelAvailability`. Without the last nothing is marked; without the others, write the id.
+- **The models your account has not enabled are left out**, and the list says how many; the one in use is always there. `/model <id>` still takes one by name, as AWS may enable it on first use. Some providers, Anthropic among them, ask for a form first: until your account sends it, their models stay out. Being listed does not promise access: if Bedrock refuses, pick another.
+- What is known of each model (name, window, longest answer and price) is a list that comes with xsidian-shell. A model newer than it is not listed until the list is updated, but `--model` and the configuration take its id.
+- Listing needs `bedrock:ListInferenceProfiles`, `bedrock:ListFoundationModels` and `bedrock:GetFoundationModelAvailability`. Without the last every model is listed; without the others, write the id.
 - The turn and reading limits were measured with Ergo. Another model may need more, do worse or cost much more.
-- A model of an extension is written `provider/model` and has no price: you see tokens only. With one, **its extension runs inside every agent, the reviewer and the planner included**, with all your permissions. No other extension is loaded in them, and they are given only the tools of xsidian-shell. If its package is removed, xsidian-shell says so and uses the usual model.
+- Only Amazon Bedrock is used. A `provider/model` saved with `/model` by a version that ran extensions is ignored, and said; written in `--model` or the configuration, it is an error.
 
 ## Small changes
 
@@ -245,7 +244,7 @@ It needs a clean tree. A review not made, because you stopped or it failed, is m
 
 ## Packages (beta)
 
-[Pi packages](https://pi.dev/packages) can bring skills, guides for one kind of work, such as a way of writing code or what to do about web forms, and extensions, code that adds to the agent. xsidian-shell installs and uses both.
+[Pi packages](https://pi.dev/packages) can bring skills, guides for one kind of work, such as a way of writing code or what to do about web forms. xsidian-shell installs their skills and uses them. **It runs no code of a package.**
 
 ```bash
 xsidian-shell add npm:@dietrichgebert/ponytail   # or npm:name@version
@@ -256,29 +255,13 @@ xsidian-shell remove @dietrichgebert/ponytail
 - They are yours, not the project's: they are kept in `~/.xsidian-shell/packages/`, so every project gets them and cloning a repository brings none. Neither Pi nor npm is needed.
 - The agent of [the screen](#the-screen), the planner and the worker are told the name and the description of each skill, and read one, or one of its documents, when it fits. It is shown as `· read_skill ponytail`. The model decides which. The other agents, the reviewer included, do not get them.
 - A run reads what is installed as it starts, and says it in a line: `Skills: ponytail`. A package added while the screen is open counts from the next time you open it.
-- **Of a package without extensions only documents are saved** (`.md`, `.txt`, `.json`, `.yaml`). The download is checked against the hash npm announces.
-- **Extensions are code, and `add` asks first.** If you accept, the whole package and its dependencies are saved (some are large). No installation script of the package or of its dependencies runs. If you do not, or there is no terminal to ask, only the skills are saved. **Extensions run with all your permissions, past the checks of xsidian-shell:** read a package before you accept it.
-- Not used yet: prompts and themes, and the scripts of a skill. A skill that depends on them will not work as written. A package with neither skills nor extensions is not installed.
+- **Only documents are saved** (`.md`, `.txt`, `.json`, `.yaml`). The download is checked against the hash npm announces.
+- Not used: extensions (code that adds to Pi), prompts, themes and the scripts of a skill. `add` says what it left out, a skill that depends on it will not work as written, and a package with no skills is not installed.
 - A skill is text from a third party that a model reads and may follow. It grants no permission, but it can steer what the worker writes and runs: read a package before you add it. With skills installed, [downloading a program and running it asks first](#commands).
 - The list of skills goes on every turn of those agents, so it costs tokens. It has at most 8,000 characters, and `packages` says what was left out.
 - Without packages, xsidian-shell works and costs the same as before.
 
-### Extensions
-
-With a package that has extensions, [the screen](#the-screen) runs its conversation on [Pi](https://pi.dev), which is what they are written for, and says so as it opens: `Extensions: pi-claude-bridge`. Without one, nothing changes. Outside the conversation they run only when [you choose a model that one adds](#choosing-the-model): every agent of that model loads that extension, in requests and `resume` too.
-
-- **Works:** the tools an extension adds, its handlers of the events of a conversation, the models it adds, its commands and keys, and on the screen its questions, notices, windows, panels and status.
-- **Windows, panels and keys:** a window takes the keys until it closes, Esc included, and Ctrl-C always closes it. Panels sit over or under your message, and the status on one line. Of what they draw, only colors and links reach the terminal, and images are not drawn. A key of an extension works while you write, and never one that xsidian-shell or the editor uses. `/new` takes all of it off and the extensions start again.
-- **Commands:** `/help` lists them and `/name text` runs one. A command of the screen wins over one with its name. A command is code of the extension, run with all your permissions, past the checks. Esc stops waiting for it, but it may go on by itself.
-- **Messages an extension sends** to the agent are shown as `[extension] >` and go the way of yours: checks, review of a risk, and a commit only with `/commit`. The agent and the reviewer are told an extension sent them. They spend tokens without you writing anything; Esc stops the one in course and drops those waiting. What an extension says to correct a turn in course stays in that turn.
-- **Not shown:** another head, foot or editor, themes, completion, an extension's own drawing of messages and tools, and listening to every key. It says so when one tries to change the head, foot or editor. What would start or change a saved session is answered as cancelled, and said.
-- **Not promised:** extensions that build on the screen or the saved sessions of Pi.
-- The model keeps the tools of xsidian-shell, with the same [rules](#commands); Pi's own are off. An extension's tool with the name of one of them is left out, and the agents other than the conversation get none of an extension's tools. What an extension does in its own code is not checked.
-- To use a model an extension adds, choose it with [`/model`](#choosing-the-model), for every step, or name it as `provider/model` in `models`, for the steps you want. Extensions keep their settings in `~/.xsidian-shell/pi/`; nothing of a Pi of yours is read.
-- An extension that does not load is named and left out.
-- Running the conversation on Pi, what it spends and how it summarizes can differ from without extensions.
-
-**Claude with your subscription.** [`pi-claude-bridge`](https://pi.dev/packages) adds the models of Claude Code. Install it, run `claude auth login`, and choose one of its models with `/model`, such as `claude-bridge/claude-opus-5-6`. Claude Code runs with no tools of its own, but **the hooks and plugins of your `~/.claude/settings.json` do run**; `~/.xsidian-shell/pi/claude-bridge.json` with `{"provider": {"userSettings": false}}` turns them off. When every agent uses it, those hooks run in each one, a large change spends a good part of your quota, and Claude Code keeps a record of each agent under `~/.claude/projects`, one folder for each copy a review works in. It takes about 360 MB.
+xsidian-shell once ran the extensions of packages, and Claude through your subscription with one of them. Both are gone: for them, use [gentle-shell](https://github.com/Gentleman-Programming/gentle-shell). `packages` names a package installed only for its code, so you can remove it; `~/.xsidian-shell/pi`, where extensions kept their settings, can be deleted.
 
 ## Configuration
 
@@ -306,7 +289,7 @@ With a package that has extensions, [the screen](#the-screen) runs its conversat
 | Field | Purpose | Default |
 |---|---|---|
 | `aws` | Region and profile | Your AWS environment |
-| `models` | Bedrock model ID for each step; `chat` is the agent of the screen, and with [extensions](#extensions) may be `provider/model` of one of them | The one chosen with [`/model`](#choosing-the-model), or `global.amazon.ergo-1.0` |
+| `models` | Bedrock model ID for each step; `chat` is the agent of the screen | The one chosen with [`/model`](#choosing-the-model), or `global.amazon.ergo-1.0` |
 | `verify` | Commands that check a change. They run without asking, unless one is delicate | None: the worker proposes them on a small change, the planner on a large one |
 | `format` | A command that takes file names, run on the changed files before the checks | None: nothing is formatted |
 | `exclude` | Folders or files xsidian-shell never reads. A name matches at any depth; a value with `/` is a path from the root. It replaces the default list | `.agents`, `.claude`, `.engram`, `.codegraph` |
@@ -324,8 +307,7 @@ A terminal option wins over this file, which wins over what was chosen with `/mo
 - **The code the agents read is sent to Amazon Bedrock.** Do not use xsidian-shell on repositories where that is not allowed.
 - A change edits files without asking, only on a clean Git tree. It cannot write outside the project, through links, in `.git/`, or in files that are sensitive, excluded, ignored by Git or `xsidian-shell.config.json`.
 - **No command changes `xsidian-shell.config.json`.** When one that xsidian-shell runs (the agent's, a check or `format`) rewrites, removes or creates it, it is put back and said. An edit of yours made while a command runs is undone too. A program a command leaves running could still change it afterwards.
-- **The skills of your packages are text a model reads in every project.** Only what you `add` is used. See [Packages](#packages-beta).
-- **The extensions of your packages are code that runs as you**, on the screen, once you accept it, and inside every agent when you choose a model that one adds. See [Extensions](#extensions).
+- **The skills of your packages are text a model reads in every project.** Only what you `add` is used, and no code of a package is saved or run. See [Packages](#packages-beta).
 - **Most commands run without asking**, with your permissions, and can do anything you can, including reading your credentials or writing outside the project. Only what is listed in [Commands](#commands) asks or is blocked. The worker can edit the scripts and tests a check runs, and they run what was edited.
 - **The `verify` and `format` commands of a project run as soon as you ask for a change.** Do not use xsidian-shell on a repository you do not trust.
 - A review of a risky change runs the project's code and commands the model writes, in a copy that is [not a sandbox](#the-copy-where-a-review-runs-things).
@@ -342,7 +324,7 @@ A terminal option wins over this file, which wins over what was chosen with `/mo
 - [x] **Phase 6:** large work: task document, commits and `resume`. Tried on a real project; gentle-shell can resume the document too.
 - [x] **Phase 7:** a separate verifier for high-risk changes. It caught a permission check removed on purpose, with the tests passing.
 - [x] **Probes:** the verifier runs its own cases in a temporary copy, and the project keeps its tests. In its trial, a review of a large feature used 19 of its 20 turns.
-- [ ] **Packages (beta):** the skills of Pi packages. The model read the skill that fitted on some changes and not on others, and no benefit was seen yet. Their extensions run on the screen, with their commands, keys, windows and panels.
+- [ ] **Packages (beta):** the skills of Pi packages. The model read the skill that fitted on some changes and not on others, and no benefit was seen yet.
 
 Details in [PLAN.md](PLAN.md).
 

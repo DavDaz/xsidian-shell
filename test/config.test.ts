@@ -75,6 +75,12 @@ test('a model chosen on the screen runs every step, and one saved gives way to t
   expect(models({ saved: 'saved', model: 'flag', picked: 'picked' })).toEqual(['picked', 'picked'])
 })
 
+test('a model saved from an extension of Pi is not used', async () => {
+  const { config } = await loadConfig(tempDirectory())
+
+  expect(resolveModel(config, { saved: 'claude-bridge/claude-opus-5-6' }, 'work').model).toBe(DEFAULT_MODEL)
+})
+
 test('excludes tool folders by default, and the file can replace the list', async () => {
   expect((await loadConfig(tempDirectory())).config.exclude).toEqual(['.agents', '.claude', '.engram', '.codegraph'])
   expect((await loadConfig(directoryWith('{"exclude":[]}'))).config.exclude).toEqual([])
@@ -94,7 +100,7 @@ test('the context window is optional, and reaches the model', async () => {
   expect(loadConfig(directoryWith('{"contextWindow":0}'))).rejects.toThrow('contextWindow')
 })
 
-test('tells the model of a package from one of Bedrock', () => {
+test('tells the model of an extension from one of Bedrock', () => {
   expect(namesProvider('claude-bridge/claude-opus-5-6')).toBe(true)
   expect(namesProvider(DEFAULT_MODEL)).toBe(false)
   expect(namesProvider('arn:aws:bedrock:us-east-1:123456789012:inference-profile/us.amazon.nova-pro-v1:0')).toBe(false)

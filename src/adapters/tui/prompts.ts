@@ -27,22 +27,17 @@ export interface Open {
  * Shows a question until it is answered. `shown` is the answer as it stays in the history.
  * Gives the cancel symbol when the person cancels.
  */
-export type Hold = <T>(
-  message: string,
-  open: (answer: (value: T, shown: string) => void) => Open,
-  /** Gives the question up. */
-  signal?: AbortSignal,
-) => Promise<T | typeof CANCEL_SYMBOL>
+export type Hold = <T>(message: string, open: (answer: (value: T, shown: string) => void) => Open) => Promise<T | typeof CANCEL_SYMBOL>
 
 export function createPrompts(tui: TUI, theme: EditorTheme, hold: Hold): ScreenPrompts {
-  const selectOne = <Value>({ message, options, initialValue, signal }: Parameters<typeof select<Value>>[0]) => {
+  const selectOne = <Value>({ message, options, initialValue }: Parameters<typeof select<Value>>[0]) => {
     const items = options.map(({ value, label, hint }) => ({ label: label ?? String(value), hint }))
     const initial = Math.max(0, options.findIndex((option) => option.value === initialValue))
 
     return hold<Value>(message, (answer) => {
       const choice = createChoice(items, initial, (index) => answer(options[index]!.value, items[index]!.label))
       return { parts: [choice], focus: choice }
-    }, signal)
+    })
   }
 
   const selectSeveral = <Value>({ message, options }: Parameters<typeof multiselect<Value>>[0]) => {
@@ -59,10 +54,9 @@ export function createPrompts(tui: TUI, theme: EditorTheme, hold: Hold): ScreenP
     })
   }
 
-  const yesOrNo = ({ message, initialValue = true, signal }: Parameters<typeof confirm>[0]) =>
+  const yesOrNo = ({ message, initialValue = true }: Parameters<typeof confirm>[0]) =>
     selectOne<boolean>({
       message,
-      signal,
       options: [
         { value: true, label: 'Yes' },
         { value: false, label: 'No' },
@@ -70,7 +64,7 @@ export function createPrompts(tui: TUI, theme: EditorTheme, hold: Hold): ScreenP
       initialValue,
     })
 
-  const write = ({ message, initialValue = '', validate, signal }: Parameters<typeof text>[0]) =>
+  const write = ({ message, initialValue = '', validate }: Parameters<typeof text>[0]) =>
     hold<string>(message, (answer) => {
       const editor = new Editor(tui, theme)
       const problem = new Text('', 0, 0)
@@ -83,7 +77,7 @@ export function createPrompts(tui: TUI, theme: EditorTheme, hold: Hold): ScreenP
         problem.setText(cleanLines(String(wrong instanceof Error ? wrong.message : wrong)))
       }
       return { parts: [editor, problem], focus: editor }
-    }, signal)
+    })
 
   const search: ScreenPrompts['pick'] = ({ message, options, initialValue, query = '' }) =>
     hold<string>(message, (answer) => {

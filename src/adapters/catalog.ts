@@ -1,5 +1,7 @@
-// What is known of a Bedrock model without asking: the list that Pi ships, of the models that can use tools.
-import { AMAZON_BEDROCK_MODELS } from '@earendil-works/pi-ai/providers/amazon-bedrock.models'
+// What is known of a Bedrock model without asking, of the models that can use tools. `bedrock-models.json` is a copy of
+// the list of pi-ai 1.12.0 (MIT, Copyright (c) 2025 Mario Zechner), with only what is read here. How to update it is in
+// PLAN.md, "One engine".
+import models from './bedrock-models.json'
 
 export interface ModelEntry {
   /** What `--model` and the configuration take. */
@@ -14,10 +16,9 @@ export interface ModelEntry {
   enabled?: boolean
 }
 
-const CATALOG = AMAZON_BEDROCK_MODELS as unknown as Record<string, ModelEntry>
+const CATALOG: Record<string, Omit<ModelEntry, 'id' | 'enabled'>> = models
 
 export function catalogModel(id: string): ModelEntry | undefined {
   if (!Object.hasOwn(CATALOG, id)) return undefined
-  const { name, contextWindow, maxTokens, cost } = CATALOG[id]!
-  return { id, name, contextWindow, maxTokens, ...(cost ? { cost } : {}) }
+  return { id, ...CATALOG[id]! }
 }

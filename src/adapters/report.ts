@@ -20,8 +20,8 @@ export function clean(text: string): string {
 
 // Control sequences, the strings that set links, titles or the clipboard, and any other escape.
 const ESCAPES = /(\x1b(?:\[[0-?]*[ -/]*[@-~]|[\]_P^X][^\x07\x1b]*(?:\x07|\x1b\\)|[\s\S])?)/
-/** Colors, links and where pi-tui puts the cursor. */
-const HARMLESS = /^\x1b(\[[0-9;:]*m|\]8;[^\x07\x1b]*(\x07|\x1b\\)|_pi:c\x07)$/
+/** Colors and links. */
+const HARMLESS = /^\x1b(\[[0-9;:]*m|\]8;[^\x07\x1b]*(\x07|\x1b\\))$/
 
 const unpainted = (text: string, keep: (sequence: string) => boolean) =>
   text
@@ -30,10 +30,7 @@ const unpainted = (text: string, keep: (sequence: string) => boolean) =>
     .map((part, index) => (index % 2 ? (keep(part) ? part : '') : part.replace(/\t/g, '  ').replace(/[^\P{Cc}\n]/gu, '')))
     .join('')
 
-/** Without any escape sequence: for what an extension says, which is shown as plain text. */
-export const plain = (text: string) => unpainted(text, () => false)
-
-/** Keeps the colors of what an extension draws, and nothing else that a terminal would obey. */
+/** Keeps the colors and links of a drawn text, and nothing else that a terminal would obey. */
 export const colorsOnly = (text: string) => unpainted(text, (sequence) => HARMLESS.test(sequence))
 
 /** Every character of a command must be seen, so control and invisible ones are escaped, not removed. */
@@ -358,27 +355,16 @@ export function formatReport(result: FlowResult): string {
   return [`Route: ${route.name}. ${route.reason}`, ...explored(explorations), ...ending(result)].join('\n\n')
 }
 
-export function formatInstalled({ name, version, skills, unused, unsaved, unread, extensions }: Installation): string {
+export function formatInstalled({ name, version, skills, unused, unsaved, unread }: Installation): string {
   return [
     `Installed ${clean(name)} ${clean(version)}`,
     skills.length > 0 && `Skills:  ${skills.map(clean).join(', ')}`,
-    extensions && 'Extensions: saved with their dependencies. The screen loads them the next time you open it',
-    unused.length > 0 && `Not used: ${unused.join(', ')}. xsidian-shell does not run the code of a package or use its prompts and themes yet`,
+    unused.length > 0 && `Not used: ${unused.join(', ')}. xsidian-shell takes only the skills of a package, and runs none of its code`,
     unsaved > 0 && `Not saved: ${unsaved} files of the skills that are not documents. A skill that runs them will not work as written`,
     unread.length > 0 && `Not a skill xsidian-shell can read: ${unread.map(clean).join(', ')}`,
   ]
     .filter(Boolean)
     .join('\n')
-}
-
-/** Said before the code of a package is saved. */
-export function formatCodeWarning({ name, version }: { name: string; version: string }): string {
-  return `${clean(name)} ${clean(version)} brings extensions: code that runs with all your permissions, past the checks of xsidian-shell. It is saved with its dependencies.`
-}
-
-/** Said as the screen opens with extensions, by the names of their packages. */
-export function formatExtensions(names: string[], problems: string[]): string {
-  return [`Extensions: ${names.map(clean).join(', ')}. Their code runs with all your permissions.`, ...problems.map((problem) => `Not loaded: ${clean(problem)}`)].join('\n')
 }
 
 /** Enough to tell what a skill is for. */
@@ -401,9 +387,10 @@ export function formatPackages({ packages, broken }: { packages: InstalledPackag
     return text.length <= MAX_PURPOSE ? text : `${text.slice(0, MAX_PURPOSE - 1)}…`
   }
 
-  const listed = packages.flatMap(({ name, version, skills, extensions }) => [
+  const listed = packages.flatMap(({ name, version, skills }) => [
     `${clean(name)} ${clean(version)}`,
-    ...(extensions ? ['  extensions: code the screen runs, with all your permissions'] : []),
+    // One installed before, for its code alone.
+    ...(skills.length === 0 ? [`  no skills, so nothing of it is used: remove it with xsidian-shell remove ${clean(name)}`] : []),
     ...skills.map((skill) => `  ${clean(skill.name)}: ${purpose(skill)}`),
   ])
   return [...listed, ...unreadable].join('\n')

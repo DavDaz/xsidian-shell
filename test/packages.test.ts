@@ -1,8 +1,7 @@
 import { expect, test } from 'bun:test'
 import { existsSync, readdirSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
-import { installDependencies, installPackage, listPackages, removePackage, type Code, type Fetch } from '../src/adapters/packages.ts'
-import { XsidianError } from '../src/core/errors.ts'
+import { installPackage, listPackages, removePackage, type Fetch } from '../src/adapters/packages.ts'
 import { fakeRegistry, skill } from './fake-registry.ts'
 import { tempDirectory, write } from './temp-repo.ts'
 
@@ -205,6 +204,19 @@ test('a folder that cannot be read is named, and the rest are listed', async () 
   expect([packages.map((one) => one.name), broken]).toEqual([['demo'], ['odd']])
 })
 
+test('a package installed before with its code is read for its skills only', async () => {
+  const home = tempDirectory()
+  const index = { name: 'demo', version: '1.0.0', skills: ['skills/tidy/SKILL.md'], extensions: true }
+  write(home, '.xsidian-shell/packages/demo/xsidian-shell.json', JSON.stringify(index))
+  write(home, '.xsidian-shell/packages/demo/skills/tidy/SKILL.md', skill('tidy'))
+  write(home, '.xsidian-shell/packages/demo/index.js', 'export default () => {}')
+
+  const { packages, broken } = await listPackages(home)
+
+  expect(broken).toEqual([])
+  expect(packages).toEqual([{ name: 'demo', version: '1.0.0', skills: [expect.objectContaining({ name: 'tidy' })] }])
+})
+
 test('nothing is installed at first', async () => {
   expect(await listPackages(tempDirectory())).toEqual({ packages: [], broken: [] })
 })
@@ -223,117 +235,4 @@ test.each(['demo', '../..', '.', '@me', '/etc'])('refuses to remove %p, which is
 
   await expect(removePackage(home, name)).rejects.toThrow()
   expect(existsSync(installed(home, 'demo', 'mine.md'))).toBe(true)
-})
-
-/** Says yes or no to the code of a package, and stands for the installation of its dependencies. */
-function codeAnswer(yes: boolean, dependencies: Code['dependencies'] = async (folder) => write(folder, 'node_modules/dep/index.js', '')) {
-  const asked: string[] = []
-  const code: Code = {
-    accept: async ({ name, version }) => (asked.push(`${name} ${version}`), yes),
-    dependencies,
-  }
-  return { code, asked }
-}
-
-const extension = {
-  'package.json': JSON.stringify({ name: 'demo', pi: { extensions: ['./src/index.ts'] }, dependencies: { dep: '1.0.0' } }),
-  'src/index.ts': 'export default () => {}',
-  'README.md': '# demo',
-}
-
-test('keeps the whole package and its dependencies when its code is accepted', async () => {
-  const home = tempDirectory()
-  const { code, asked } = codeAnswer(true)
-
-  const result = await installPackage(home, 'npm:demo', (await fakeRegistry(extension)).fetch, code)
-
-  expect(asked).toEqual(['demo 1.0.0'])
-  expect(result).toEqual({ name: 'demo', version: '1.0.0', skills: [], unused: [], unsaved: 0, unread: [], extensions: true })
-  expect(filesIn(installed(home, 'demo'))).toEqual(['README.md', 'node_modules/dep/index.js', 'package.json', 'src/index.ts', 'xsidian-shell.json'])
-  expect((await listPackages(home)).packages).toEqual([{ name: 'demo', version: '1.0.0', skills: [], extensions: installed(home, 'demo') }])
-})
-
-test('leaves nothing of a package that is only code when it is not accepted', async () => {
-  const home = tempDirectory()
-  const { code } = codeAnswer(false)
-
-  await expect(installPackage(home, 'npm:demo', (await fakeRegistry(extension)).fetch, code)).rejects.toThrow('its code was not accepted')
-  untouched(home)
-})
-
-test('keeps only the skills when the code is not accepted', async () => {
-  const home = tempDirectory()
-  const { code } = codeAnswer(false)
-
-  const result = await installPackage(home, 'npm:demo', (await fakeRegistry(demo)).fetch, code)
-
-  expect(result).toMatchObject({ skills: ['tidy'], unused: ['extensions', 'prompts'] })
-  expect(result.extensions).toBeUndefined()
-  expect(filesIn(installed(home, 'demo'))).not.toContain('index.js')
-})
-
-test('does not ask about a package with no extensions', async () => {
-  const { code, asked } = codeAnswer(true)
-
-  await installPackage(tempDirectory(), 'npm:demo', (await fakeRegistry({ 'skills/a/SKILL.md': skill('a') })).fetch, code)
-
-  expect(asked).toEqual([])
-})
-
-test('does not ask about a tarball that is not the one announced', async () => {
-  const { code, asked } = codeAnswer(true)
-  const registry = await fakeRegistry(extension, { integrity: `sha512-${'A'.repeat(86)}==` })
-
-  await expect(installPackage(tempDirectory(), 'npm:demo', registry.fetch, code)).rejects.toThrow('integrity')
-  expect(asked).toEqual([])
-})
-
-test('keeps no file that would tell the installation what to do, nor an index of its own', async () => {
-  const home = tempDirectory()
-  const files = { ...extension, '.npmrc': 'registry=x', 'bunfig.toml': '', '.env': 'A=1', '.env.local': 'B=1', 'bun.lock': '{}', 'package-lock.json': '{}', 'xsidian-shell.json': '{"skills":["../../x"]}' }
-
-  await installPackage(home, 'npm:demo', (await fakeRegistry(files)).fetch, codeAnswer(true).code)
-
-  expect(filesIn(installed(home, 'demo'))).toEqual(['README.md', 'node_modules/dep/index.js', 'package.json', 'src/index.ts', 'xsidian-shell.json'])
-  expect((await listPackages(home)).packages[0]).toMatchObject({ skills: [], extensions: installed(home, 'demo') })
-})
-
-test('dependencies that cannot be installed leave what was there', async () => {
-  const home = tempDirectory()
-  await installPackage(home, 'npm:demo', (await fakeRegistry({ 'skills/old/SKILL.md': skill('old') })).fetch)
-  const { code } = codeAnswer(true, async () => {
-    throw new XsidianError('Cannot install its dependencies')
-  })
-
-  await expect(installPackage(home, 'npm:demo', (await fakeRegistry(extension, { version: '2.0.0' })).fetch, code)).rejects.toThrow('dependencies')
-  expect(filesIn(installed(home, 'demo'))).toEqual(['skills/old/SKILL.md', 'xsidian-shell.json'])
-  expect(readdirSync(installed(home))).toEqual(['demo'])
-})
-
-test('a skill of a package with code still reads only documents', async () => {
-  const home = tempDirectory()
-  await installPackage(home, 'npm:demo', (await fakeRegistry(demo)).fetch, codeAnswer(true).code)
-
-  const [tidy] = (await listPackages(home)).packages[0]!.skills
-
-  expect(tidy!.documents).toEqual(['data.json', 'references/rules.md'])
-})
-
-test('installs dependencies without running any script of the package or of them', async () => {
-  const folder = tempDirectory()
-  const scripts = (name: string) => ({ preinstall: `touch ${name}-pre`, postinstall: `touch ${name}-post`, prepare: `touch ${name}-prepare` })
-  write(folder, 'package.json', JSON.stringify({ name: 'demo', scripts: scripts('own'), dependencies: { dep: 'file:./vendor/dep' }, trustedDependencies: ['dep'] }))
-  write(folder, 'vendor/dep/package.json', JSON.stringify({ name: 'dep', version: '1.0.0', scripts: scripts('dep') }))
-
-  await installDependencies(folder)
-
-  expect(existsSync(join(folder, 'node_modules', 'dep', 'package.json'))).toBe(true)
-  expect(filesIn(folder).filter((file) => /-(pre|post|prepare)$/.test(file))).toEqual([])
-})
-
-test('says why dependencies cannot be installed', async () => {
-  const folder = tempDirectory()
-  write(folder, 'package.json', JSON.stringify({ name: 'demo', dependencies: { dep: 'file:./nowhere' } }))
-
-  await expect(installDependencies(folder)).rejects.toThrow('Cannot install its dependencies')
 })

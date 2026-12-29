@@ -61,21 +61,3 @@ test.each([
 test.each([[['add']], [['remove']], [['add', 'npm:a', 'npm:b']], [['packages', 'demo']]])('does not take %p', (positionals) => {
   expect(parseCommand(positionals).name).toBe('unknown')
 })
-
-test.each([
-  ['/gentle:status', 'gentle:status', ''],
-  ['/my-cmd2  a  "b c" ', 'my-cmd2', 'a  "b c"'],
-  ['/deploy\nto staging', 'deploy', 'to staging'],
-])('%p runs a command of an extension', (text, command, args) => {
-  expect(parseInput(text, ['gentle:status', 'my-cmd2', 'deploy'])).toEqual({ name: 'extension', command, args })
-})
-
-test('a command of the screen wins over one of an extension with its name', () => {
-  expect(parseInput('/doctor', ['doctor', 'help'])).toEqual({ name: 'doctor' })
-  expect(parseInput('/help me', ['help'])).toEqual({ name: 'unknown', input: '/help me' })
-})
-
-test('a path is still part of a request, whatever the extensions add', () => {
-  expect(parseInput('/api/users fails', ['api'])).toEqual({ name: 'request', request: '/api/users fails' })
-  expect(parseInput('/deployed', ['deploy'])).toEqual({ name: 'unknown', input: '/deployed' })
-})

@@ -91,13 +91,15 @@ export interface ModelFlags {
   saved?: string
 }
 
-/** `provider/id`, a model that a package adds. A Bedrock id has no slash, unless it is an ARN. */
+/** `provider/id`: a model of an extension of Pi, which is no longer run. A Bedrock id has no slash, unless it is an ARN. */
 export const namesProvider = (model: string) => model.includes('/') && !model.startsWith('arn:')
 
 /** What was just chosen wins over a terminal flag, which wins over the config file, then what was saved, then the default. */
 export function resolveModel(config: Config, flags: ModelFlags, phase: Phase = 'triage') {
+  // One saved when an extension could add its own cannot run any more.
+  const saved = flags.saved && !namesProvider(flags.saved) ? flags.saved : undefined
   return {
-    model: flags.picked ?? flags.model ?? config.models[phase] ?? flags.saved ?? DEFAULT_MODEL,
+    model: flags.picked ?? flags.model ?? config.models[phase] ?? saved ?? DEFAULT_MODEL,
     region: flags.region ?? config.aws.region,
     profile: flags.profile ?? config.aws.profile,
     ...(config.contextWindow ? { contextWindow: config.contextWindow } : {}),

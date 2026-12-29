@@ -3,9 +3,11 @@ import { BedrockRuntimeClient } from '@aws-sdk/client-bedrock-runtime'
 import { BedrockModel, configureLogging, Message, TextBlock, type InvokableTool, type Model } from '@strands-agents/sdk'
 import type { z } from 'zod'
 import type { Access, Actions, AgentRequest, AgentResponse, AgentRunner, Conversation, ToolCall } from '../../core/agent-runner.ts'
+import { XsidianError } from '../../core/errors.ts'
 import type { Project } from '../../core/project.ts'
 import { catalogModel } from '../catalog.ts'
-import { clean } from '../report.ts'
+import { namesProvider } from '../config.ts'
+import { clean, visible } from '../report.ts'
 import { openSession } from './session.ts'
 import { withSkills, type Skill } from '../skills.ts'
 import { createTools, type Writer } from './tools.ts'
@@ -50,11 +52,7 @@ export function createStrandsRunner(
 }
 
 /** A conversation that can go on with another model. What was said stays. */
-export interface SwitchableConversation extends Conversation {
-  use(options: ModelOptions): Promise<void>
-}
-
-export interface StrandsConversation extends SwitchableConversation {
+export interface StrandsConversation extends Conversation {
   /** Tests pass their own model. */
   use(options: ModelOptions, model?: Model): Promise<void>
 }
@@ -115,6 +113,8 @@ export function logWarningsTo(write: (text: string) => void): void {
 }
 
 export function bedrock({ model, region, profile, contextWindow }: ModelOptions): Model {
+  // One of an extension of Pi, which only --model or the configuration can still name. AWS would not say why it refuses it.
+  if (namesProvider(model)) throw new XsidianError(`${visible(model)} is not a model of Amazon Bedrock, the only ones xsidian-shell runs: change it in --model or the configuration`)
   const listed = catalogModel(model)
   // Bedrock refuses a call that asks for a longer answer than the model gives.
   const most = Math.min(MAX_OUTPUT_TOKENS, listed?.maxTokens ?? MAX_OUTPUT_TOKENS)
@@ -137,7 +137,7 @@ export function bedrock({ model, region, profile, contextWindow }: ModelOptions)
 /** The region Strands uses when none is configured anywhere. */
 const DEFAULT_REGION = 'us-west-2'
 
-/** Where the requests of these models go, for another engine to send them to the same place. */
+/** Where the requests of these models go, for the list of models to be asked there too. */
 export async function bedrockRegion({ region, profile }: ModelOptions): Promise<string> {
   const client = new BedrockRuntimeClient({ ...(region ? { region } : {}), ...(profile ? { profile } : {}) })
   return client.config.region().catch(() => DEFAULT_REGION)

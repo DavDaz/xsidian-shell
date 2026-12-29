@@ -54,7 +54,7 @@ These never justify complexity ahead of need: the over-engineering limit above d
 - `src/core/` holds the rules. It may import only its own files and `zod`; everything else arrives as a parameter. `test/architecture.test.ts` enforces it, and also rejects the text `process.`, `Bun.` or `console.` anywhere in core, comments included.
 - `src/adapters/` touches the outside world: Git, disk, shell, terminal, Strands.
 - `src/cli.ts` only wires the adapters into core and sets the exit code.
-- `src/adapters/tui/` is the screen `xsidian-shell` opens without a request. Its messages are one conversation (`core/chat.ts`). It asks through the same functions of `adapters/terminal.ts` as the command line: they receive a `Front` (printer and prompts). While the screen is open nothing may write to the console. Commands of extensions run from it, and what an extension sends to the agent comes back to it as a message, so it is checked like one typed. Extensions draw on it through its `Stage`, which only the conversation is given, and what they draw is fenced (`extension-parts.ts`). Its tests press keys on `test/fake-terminal.ts`.
+- `src/adapters/tui/` is the screen `xsidian-shell` opens without a request. Its messages are one conversation (`core/chat.ts`). It asks through the same functions of `adapters/terminal.ts` as the command line: they receive a `Front` (printer and prompts). While the screen is open nothing may write to the console. Its tests press keys on `test/fake-terminal.ts`.
 
 ### Flow
 
@@ -68,14 +68,11 @@ These never justify complexity ahead of need: the over-engineering limit above d
 
 ### Agents
 
-Each step calls `AgentRunner.run()` (`core/agent-runner.ts`) with a fresh agent, an access level (`none`, `read`, `probe`, `write`), a turn limit and a reading budget. A `Conversation` is a runner that remembers until it is reset. Each has two implementations:
+Each step calls `AgentRunner.run()` (`core/agent-runner.ts`) with a fresh agent, an access level (`none`, `read`, `probe`, `write`), a turn limit and a reading budget. A `Conversation` is a runner that remembers until it is reset. There is one engine, Strands on Bedrock (`adapters/strands/agent.ts`); its second implementation is the fake of the tests. Its runner and its conversation are each a session of `adapters/strands/session.ts`, whose window (`window.ts`) summarizes the older messages near the limit of the model.
 
-- On Strands (`adapters/strands/agent.ts`), for Bedrock. Both are a session of `adapters/strands/session.ts`, whose window (`window.ts`) summarizes the older messages near the limit of the model.
-- On Pi, loaded lazily: the conversation (`adapters/pi/conversation.ts`) of the screen when a package with extensions is installed, and the runner (`adapters/pi/runner.ts`) of a step whose model is `provider/id`, one an extension adds. Both are a session of `adapters/pi/session.ts`. A runner loads only the extension that gives its model, and is given only our tools.
+The engine enforces what asking the model did not achieve: the last 2 turns are reserved for the answer, and a worker that has not tried to edit after `writeBy` turns loses its reading tools (`writingRule` in `core/agent-runner.ts`).
 
-Both engines enforce what asking the model did not achieve: the last 2 turns are reserved for the answer, and a worker that has not tried to edit after `writeBy` turns loses its reading tools (`writingRule` in `core/agent-runner.ts`).
-
-The model of each step comes from `resolveModel` (`adapters/config.ts`): the `/model` of this session, `--model`, the project file, the saved choice, the default. `adapters/catalog.ts` knows the limits of the Bedrock models; a new call to Bedrock must respect them.
+The model of each step comes from `resolveModel` (`adapters/config.ts`): the `/model` of this session, `--model`, the project file, the saved choice, the default. `adapters/catalog.ts` knows the limits of the Bedrock models, from `bedrock-models.json`, our copy of a list of pi-ai (PLAN.md, "One engine", says how to update it); a new call to Bedrock must respect them.
 
 A failed run throws `AgentError`, which carries the tokens spent: catch it where the flow can go on, and still count them. `XsidianError` is for messages meant for the person.
 
@@ -97,12 +94,12 @@ The interfaces in `core/project.ts` are split by permission, and each has one ad
 | `History` | `git-history.ts` | The only one that branches and commits. Never pushes, deletes or rewrites |
 
 - The agent of the screen has its own tools (`adapters/strands/coding-tools/`) and reads through `adapters/open-files.ts`, not `Project`: any file, ignored or outside the project, but no secrets and nothing in `exclude`. It never writes there, and `bash` goes through `Shell`.
-- Only `adapters/packages.ts` downloads Pi packages, to `~/.xsidian-shell/packages/`. It saves documents, and code only when the person accepts the extensions of a package; dependencies are installed with no script run. Their skills (`adapters/skills.ts`) are third-party text: only the agent of the screen, the planner and the worker get them, never a reviewer, and nothing in them grants a permission. With skills installed, the shell also asks before a command downloads a program and runs it.
+- Only `adapters/packages.ts` downloads Pi packages, to `~/.xsidian-shell/packages/`. It saves only documents, so no code of a package is ever kept or run. Their skills (`adapters/skills.ts`) are third-party text: only the agent of the screen, the planner and the worker get them, never a reviewer, and nothing in them grants a permission. With skills installed, the shell also asks before a command downloads a program and runs it.
 - Run Git only through `runGit()`: no shell, with hooks and `core.fsmonitor` disabled. The one exception is `GitProject.open`, which finds the root with `rev-parse`.
 - Text from a model or a command goes through `clean`, `cleanLines` or `visible` before it is printed. A command shown to the person uses `visible`, which escapes hidden characters instead of removing them.
 - The configuration is a strict Zod object, so an unknown field is an error. A new field goes in `adapters/config.ts` and in the table of `README.md`.
-- The build flags keep the executable from loading the `.env` or `bunfig.toml` of the project where it runs. Keep them. `--compile-autoload-package-json` is for the extensions, which cannot find their dependencies without it.
-- Extensions are third-party code with all the permissions of the person, loaded only from `~/.xsidian-shell/packages/`. The conversation of the screen loads them. Any other agent, the reviewer too, loads one only when its model is one the extension adds (picked with /model, `--model` or the configuration of the project), and then only that one, with no tool of its own. Nothing else may bring third-party code into an agent.
+- The build flags keep the executable from loading the `.env` or `bunfig.toml` of the project where it runs. Keep them.
+- No third-party code runs inside an agent: extensions of Pi and other engines were taken out (PLAN.md, "One engine"). Of Pi, only `pi-tui` is used, and `test/architecture.test.ts` holds that.
 
 ## Tests
 

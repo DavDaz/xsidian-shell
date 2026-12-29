@@ -738,6 +738,8 @@ Later: prompts as `/name` and `/skill:name` on the screen.
 
 ### Packages of Pi: extensions (2026-12-28, branch `feat/pi-extensions`)
 
+**Taken out on 2026-12-29: see "One engine".** What follows records how it was.
+
 David wants any package of pi.dev to work, such as `pi-claude-bridge`. Of the 98 most popular ones looked at, 73 declare extensions and 21 skills. Writing the API of Pi ourselves (some 40 events, sessions, models and screen) is not worth it.
 
 - Approved by David: Pi as a library (`@earendil-works/pi-coding-agent`), its session behind our `Conversation`, for the screen only and only when a package with extensions is installed. Our tools stay the ones the model has. The reviewer gets none of it (changed for the models an extension adds: see "Choosing the model").
@@ -907,6 +909,8 @@ Trial (2026-12-29, Ergo, about 2 USD in all; `resume` on copies of `shared-code-
 
 ### Choosing the model (2026-12-28, branch `feat/model-picker`)
 
+**The models of extensions, and the catalog of Pi, were taken out on 2026-12-29: see "One engine".**
+
 The only way to change model was to write its id in the configuration. `/model` on the screen lists them to pick from. David decided that the one picked runs every agent, not only the conversation.
 
 - **Two sources:** what the account offers in the region (`ListInferenceProfiles`, `ListFoundationModels`), crossed with the catalog Pi ships, which keeps the ones that can use tools and gives name, window, longest answer and price. No list of our own to keep up to date.
@@ -974,6 +978,35 @@ Trial (2026-12-29, Ergo, about 0.9 USD, approved by David): a toy project whose 
 - A run now leaves one folder, the output of a long command, which `coding-tools/output.ts` removes when the process exits: the test runner does not get there.
 - A new hook for every test goes in a preloaded file, not at the top of a helper.
 
+### One engine (2026-12-29, branch `feat/strands-only`)
+
+xsidian-shell runs on Strands alone. Pi, its extensions and the Claude subscription through `pi-claude-bridge` were taken out. David approved it on an advice: Pi and the subscription stay in gentle-shell, and xsidian-shell keeps its own flow, permissions, skills and screen.
+
+- **Why:** too much depended on Pi for what only the extensions used: 753 lines of adapter and 905 of tests, and a second engine that every change of behavior had to be kept in step with.
+- **What is gone:** the commands, windows, keys and tools of extensions, and the models they add. A package brings its skills only, and `add` rejects one that has none. A package installed before, for its code, is named by `packages` so it can be removed.
+- **To bring it back:** the code is in Git (162c1bb, ca69a48, 29ed513, 214e53a). A bridge of our own for the subscription is left for later, only if David misses it.
+- **A saved `provider/model`** (from `/model`) is ignored, and said. In `--model` or the configuration it is an error before AWS is called, which would not say why it refuses it.
+- **Of Pi only `pi-tui` is used**, the library of the screen. `test/architecture.test.ts` holds that, in `src` and in the dependencies.
+- **The list of models is ours:** `adapters/bedrock-models.json`, the 209 Bedrock models of `pi-ai` 1.12.0 (MIT) with only what is read: name, window, longest answer and price. The dependency was 118 KB of data that brought 14 packages, the libraries of OpenAI, Google and Anthropic among them. Its price tiers are not copied, as nothing read them.
+- **The cost of that:** a model newer than the list is not listed by `/model` until it is updated. `--model` and the configuration take its id meanwhile.
+- **`/model` leaves out the models the account has not enabled** (David did not want to see them), says how many, keeps the one in use and takes one by its name, as AWS enables some at their first use.
+
+**Updating the list.** In a temporary folder: `bun add @earendil-works/pi-ai@<version>`, take `AMAZON_BEDROCK_MODELS` from `dist/providers/amazon-bedrock.models.js`, sort by id and write one model a line: `id: { name, contextWindow, maxTokens, cost: { input, output, cacheRead, cacheWrite } }`, without `cost.tiers`. Then change the version named in `adapters/catalog.ts`.
+
+**Measured** (2026-12-29, Linux x86_64, Bun 1.5.0):
+
+| | Before | After |
+|---|---|---|
+| Executable | 177,654,288 bytes | 165,124,624 bytes |
+| Start (`--version`) | 0.28 to 0.34 s | 0.14 to 0.18 s |
+| Installed packages | 148 (249 MB) | 65 (about 110 MB) |
+| Bundled code | 16.5 MB | 3.98 MB |
+
+**Trials** (2026-12-29, the built binary, a toy project, a temporary home):
+
+- With no model: `add` of `@dietrichgebert/ponytail` kept its skills and no code, and `pi-claude-bridge` was rejected and left nothing. `/model` listed 59 models and said 61 are not enabled. A saved bridge model was named and not used, and `/model default` forgot it.
+- With the model (about 0.02 USD, approved by David, through a pseudo-terminal): a question, a change with its test, `/commit` on a new branch, then `/model zai.glm-4.7-flash`, which said what had been added without reading any file.
+
 ## Pending: gaps against gentle-shell
 
 Reviewed on 2026-12-26 and 2026-12-27 against gentle-shell 5.4.0, installed in `~/.local/lib/node_modules/gentle-pi/`. The aim is to follow its way of working; a difference needs a reason David agreed to. Done: which commands ask, test first, statuses (A), the risk list (B), the final review (C) and the probes (D).
@@ -1026,7 +1059,7 @@ Then ask: `Resume the feature in odd/tasks/<feature>.md`. It spends tokens.
 
 ## Out of scope for now
 
-Saving a conversation, parallel writers, an HTML canvas for screens, a terminal UI beyond the simple screen, memory across sessions, MCP, the themes of packages, and AWS deployment.
+Saving a conversation, parallel writers, an HTML canvas for screens, a terminal UI beyond the simple screen, memory across sessions, MCP, the themes and the extensions of packages (taken out: see "One engine"), providers of models other than Amazon Bedrock, and AWS deployment.
 
 ## Technical decisions
 
@@ -1058,7 +1091,6 @@ src/
   adapters/           everything that touches the outside world
     strands/          agent.ts, session.ts, window.ts, tools.ts
       coding-tools/   the tools of the screen's agent
-    pi/               on Pi, the conversation when there are extensions and the agents of their models: session.ts, conversation.ts, runner.ts, tools.ts, ui.ts
     open-files.ts     what that agent reads: everything but secrets
     edit-match.ts     how its edits find their text
     git-project.ts    GitProject class: Git, disk and safety
@@ -1072,8 +1104,9 @@ src/
     config.ts         reads and validates xsidian-shell.config.json
     settings.ts       what was chosen with /model, in the home folder
     models.ts         lists the Bedrock models of the account
-    catalog.ts        limits and prices of the Bedrock models, as Pi ships them
-    packages.ts       the only module that downloads Pi packages; keeps their skill documents, and their code when accepted
+    catalog.ts        limits and prices of the Bedrock models
+    bedrock-models.json  their list, a copy of pi-ai's
+    packages.ts       the only module that downloads Pi packages; keeps only the documents of their skills
     skills.ts         reads a skill and writes the list an agent is given
     arguments.ts      reads the command line
     report.ts         formats the output

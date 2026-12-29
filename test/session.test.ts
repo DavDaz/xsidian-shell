@@ -18,9 +18,6 @@ function fakeActions(overrides: Partial<Actions> = {}) {
     resume: async (feature) => void done.push(`resume ${feature ?? ''}`.trim()),
     model: async (query) => void done.push(`model ${query ?? ''}`.trim()),
     doctor: async () => void done.push('doctor'),
-    commands: () => [],
-    shortcuts: () => [],
-    command: async (name, args) => void done.push(`command ${name} ${args}`.trim()),
     ...overrides,
   }
   return { done, actions }
@@ -109,47 +106,15 @@ test('the help says that a large task is offered as a plan', async () => {
   expect(screen.printed.join('\n')).toContain('plan in tasks')
 })
 
-const added = [{ name: 'gentle:status', description: 'Shows the status' }]
-
-test('a command of an extension is run with what was written after it, and /help lists them', async () => {
-  const screen = fakeScreen('/gentle:status all of it', '/help')
-  const { done, actions } = fakeActions({ commands: () => added })
-
-  await runSession(screen, actions)
-
-  expect(done).toEqual(['command gentle:status all of it'])
-  expect(screen.printed.join('\n')).toContain('/gentle:status  Shows the status')
-})
-
-test('/help lists the keys that extensions add', async () => {
-  const screen = fakeScreen('/help')
-  const { actions } = fakeActions({ shortcuts: () => [{ key: 'ctrl+t', description: 'Does a thing' }] })
-
-  await runSession(screen, actions)
-
-  expect(screen.printed.join('\n')).toContain('ctrl+t  Does a thing')
-})
-
-test('a message an extension sends is shown as its own, and said to be one', async () => {
-  const sent: (string | { sent: string })[] = [{ sent: '/commit' }]
-  const printed: string[] = []
-  const { done, actions } = fakeActions()
-
-  await runSession({ print: (text) => void printed.push(text), read: async () => sent.shift() }, actions)
-
-  // Never taken for a command of ours.
-  expect(done).toEqual(['say [Sent by an extension]\n/commit'])
-  expect(printed).toContain('\n[extension] > /commit')
-})
-
-test('completes the commands of /help, then those extensions add that ours do not hide', async () => {
+test('completes the commands of /help, which speaks of no extension', async () => {
   const screen = fakeScreen('/help')
   await runSession(screen, fakeActions().actions)
   const help = screen.printed.join('\n')
 
-  const offered = completions([...added, { name: 'help', description: 'not ours' }])
+  const offered = completions()
 
-  expect(offered.map((command) => command.name)).toEqual(['help', 'new', 'compact', 'model', 'commit', 'doctor', 'resume', 'exit', 'gentle:status'])
-  for (const { name } of offered.slice(0, -1)) expect(help).toContain(`\n/${name}`)
+  expect(offered.map((command) => command.name)).toEqual(['help', 'new', 'compact', 'model', 'commit', 'doctor', 'resume', 'exit'])
+  for (const { name } of offered) expect(help).toContain(`\n/${name}`)
   expect(offered.find((command) => command.name === 'model')?.description).toBe('[text] chooses the model of every agent, from a list to search')
+  expect(help).not.toContain('extension')
 })

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { colorsOnly, plain, formatBaseline, formatCall, formatChange, formatCommit, formatContext, formatError, formatExtensions, formatFinal, formatHeader, formatInstalled, formatLarge, formatOffered, formatPackages, formatReply, formatReport, formatSpent, formatStep, formatTask, formatTokens } from '../src/adapters/report.ts'
+import { colorsOnly, formatBaseline, formatCall, formatChange, formatCommit, formatContext, formatError, formatFinal, formatHeader, formatInstalled, formatLarge, formatOffered, formatPackages, formatReply, formatReport, formatSpent, formatStep, formatTask, formatTokens } from '../src/adapters/report.ts'
 import type { Skill } from '../src/adapters/skills.ts'
 import { AgentError, XsidianError } from '../src/core/errors.ts'
 import type { FlowResult } from '../src/core/flow.ts'
@@ -634,26 +634,15 @@ test('says what a package brought and what is not used', () => {
 
   const text = formatInstalled({ name: 'demo', version: '1.0.0', skills: ['a'], unused: ['extensions', 'prompts'], unsaved: 3, unread: ['skills/b/SKILL.md'] })
 
-  expect(text).toContain('Not used: extensions, prompts')
+  expect(text).toContain('Not used: extensions, prompts. xsidian-shell takes only the skills of a package, and runs none of its code')
   expect(text).toContain('Not saved: 3 files of the skills that are not documents')
   expect(text).toContain('skills/b/SKILL.md')
 })
 
-test('says the code of a package was saved, and when it runs', () => {
-  const text = formatInstalled({ name: 'demo', version: '1.0.0', skills: [], unused: [], unsaved: 0, unread: [], extensions: true })
+test('says that nothing of a package without skills is used, as one installed before for its code', () => {
+  const text = formatPackages({ packages: [{ name: 'demo', version: '1.0.0', skills: [] }], broken: [] })
 
-  expect(text).toBe('Installed demo 1.0.0\nExtensions: saved with their dependencies. The screen loads them the next time you open it')
-})
-
-test('says which packages bring code', () => {
-  const text = formatPackages({ packages: [{ name: 'demo', version: '1.0.0', skills: [], extensions: '/code/demo' }], broken: [] })
-
-  expect(text).toBe('demo 1.0.0\n  extensions: code the screen runs, with all your permissions')
-})
-
-test('says which extensions a screen runs, and which did not load', () => {
-  expect(formatExtensions(['demo', 'other'], [])).toBe('Extensions: demo, other. Their code runs with all your permissions.')
-  expect(formatExtensions(['demo'], ['demo/index.ts: broken'])).toContain('\nNot loaded: demo/index.ts: broken')
+  expect(text).toBe('demo 1.0.0\n  no skills, so nothing of it is used: remove it with xsidian-shell remove demo')
 })
 
 test('lists the packages with their skills, and why one is not offered', () => {
@@ -682,11 +671,10 @@ test('names the skills a run is given, and the ones that did not fit', () => {
   expect(formatOffered(long, ['odd'])).toBe('Skills: a\nToo many to list them all, so these are left out: b\nA package cannot be read: odd')
 })
 
-test('keeps the colors and links of what an extension draws, and nothing else the terminal would obey', () => {
+test('keeps the colors and links of an answer, and nothing else the terminal would obey', () => {
   const link = '\x1b]8;;https://pi.dev\x07pi\x1b]8;;\x07'
-  const colored = `\x1b[38;5;5m\x1b[2mok\x1b[0m ${link}\x1b_pi:c\x07`
+  const colored = `\x1b[38;5;5m\x1b[2mok\x1b[0m ${link}`
 
   expect(colorsOnly(colored)).toBe(colored)
   expect(colorsOnly('a\x1b]52;c;aGk=\x07b\x1b[2J\x1b[?1049hc\x1bPq\x1b\\d\x1bce\rf\x1b')).toBe('abcdef')
-  expect(plain(`${colored}\x1b[2J`)).toBe('ok pi')
 })

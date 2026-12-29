@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
+import { stripVTControlCharacters } from 'node:util'
 import { paint } from '../src/adapters/tui/paint.ts'
-import { plain } from '../src/adapters/report.ts'
 
 const BOLD = '\x1b[1m'
 const DIM = '\x1b[2m'
@@ -58,5 +58,5 @@ test('colors the lines of a diff, and nothing after it', () => {
 })
 
 test('changes no letter', () => {
-  expect(plain(paint(DIFF))).toBe(DIFF)
+  expect(stripVTControlCharacters(paint(DIFF))).toBe(DIFF)
 })

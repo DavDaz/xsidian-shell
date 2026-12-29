@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "bun run src/cli.ts",
-    "build": "rm -rf dist && bun run check && bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --compile-autoload-package-json --outfile dist/xsidian-shell src/cli.ts && find . -maxdepth 1 -name '.*.bun-build' -delete",
+    "build": "rm -rf dist && bun run check && bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --outfile dist/xsidian-shell src/cli.ts && find . -maxdepth 1 -name '.*.bun-build' -delete",
     "test": "bun test",
     "typecheck": "bun check --no-script",
     "check": "bun check --no-script && bun test"
@@ -14,8 +14,6 @@
     "@aws-sdk/client-bedrock": "3.1196.0",
     "@aws-sdk/client-bedrock-runtime": "3.1196.0",
     "@clack/prompts": "1.9.0",
-    "@earendil-works/pi-ai": "1.12.0",
-    "@earendil-works/pi-coding-agent": "1.12.0",
     "@earendil-works/pi-tui": "1.12.0",
     "@strands-agents/sdk": "1.29.0",
     "zod": "4.6.7"
