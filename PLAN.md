@@ -883,13 +883,27 @@ Trial of the comparison (2026-12-28, Ergo, a toy project where `add` and `limit`
 
 One run of each and none without the new instruction, so it is not shown that the instruction is what made the reviewer compare.
 
-### The tests of a reviewer do not repeat (2026-12-29, branch `fix/repeated-tests`)
+### The tests of a reviewer repeat, as in gentle-shell (2026-12-29)
 
-The trial of the comparison (`shared-code-fault`) ended with four new test files for a change of one line: `add 12,50` was checked four times, counting the worker's test, and `limit 12,50` three. There were three reviews (the task, its correction, the final one), each by a new agent; none was told to leave out what already had a test, and the program only drops a test whose file has the name of another.
+The trial of the comparison (`shared-code-fault`) ended with four new test files for a change of one line: `add 12,50` was checked four times, counting the worker's test, and `limit 12,50` three. There were three reviews (the task, its correction, the final one), each by a new agent.
 
-- gentle-shell tells its verifier to derive its probes "rather than duplicating every existing check", and on a recheck to verify only the blockers and their direct regressions. Both are copied: the first into `PROBING`, the second into what `recheck()` asks, with the names of the tests of the earlier review.
-- Cases already tested go to a file the reviewer does not give, as the program keeps whole files. A case that fails is never left out.
-- Limits: the program does not look for repeated cases, which would need it to read tests of any language. A feature of one task is still reviewed twice. The check of a correction now looks for less than a first review. Not tried with a real model.
+- **Tried and removed:** a reviewer was told to leave out of its tests every case a test of the project already checks, and the check of a correction was given the names of the earlier tests (831e6a8). It was taken as a rule of gentle-shell, and it is not one: "derive independent probes from the request rather than duplicating every existing check" is about what to probe, which `PROBING` already asked. Of the tests, gentle-shell only asks for the probes back; it drops none.
+- **Kept:** the check of a correction is told to look only at what blocked and at what the correction could have broken, as gentle-shell's recheck.
+- David chose to do as gentle-shell, so test files that repeat each other stay. It is not a gap.
+
+Trial (2026-12-29, Ergo, about 2 USD in all; `resume` on copies of `shared-code-fault` with the fault planted again, three for each build; a command that asked for approval was refused). Counted by running the tests of each copy with a CLI that records its arguments, the worker's test included:
+
+| | Before (b191b8d) | Told not to repeat (831e6a8) | Now |
+|---|---|---|---|
+| Fault blocked and fixed | 3 of 3 | 3 of 3 | 3 of 3 |
+| New test files | 4, 4, 5 | 4, 4, 4 | 5, 4, 4 |
+| `add 12,50` checked | 3, 3, 6 times | 2, 2, 2 | 5, 6, 5 |
+| Commands that repeat another | 42%, 40%, 42% | 9%, 22%, 20% | 42%, 52%, 40% |
+| Different commands per copy | 14, 18, 30 | 10, 18, 8 | 23, 12, 18 |
+| Different commands in the three | 36 | 23 | 34 |
+
+- Told not to repeat, the tests kept also covered fewer cases: `add abc` went from all three copies to none, and `add 5,`, `add 1.2,3` and `add 0` from two to none. Removed, they cover about what they did (`add abc` in one of three, `add 1.2,3` in two, the other two in none).
+- Three runs of each, so the numbers are a sign, not a proof. Scripts: `run-repeated-tests.py` and `count-repeated-tests.py` in `~/Work/xsidian-compare-eval/`.
 
 ### Choosing the model (2026-12-28, branch `feat/model-picker`)
 

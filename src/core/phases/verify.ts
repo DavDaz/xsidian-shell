@@ -23,7 +23,6 @@ When the diff changes code that something the request did not name also uses, ru
 Do not install anything or use the network. What cannot run here, judge by reading. In each reason, say whether you ran it or only read the code.
 Write each probe straight into a test file of the project, new and in the style of its tests, with a command such as a heredoc: not a throwaway script, and nothing outside this folder. Keep the file after running it.
 tests: your probes worth keeping as tests of the project, at most ${MAX_TESTS}. Give the path of each and the command that runs only that file from the project root. It sets no variables: the program runs it here and in the project, each with its own.
-Leave out every case that a test of the project already checks, even written another way: look in the diff and, with one search, in its other tests. Keep those cases in a file apart, which you do not give. A case that fails is never left out. When no new case is left, give no test.
 A correction is given the tests that show what blocks, so keep a case that fails for an advisory finding in a file of its own, and mark it in failure.
 Do not delete your temporary folders: the program removes them all at the end.`
 
@@ -269,15 +268,8 @@ export async function recheck(
     finding,
   }))
 
-  // As gentle-shell: a recheck is no new sweep. The names keep it from writing the same tests again.
-  const written = proving(first.tests).map((test) => test.path)
-  const asked = [
-    input.asked,
-    'This is the check of a correction. Look only at what blocked, given below as requirements, and at what the correction could have broken: do not start a full review again.',
-    written.length > 0 && `The previous review wrote these tests, and the correction was given them:\n${written.join('\n')}`,
-  ]
-    .filter(Boolean)
-    .join('\n\n')
+  // As gentle-shell: a recheck is no new sweep.
+  const asked = `${input.asked}\n\nThis is the check of a correction. Look only at what blocked, given below as requirements, and at what the correction could have broken: do not start a full review again.`
 
   const again = await verify(
     runner,
