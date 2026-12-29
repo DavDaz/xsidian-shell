@@ -935,7 +935,21 @@ gentle-shell asks whoever writes a change to update the help text and the docs t
 
 - The sentence of gentle-shell is in `UPDATE_DOCS` of `core/phases/work.ts`, given to the worker (small changes, tasks and corrections) and to the agent of the screen. Added to it: that this is part of the change, so it does not read against "do nothing else", and to search for the name and leave the rest, so a document is not rewritten.
 - The planner already asks each task to carry its documentation. The reviewer is not told, as in gentle-shell the rule is for the writer only, so a stale document blocks nothing.
-- Limits: the program cannot tell whether a document was missed. It costs a search and the reading of what it finds, within the same turns and reading budget. Not tried with a real model.
+- Limits: the program cannot tell whether a document was missed. It costs a search and the reading of what it finds, within the same turns and reading budget.
+
+Trial (2026-12-29, Ergo, about 0.9 USD, approved by David): a toy project whose `list` command is described in `src/help.ts`, `README.md` and `docs/usage.md`, asked to `add a --done option to the list command that shows only the finished tasks`. Two builds of 88838f3, with and without the sentence, run through a pseudo-terminal, questions answered with their default. Runs whose file came to describe `--done`:
+
+| | Runs | Help text | `README.md` | `docs/usage.md` | All three |
+|---|---|---|---|---|---|
+| Command line, with the sentence | 5 | 5 | 1 | 5 | 1 |
+| Command line, without it | 5 | 5 | 3 | 4 | 3 |
+| Screen, with the sentence | 3 | 3 | 3 | 3 | 3 |
+| Screen, without it | 3 | 3 | 3 | 3 | 3 |
+
+- **No benefit seen.** Without the sentence the model already updated the help and most documents. With it the README was updated less often on the command line; five runs do not tell that from chance.
+- On the command line with the sentence, the worker left the README out in 4 runs and had not opened it in 3 of them. It searched for a name in 1 of the 5. The README is also what it is given as project notes, which may be why: not tested.
+- Left as it is until David says otherwise: the first half is gentle-shell's.
+- Not counted and repeated: a run that took the large route and one Bedrock throttled, with three at once. One request, one small project and one model: a project where the documents are harder to find could differ.
 
 ### The temporary folders of the tests (2026-12-29, branch `fix/test-temp-folders`)
 
