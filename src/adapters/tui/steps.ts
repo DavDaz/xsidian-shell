@@ -1,4 +1,4 @@
-// What a run of an agent does, shown as it does it. The agent of the screen speaks in the history, each tool on a line.
+// What a run of an agent does, shown as it does it. The agent of the screen speaks in the history, each tool in a card.
 // Every other agent has a window of its own: its last steps while it works, one line once it ends well. Ctrl+O opens
 // everything, with what each tool gave.
 import { Text, truncateToWidth, type Component } from '@earendil-works/pi-tui'
@@ -6,11 +6,15 @@ import type { RunEnd, RunWatch, ToolCall } from '../../core/agent-runner.ts'
 import type { Phase } from '../config.ts'
 import { estimateCost } from '../pricing.ts'
 import { clean, cleanLines, formatCall } from '../report.ts'
+import { card, inside } from './card.ts'
 import { markdown } from './markdown.ts'
-import { dim, green, red } from './paint.ts'
+import { dim, green, magenta, red, yellow } from './paint.ts'
 
 /** The steps a closed window shows. */
 const LAST = 3
+
+/** The lines a card that failed shows of what its tool gave. */
+const WHY = 3
 
 const NAMES: Partial<Record<Phase, string>> = { work: 'worker', verify: 'reviewer', plan: 'planner' }
 
@@ -28,28 +32,46 @@ type Look = 'running' | 'ok' | 'failed' | 'left'
 
 const GLYPHS: Record<Look, string> = { running: '·', ok: green('✓'), failed: red('✗'), left: dim('–') }
 
+const FRAMES: Record<Look, (text: string) => string> = { running: yellow, ok: green, failed: red, left: dim }
+
+/** Any other tool has none: its name says it. */
+const TOOLS = new Map([['read', '≡'], ['bash', '$'], ['grep', '⌕'], ['find', '⌖'], ['ls', '☷'], ['edit', '✎'], ['write', '+']])
+
 interface Step {
   id: string
   /** The tool and what it was asked. */
   what: string
+  /** The same with the glyph of the tool, for its card. */
+  title: string
   look: Look
-  output?: Component
+  output?: {
+    /** Everything it gave. */
+    whole: Component
+    /** Its last lines that say something. */
+    last: string[]
+  }
 }
 
 /** What each tool was asked, as the command line says it. */
-const step = (call: ToolCall): Step => ({ id: call.id, what: formatCall(call).replace(/^ {2}· /, ''), look: 'running' })
-
-/** What a tool gave, under its step. */
-function given(output: string): Component | undefined {
-  const text = cleanLines(output).trimEnd()
-  return text ? new Text(dim(text), 2, 0) : undefined
+function step(call: ToolCall): Step {
+  const what = formatCall(call).replace(/^ {2}· /, '')
+  // `$` already says bash.
+  const asked = call.name === 'bash' ? what.replace(/^bash ?/, '') : what
+  return { id: call.id, what, title: [TOOLS.get(call.name), asked].filter(Boolean).join(' '), look: 'running' }
 }
 
-function finish(steps: Step[], { id, ok, output }: { id: string; ok: boolean; output: string }): void {
+/** What a tool gave, indented under its step. */
+function given(output: string, indent: number): Step['output'] {
+  const text = cleanLines(output).trimEnd()
+  if (!text) return undefined
+  return { whole: new Text(dim(text), indent, 0), last: text.split('\n').filter((line) => line.trim()).slice(-WHY).map(dim) }
+}
+
+function finish(steps: Step[], { id, ok, output }: { id: string; ok: boolean; output: string }, indent: number): void {
   const found = steps.findLast((one) => one.id === id && one.look === 'running')
   if (!found) return
   found.look = ok ? 'ok' : 'failed'
-  found.output = given(output)
+  found.output = given(output, indent)
 }
 
 /** A call that never gave anything back. */
@@ -66,12 +88,19 @@ const cut = (line: () => string): Component => ({ render: (width) => [fit(line()
 function spoken(one: Step, open: () => boolean): Component {
   return {
     render(width) {
-      const head = new Text(`${GLYPHS[one.look]} ${one.what}`, 2, 0).render(width)
-      if (!open() || !one.output) return head
-      // Its lines are padded to the width they are given, so they get the 2 columns less that the indent takes.
-      return [...head, ...one.output.render(Math.max(1, width - 2)).map((line) => fit(`  ${line}`, width))]
+      const expanded = open()
+      const rows =
+        one.look === 'running'
+          ? [dim('running…')]
+          : expanded && one.output
+            ? one.output.whole.render(inside(width))
+            : one.look === 'failed'
+              ? (one.output?.last ?? [])
+              : []
+      const hint = one.output && `ctrl+o to ${expanded ? 'collapse' : 'expand'}`
+      return card({ title: `${GLYPHS[one.look]} ${one.title}`, hint, rows, color: FRAMES[one.look] }, width)
     },
-    invalidate: () => one.output?.invalidate(),
+    invalidate: () => one.output?.whole.invalidate(),
   }
 }
 
@@ -100,7 +129,7 @@ export function speaking(add: (part: Component) => void, { open, changed }: Seen
       say(spoken(one, open))
     },
     result: (result) => {
-      finish(steps, result)
+      finish(steps, result, 0)
       changed()
     },
     end: () => {
@@ -156,29 +185,30 @@ export function agentWindow({ phase, model, about }: AgentRun, { open, changed }
 
   /** All it said and did, and why it failed. */
   const everything = () => [
-    ...told.flatMap((one) => ('said' in one ? [one.said] : one.output ? [row(one), one.output] : [row(one)])),
+    ...told.flatMap((one) => ('said' in one ? [one.said] : one.output ? [row(one), one.output.whole] : [row(one)])),
     ...(ended ? why(ended) : []),
   ]
 
-  /** Inside the frame, which takes 2 columns. */
-  const framed = (parts: Component[], width: number) =>
-    parts.flatMap((part) => part.render(Math.max(1, width - 2)).map((line) => fit(`${dim('│')} ${line}`, width)))
+  const framed = (parts: Component[], width: number) => parts.flatMap((part) => part.render(inside(width)))
 
   const row = (one: Step) => cut(() => `${GLYPHS[one.look]} ${one.what}`)
 
-  /** Everything. Its head never changes, as a long one is above what the terminal can redraw in place. */
+  /** Everything. Its head and frame never change, as a long one is above what the terminal can redraw in place. */
   function whole(width: number): string[] {
-    const foot = ended ? `${dim('╰')} ${mark(ended)} ${summary(ended)}` : dim('╰')
-    return [fit(`${dim('╭')} ${title}`, width), ...framed(everything(), width), fit(foot, width)]
+    const foot = ended && `${mark(ended)} ${summary(ended)}`
+    return card({ title: `Delegating ${title}`, rows: framed(everything(), width), foot, color: magenta }, width)
   }
 
   function closed(width: number): string[] {
-    if (ended && !ended.error) return new Text(`${mark(ended)} ${title} · ${summary(ended)}`, 0, 0).render(width).map((line) => line.trimEnd())
+    if (ended && !ended.error) {
+      const named = magenta(agentName(phase)) + title.slice(agentName(phase).length)
+      return new Text(`${mark(ended)} ${named} · ${summary(ended)}`, 0, 0).render(width).map((line) => line.trimEnd())
+    }
 
     const hidden = steps.length - LAST
     const earlier = hidden > 0 ? [cut(() => dim(`… ${hidden} earlier step${hidden === 1 ? '' : 's'}`))] : []
     const body = framed([...earlier, ...steps.slice(-LAST).map(row), ...(ended ? why(ended) : [])], width)
-    return [fit(`${dim('╭')} ${ended ? mark(ended) : '◐'} ${title}`, width), ...body, dim('╰')]
+    return card({ title: `${ended ? mark(ended) : '◐'} Delegating ${title}`, rows: body, color: magenta }, width)
   }
 
   return {
@@ -192,7 +222,7 @@ export function agentWindow({ phase, model, about }: AgentRun, { open, changed }
     },
     part: {
       render: (width) => ['', ...(open() ? whole(width) : closed(width))],
-      invalidate: () => told.forEach((one) => ('said' in one ? one.said.invalidate() : one.output?.invalidate())),
+      invalidate: () => told.forEach((one) => ('said' in one ? one.said.invalidate() : one.output?.whole.invalidate())),
     },
     watch: {
       text: (text) => {
@@ -206,7 +236,7 @@ export function agentWindow({ phase, model, about }: AgentRun, { open, changed }
         changed()
       },
       result: (result) => {
-        finish(steps, result)
+        finish(steps, result, 2)
         changed()
       },
       end: (end) => {

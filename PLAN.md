@@ -1101,6 +1101,18 @@ David asked to see the context and the cost all the time, and what is loaded as 
 - Tried without tokens on a real pseudo-terminal, with a scripted model: opening, `/doctor`, a run that failed (counted), yellow at 86% and `/new`. Not tried with Bedrock.
 - Next, each with its own approval: processes in the background with `/jobs`.
 
+### Tools as cards (2026-12-29)
+
+David asked for the look of what runs to be that of gentle-shell. `rm` was only an example, so no permission, question, command policy or what a model is given changed.
+
+- Decided by David: the closed rounded cards of its "minimal" style for the tools of the screen's agent (only the call, and the end of the output of one that failed), and the windows of the other agents as a delegation: a purple card that says `Delegating` and who.
+- One function draws both (`tui/card.ts`). Ours is written for this, and no code of gentle-shell is ported.
+- The state is in the mark (`·`, `✓`, `✗`, `–`), not only in the color. A title that does not fit in the top rule goes on over rows, so a command is never cut in its card. Under 12 columns there is no frame.
+- The purple frame is the same in every state, and the head of an expanded window has no mark: pi-tui clears the scrollback when a line above the screen changes.
+- A card has no timer, so nothing redraws it on its own.
+- **Known limits.** A collapsed failure cuts each of its 3 lines to one row. The steps inside a window of an agent are cut to one row, commands of `run_command` included, as before. A card that was left running above the screen clears the scrollback when it ends.
+- Tried without tokens on a real pseudo-terminal, with a scripted model that ran commands: running, ended well, failed and expanded, and the scrollback was not cleared before Ctrl+O. The purple windows were seen only in tests. Not tried with Bedrock.
+
 ## Resume a document in gentle-shell
 
 `gentle-shell` runs apart from Pi, in `~/.gentle-shell`, and uses the AWS credentials of the terminal.
@@ -1171,7 +1183,7 @@ src/
     pricing.ts        estimates the cost of a run
     task-store.ts     writes .xsidian-shell/
     terminal.ts       questions and approvals
-    tui/              the screen: screen.ts, prompts.ts, choice.ts, search.ts, session.ts, status.ts
+    tui/              the screen: screen.ts, prompts.ts, choice.ts, search.ts, session.ts, status.ts, card.ts
 test/
 ```
 

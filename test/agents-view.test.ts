@@ -71,6 +71,7 @@ test('lists the runs, those at work first and then the newest, beside all the fi
   expect(planner).toBeGreaterThan(reviewer!)
   for (const part of ['ergo-1.0', 'Reading first.', '✓ read_file table.ts', 'content of table.ts']) expect(seen).toContain(part)
   expect(seen).not.toContain('content of review.ts')
+  expect(terminal.onScreen().split('\n').filter((line) => line.startsWith('│')).join('\n')).not.toContain('Delegating')
 })
 
 test('the arrows and j and k move along the runs, and stop at the ends', async () => {
