@@ -4,4 +4,5 @@ dist/
 .env
 .env.*
 *.bun-build
-.engram/
+.engram/*
+!.engram/config.json

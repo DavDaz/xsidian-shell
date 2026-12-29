@@ -121,6 +121,6 @@ The interfaces in `core/project.ts` are split by permission, and each has one ad
 
 ## Not part of the application
 
-`.claude/skills/` (installed AWS skills) is most of the tracked files. Leave it out of searches and of feature commits. `.engram/` (synced memory) is private: Git ignores it, and it must never be committed, as this repository is public.
+`.claude/skills/` (installed AWS skills) is most of the tracked files. Leave it out of searches and of feature commits. `.engram/` (synced memory) is private: Git ignores all of it but `config.json`, which only names the project, and the rest must never be committed, as this repository is public.
 
 What is ported from another project is named, with its license, in `THIRD_PARTY_NOTICES.md`: a new port adds its entry.

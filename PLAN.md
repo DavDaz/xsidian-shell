@@ -829,7 +829,7 @@ David renamed the project, the command and the GitHub repository from xsidian-cl
 - A project with `xsidian.config.json` and no file of the new name stops, asking to rename it: left out in silence, its `verify` commands would not run and what its `exclude` names would be read. Agents can write neither name.
 - Nothing else is looked for under the old names: an old `.xsidian/` can be deleted, and packages are added again.
 - Kept on purpose: `XsidianError`, which only the code sees; what the sections above say; and the trial folders `~/Work/xsidian-compare*`.
-- The memory of Engram stays under the project name `xsidian-cli`, set in `.engram/config.json`. That folder is not in Git since the repository became public (2026-12-29): it held private notes, so it was also left out of the history, which gave the commits new hashes.
+- The memory of Engram stays under the project name `xsidian-cli`, set in `.engram/config.json`. The rest of that folder is not in Git since the repository became public (2026-12-29): it held private notes, so it was also left out of the history, which gave the commits new hashes.
 
 ### The tests of a correction, and a reviewer's temporary folders (2026-12-28, branch `fix/reviewer-tests`)
 
