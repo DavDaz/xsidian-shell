@@ -61,3 +61,10 @@ test('only one module imports code by a path, which is how the code of a package
 
   expect(importing).toEqual([join('adapters', 'extensions.ts')])
 })
+
+test('only one module reads or writes the file of the saved keys', () => {
+  const files = readdirSync(join(ROOT, 'src'), { recursive: true, encoding: 'utf8' }).filter((file) => file.endsWith('.ts'))
+  const naming = files.filter((file) => /['"`]credentials\.json|\/credentials\.json['"`]/.test(readFileSync(join(ROOT, 'src', file), 'utf8')))
+
+  expect(naming).toEqual([join('adapters', 'credentials.ts')])
+})

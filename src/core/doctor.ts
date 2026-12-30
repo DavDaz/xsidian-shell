@@ -11,9 +11,11 @@ export interface DoctorDependencies {
   openProject(): Promise<Project>
   /** Returns the path of the config file, or undefined when defaults apply. */
   findConfig(root: string): Promise<string | undefined>
+  /** Says which credential would be used, never what it is. */
+  findCredential(root: string): Promise<string>
 }
 
-export async function runDoctor({ openProject, findConfig }: DoctorDependencies): Promise<Check[]> {
+export async function runDoctor({ openProject, findConfig, findCredential }: DoctorDependencies): Promise<Check[]> {
   let project: Project
   try {
     project = await openProject()
@@ -28,6 +30,7 @@ export async function runDoctor({ openProject, findConfig }: DoctorDependencies)
       const { total, hidden, excluded } = await project.list()
       return `${total} visible, ${hidden} hidden for safety, ${excluded} excluded`
     }),
+    await check('AWS', () => findCredential(project.root)),
   ]
 }
 

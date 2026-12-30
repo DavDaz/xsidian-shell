@@ -1,5 +1,6 @@
 // The loop of the screen: read a message, do what it asks, show what came of it, and again.
 import { parseInput, SCREEN_COMMANDS, type Input } from '../arguments.ts'
+import { holdsKey, KEY_NOT_TAKEN } from '../bedrock-auth.ts'
 import { formatError } from '../report.ts'
 import type { Completion } from './complete.ts'
 import { WOKEN, type Screen } from './screen.ts'
@@ -16,6 +17,9 @@ export interface Actions {
   reset(): void
   /** Chooses the model, with what was written after the command. */
   model(query: string | undefined): Promise<unknown>
+  /** Saves a key, of what `to` names when it was said. */
+  login(to: string | undefined): Promise<unknown>
+  logout(): Promise<unknown>
   /** Shows what each agent did. */
   agents(): void
   /** Shows the commands left running. */
@@ -32,6 +36,8 @@ const COMMANDS: Record<(typeof SCREEN_COMMANDS)[number], { argument?: string; de
   new: { description: 'forgets the conversation' },
   compact: { argument: '[focus]', description: 'summarizes the older messages now, so each one sends less' },
   model: { argument: '[text]', description: 'chooses the model of every agent, from a list to search' },
+  login: { argument: '[bedrock]', description: 'saves an API key of Amazon Bedrock, pasted where it is not shown' },
+  logout: { description: 'removes the saved key' },
   agents: { description: 'shows the other agents, and what each one did' },
   jobs: { description: 'shows the commands left running in the background, and stops them' },
   commit: { description: 'commits what xsidian-shell changed' },
@@ -56,6 +62,7 @@ Enter sends, Alt+Enter adds a line and the up arrow brings back an earlier messa
 A slash lists the commands, and Tab completes the one pointed at.
 Ctrl+O shows everything the agents did, with what each tool gave, or only the last of it.
 Alt+A opens /agents and Alt+J /jobs, also while one works.
+A message that holds what looks like a key of Amazon Bedrock is not sent: use /login.
 Anything else is a message: it calls Bedrock and spends tokens. It is remembered until
 /new or leaving. A large task is offered as a plan in tasks before anything is changed.
 Esc stops it, or cancels a question. Ctrl-C clears the text, leaves when there
@@ -78,6 +85,10 @@ async function answer(input: Input, print: Screen['print'], actions: Actions): P
   else if (input.name === 'commit') await actions.commit()
   else if (input.name === 'compact') await actions.compact(input.focus)
   else if (input.name === 'model') await actions.model(input.query)
+  else if ((input.name === 'login' || input.name === 'logout') && input.extra) {
+    print(`/${input.name} takes no key, so nothing was done: write /${input.name} alone. /login asks for a key in a field that hides it.`)
+  } else if (input.name === 'login') await actions.login(input.to)
+  else if (input.name === 'logout') await actions.logout()
   else if (input.name === 'new') {
     actions.reset()
     print('The conversation is forgotten.')
@@ -98,11 +109,15 @@ export async function runSession({ read, print }: Pick<Screen, 'read' | 'print'>
       await actions.reports!.go().catch((error: unknown) => print(`\n${formatError(error)}`))
       continue
     }
+    if (holdsKey(message)) {
+      print(`\n> …\n${KEY_NOT_TAKEN}`)
+      continue
+    }
     const input = parseInput(message)
     if (input.name === 'exit') return
     if (input.name === 'empty') continue
 
-    print(`\n> ${message.trim()}`)
+    print(`\n> ${'extra' in input && input.extra ? `/${input.name} …` : message.trim()}`)
     try {
       await answer(input, print, actions)
     } catch (error) {

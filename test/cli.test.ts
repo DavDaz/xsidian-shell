@@ -1,7 +1,8 @@
 // The program itself, with a home of its own and no way to reach AWS.
 import { afterEach, expect, test } from 'bun:test'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { fakeBedrock, REFUSED_KEY, type Answers } from './fake-bedrock.ts'
 import { modelEntry, modelSource } from './package-source.ts'
 import { alive, gone, pidIn, until } from './processes.ts'
 import { git, tempDirectory, tempRepo, write } from './temp-repo.ts'
@@ -26,10 +27,10 @@ const environment = (home: string) => ({
 /** A shell pipe to a reader that starts late, so output is still waiting when the program ends. */
 const SLOW_READER = ['bash', '-c', 'set -o pipefail; "$@" | { sleep 1; cat; }', 'bash']
 
-async function run(home: string, cwd: string, args: string[], { preload, slow }: { preload?: string; slow?: boolean } = {}) {
+async function run(home: string, cwd: string, args: string[], { preload, slow, env }: { preload?: string; slow?: boolean; env?: Record<string, string> } = {}) {
   const child = Bun.spawn([...(slow ? SLOW_READER : []), process.execPath, ...(preload ? ['--preload', preload] : []), CLI, ...args], {
     cwd,
-    env: environment(home),
+    env: { ...environment(home), ...env },
     stdin: 'ignore',
     stdout: 'pipe',
     stderr: 'pipe',
@@ -462,4 +463,288 @@ test('on the screen a turn of reports that breaks before it starts is not tried 
   expect(plain().split('Going on with the report of')).toHaveLength(2)
   await send('/exit')
   expect(await child.exited).toBe(0)
+}, 30_000)
+
+const KEY = 'made-up-key-QZXJ-0123456789'
+const PASTED = `\x1b[200~${KEY}\x1b[201~`
+const keyFile = (home: string) => join(home, '.xsidian-shell', 'credentials.json')
+
+function saveKey(home: string, content = JSON.stringify({ bedrock: { key: KEY, saved: '2026-12-30' } }), mode = 0o600) {
+  write(home, '.xsidian-shell/credentials.json', content)
+  chmodSync(keyFile(home), mode)
+}
+
+let servers: Awaited<ReturnType<typeof fakeBedrock>>[] = []
+afterEach(async () => {
+  for (const server of servers.splice(0)) await server.close()
+})
+
+async function bedrockServer(answers?: Answers) {
+  const server = await fakeBedrock(answers)
+  servers.push(server)
+  return server
+}
+
+/** The program on a pseudo-terminal, with a umask that takes nothing from the modes it asks for. */
+function terminal(home: string, cwd: string, args: string[], env: Record<string, string>) {
+  let written = ''
+  const decoder = new TextDecoder()
+  const child = Bun.spawn(['bash', '-c', 'umask 0; exec "$@"', 'bash', process.execPath, CLI, ...args], {
+    cwd,
+    env: { ...environment(home), TERM: 'xterm-256color', ...env },
+    terminal: { cols: 160, rows: 50, data: (_, data) => void (written += decoder.decode(data, { stream: true })) },
+    timeout: 30_000,
+  })
+  screens.push(child)
+  const plain = () => written.replace(/\x1b(\[[0-?]*[ -/]*[@-~]|[\]_][^\x07\x1b]*(\x07|\x1b\\))/g, '')
+  let from = 0
+  const sees = async (text: string) => {
+    await until(() => plain().indexOf(text, from) >= 0, 15_000)
+    from = plain().indexOf(text, from) + text.length
+  }
+  const press = async (keys: string) => {
+    child.terminal!.write(keys)
+    await Bun.sleep(100)
+  }
+  const send = async (message: string) => {
+    await press(message)
+    await press('\r')
+  }
+  return { child, press, send, sees, plain, written: () => written }
+}
+
+test('on the screen /login saves a key that requests use and commands do not get, and /logout removes it', async () => {
+  const home = tempDirectory()
+  const project = tempRepo({ 'a.ts': 'a\n' })
+  let calls = 0
+  const server = await bedrockServer({
+    model: () =>
+      ++calls === 1
+        ? { name: 'bash', input: { command: 'env; echo END-OF-ENVIRONMENT' } }
+        : { name: 'strands_structured_output', input: { done: true, summary: 'Listed the environment.', checks: [], commit: '', risks: [] } },
+  })
+  const { child, press, send, sees, written } = terminal(home, project, [], server.env)
+  await sees('Spent 0 tokens')
+
+  await send('/login')
+  await sees('Amazon Bedrock (API key)')
+  await press('\r')
+  await sees('Amazon Bedrock API key (not shown)')
+  await press(PASTED)
+  await sees(`(${KEY.length} characters)`)
+  await press('\r')
+  await sees('Amazon Bedrock accepted the key.')
+  await sees('In use: the Amazon Bedrock API key saved with /login on ')
+  expect([statSync(keyFile(home)).mode & 0o777, statSync(join(home, '.xsidian-shell')).mode & 0o777]).toEqual([0o600, 0o700])
+
+  await send('list the environment')
+  await sees('Listed the environment.')
+  await sees('Context: ')
+  await send('/doctor')
+  await sees('API key saved with /login')
+  await send('/logout')
+  await sees('Removed the saved Amazon Bedrock API key.')
+  expect(existsSync(keyFile(home))).toBe(false)
+  await send('and once more')
+  await sees('Listed the environment.')
+  await sees('Context: ')
+  await send('/exit')
+  expect(await child.exited).toBe(0)
+
+  const model = server.received.filter((request) => request.api === 'runtime')
+  expect(model).toHaveLength(3)
+  // After /logout the conversation goes on with what was said, signed as before /login.
+  const after = model.pop()!
+  expect(after.authorization).toStartWith('AWS4-HMAC-SHA256 Credential=none/')
+  expect(after.body).toContain('list the environment')
+  const keyed = server.received.filter((request) => request !== after)
+  expect(keyed.map((request) => request.authorization)).toEqual(keyed.map(() => `Bearer ${KEY}`))
+  // What the command printed is what the model got back: the whole environment, without the key.
+  expect(model[1]!.body).toContain('END-OF-ENVIRONMENT')
+  expect(model[1]!.body).toContain(`HOME=${home}`)
+  expect([...model, after].map((request) => request.body).join('')).not.toContain(KEY)
+  expect(written()).not.toContain('QZXJ')
+}, 30_000)
+
+test('login on the command line asks in a hidden field, and logout removes the key', async () => {
+  const home = tempDirectory()
+  const project = tempRepo({ 'a.ts': 'a\n' })
+  const server = await bedrockServer()
+  const first = terminal(home, project, ['login', 'bedrock'], server.env)
+  await first.sees('Amazon Bedrock API key (not shown)')
+  await first.press(KEY)
+  await first.press('\r')
+  await first.sees('Amazon Bedrock accepted the key.')
+
+  expect(await first.child.exited).toBe(0)
+  expect(first.written()).not.toContain('QZXJ')
+  expect([statSync(keyFile(home)).mode & 0o777, statSync(join(home, '.xsidian-shell')).mode & 0o777]).toEqual([0o600, 0o700])
+  expect(server.received.map((request) => request.authorization)).toEqual([`Bearer ${KEY}`])
+
+  const second = terminal(home, project, ['logout'], server.env)
+  await second.sees('Removed the saved Amazon Bedrock API key.')
+  expect(await second.child.exited).toBe(0)
+  expect(existsSync(keyFile(home))).toBe(false)
+}, 30_000)
+
+test('login on the command line of a refused key saves nothing and fails', async () => {
+  const home = tempDirectory()
+  const server = await bedrockServer({ control: () => REFUSED_KEY })
+  // Outside a repository, as nothing of a project is needed.
+  const { child, press, sees, written } = terminal(home, tempDirectory(), ['login'], server.env)
+  await sees('Log in to what?')
+  await press('\r')
+  await sees('Amazon Bedrock API key (not shown)')
+  await press(KEY)
+  await press('\r')
+  await sees('Amazon Bedrock refused the key: AccessDeniedException')
+
+  expect(await child.exited).toBe(1)
+  expect(existsSync(keyFile(home))).toBe(false)
+  expect(written()).not.toContain('QZXJ')
+}, 30_000)
+
+test.each([['login'], ['logout']])('%s without a terminal is refused, and says why', async (command) => {
+  const home = tempDirectory()
+
+  const { out, err, code } = await run(home, tempDirectory(), [command])
+
+  expect(err).toContain(`xsidian-shell ${command} needs a terminal`)
+  if (command === 'login') expect(err).toContain('history of your shell')
+  expect(out).toBe('')
+  expect(code).toBe(1)
+})
+
+test.each([
+  ['as an argument', ['login', KEY]],
+  ['after bedrock', ['login', 'bedrock', KEY]],
+])('login does not take a key %s, and does not write it back', async (_, args) => {
+  const home = tempDirectory()
+
+  const { out, err, code } = await run(home, tempDirectory(), args)
+
+  expect(err).toContain('takes no key')
+  expect(out + err).not.toContain('QZXJ')
+  expect(code).toBe(1)
+  expect(existsSync(keyFile(home))).toBe(false)
+})
+
+test.each([
+  ['nothing saved', () => {}, [], 0, '✓ AWS     your AWS credentials (environment, profile or role)'],
+  ['a saved key', (home: string) => saveKey(home), [], 0, '✓ AWS     the Amazon Bedrock API key saved with /login on 2026-12-30'],
+  ['--profile', (home: string) => saveKey(home), ['--profile', 'dev'], 0, '✓ AWS     the AWS profile dev, from --profile, which wins over the key saved with /login'],
+  ['a broken file', (home: string) => saveKey(home, `{${KEY}`), [], 1, '✗ AWS'],
+  ['a file others can read', (home: string) => saveKey(home, undefined, 0o644), [], 1, 'run chmod 600'],
+])('doctor says which credential would be used with %s, and calls no model', async (_, prepare, args, code, said) => {
+  const home = tempDirectory()
+  const server = await bedrockServer()
+  prepare(home)
+
+  const result = await run(home, tempRepo({ 'a.ts': 'a\n' }), ['doctor', ...args], { env: server.env })
+
+  expect(result.out).toContain(said)
+  expect(result.out + result.err).not.toContain('QZXJ')
+  expect(result.code).toBe(code)
+  expect(server.received).toEqual([])
+})
+
+test('a request on the command line sends the saved key, and says when it is refused', async () => {
+  const home = tempDirectory()
+  const server = await bedrockServer()
+  saveKey(home)
+
+  const { out, err, code } = await run(home, tempRepo({ 'a.ts': 'a\n' }), ['what does a.ts do?'], { env: server.env })
+
+  expect(err).toContain('Amazon Bedrock refused the saved API key')
+  expect(out + err).not.toContain('QZXJ')
+  expect(code).toBe(1)
+  expect(new Set(server.received.map((request) => request.authorization))).toEqual(new Set([`Bearer ${KEY}`]))
+})
+
+test('a file of keys that cannot be read is said, and the run goes on without a key', async () => {
+  const home = tempDirectory()
+  const server = await bedrockServer({ model: () => ({ status: 400, type: 'ValidationException', message: 'no model here' }) })
+  saveKey(home, `{${KEY}`)
+
+  const { out, err, code } = await run(home, tempRepo({ 'a.ts': 'a\n' }), ['what does a.ts do?'], { env: server.env })
+
+  expect(out).toContain('Going on without a saved key.')
+  expect(err).toContain('no model here')
+  expect(out + err).not.toContain('QZXJ')
+  expect(code).toBe(1)
+  expect(server.received[0]!.authorization).toStartWith('AWS4-HMAC-SHA256 ')
+})
+
+test('on the screen a file of keys that cannot be read is said, and it opens', async () => {
+  const home = tempDirectory()
+  saveKey(home, `{${KEY}`)
+  const { child, send, sees, written } = terminal(home, tempRepo({ 'a.ts': 'a\n' }), [], {})
+
+  await sees('Going on without a saved key.')
+  await send('/exit')
+
+  expect(await child.exited).toBe(0)
+  expect(written()).not.toContain('QZXJ')
+}, 30_000)
+
+const SHAPED = 'ABSKQmVkcm9ja0FQSUtleS1tYWRlLXVwUVpYSg=='
+
+test.each([
+  ['a request', [`use ${SHAPED} to deploy`]],
+  ['the name of resume', ['resume', SHAPED]],
+  ['an option', ['what does a.ts do?', '--model', SHAPED]],
+  ['an unknown command', [SHAPED]],
+  ['an unknown option', [`--${SHAPED}`]],
+  ['a line that sets it', ['run it with AWS_BEARER_TOKEN_BEDROCK=MadeUpValueQZXJ0123456789']],
+])('a key given as %s is neither sent nor written back', async (_, args) => {
+  const home = tempDirectory()
+  const server = await bedrockServer()
+
+  const { out, err, code } = await run(home, tempRepo({ 'a.ts': 'a\n' }), args, { env: server.env })
+
+  expect(err).toContain('it was not sent, shown or kept')
+  expect(err).toContain('history of your shell')
+  expect(err).toContain('xsidian-shell login')
+  expect(out + err).not.toContain(SHAPED)
+  expect(out + err).not.toContain('QZXJ')
+  expect(code).toBe(1)
+  expect(server.received).toEqual([])
+})
+
+test.each(['login=made-up-QZXJ', 'loginQZXJ', 'logout=QZXJ', 'logout QZXJ', 'login --QZXJ', 'login -QZXJ', '--loginQZXJ'])('%s is not written back', async (line) => {
+  const args = line.split(' ')
+
+  const { out, err, code } = await run(tempDirectory(), tempDirectory(), args)
+
+  expect(err).toContain('takes no key')
+  expect(out + err).not.toContain('QZXJ')
+  expect(out + err).not.toContain("'-Q'")
+  expect(code).toBe(1)
+})
+
+test('on the screen a command the agent writes over the folders above does not reach the key', async () => {
+  const home = tempDirectory()
+  const project = join(home, 'project')
+  write(project, 'a.ts', 'a\n')
+  git(project, 'init')
+  saveKey(home)
+  let calls = 0
+  const server = await bedrockServer({
+    model: () =>
+      ++calls === 1
+        ? { name: 'bash', input: { command: 'grep -r made .. ; echo END-OF-SEARCH' } }
+        : { name: 'strands_structured_output', input: { done: true, summary: 'Searched.', checks: [], commit: '', risks: [] } },
+  })
+  const { child, send, sees } = terminal(home, project, [], server.env)
+  await sees('Spent 0 tokens')
+
+  await send('search above')
+  await sees('Searched.')
+  await sees('Context: ')
+  await send('/exit')
+  expect(await child.exited).toBe(0)
+
+  const model = server.received.filter((request) => request.api === 'runtime')
+  expect(model[1]!.body).toContain('Blocked, so it did not run')
+  expect(model[1]!.body).not.toContain(KEY)
 }, 30_000)

@@ -33,7 +33,7 @@ The sizing follows the ODD workflow of [gentle-shell](https://github.com/Gentlem
 ## Requirements
 
 - Git
-- An AWS profile with access to models in Bedrock
+- Access to models in Amazon Bedrock, with your AWS credentials (such as a profile) or with [an API key of Amazon Bedrock](#signing-in-with-an-api-key)
 - [Bun](https://bun.com) 1.4.5 or later, only to build
 
 ## Build
@@ -54,7 +54,8 @@ xsidian-shell                                   # opens the screen, to converse
 xsidian-shell "add a budgets screen"            # sizes it, asks or explores if needed, then does it
 xsidian-shell "where is the session checked?"   # answers it
 xsidian-shell resume                            # continues the large change of this branch
-xsidian-shell doctor                            # checks Git, the configuration and the visible files; calls no model
+xsidian-shell login                             # saves an API key of Amazon Bedrock; logout removes it
+xsidian-shell doctor                            # checks Git, the configuration, the files and the credential; calls no model
 xsidian-shell add npm:<package>                 # installs skills or models, see Packages
 ```
 
@@ -72,6 +73,27 @@ To keep the cost down:
 - `read_file` gives 400 lines at a time and reaches the first 1 MB of a file, a tool result has at most 20,000 characters and each explorer reads at most 40,000 in all.
 - The last 2 turns of an agent are kept for its report, which for an explorer lists at most 8 files, 5 conventions and 3 questions.
 
+## Signing in with an API key
+
+Nothing needs to be done to go on with your AWS credentials. To use an API key of Amazon Bedrock instead, write `/login` on the screen, or run `xsidian-shell login`. Keys are made in the Amazon Bedrock console, under API keys. A short-term key expires: log in again then.
+
+- **The key is pasted in a field that never shows it.** What you paste there is not in the history, the up arrow or an error, and is not put in what an agent is given. No argument takes it, as it would stay in the history of your shell, so `login` needs a terminal and nothing can be piped into it. A pasted `export AWS_BEARER_TOKEN_BEDROCK=…` gives its value.
+- **A key written anywhere else is not taken.** A message, an answer to a question, a request or an argument that holds a long-term key (`ABSK…`), a short-term one (`bedrock-api-key-…`) or `AWS_BEARER_TOKEN_BEDROCK=<value>` is not sent, shown or kept for the up arrow, and you are told to use `/login`. Whatever follows `/login` or `/logout`, written against it or apart, other than `bedrock`, is treated the same, whatever its shape; so is `xsidian-shell login` or `logout` with anything else. So a message that starts with a path such as `/login/form` is read as the command: start it with another word. What you type is in sight while you type it; on the command line it also stays in the history of your shell, and in the field of a question it stays in sight, also if you cancel it.
+- **It is checked before it is saved**, by listing the models of your region, which spends no tokens. A refused key is not saved. When AWS cannot tell, as with a key that may not list models or without a network, you are asked whether to save it anyway.
+- **It is saved in `~/.xsidian-shell/credentials.json`**, in clear text, which only your user can read, for every project. If others can write to `~/.xsidian-shell`, that permission is taken from them. A temporary `credentials-*.key` left by a save that was killed is removed by the next save or `/logout`.
+- **It counts at once**, for the conversation too, which keeps what was said. Explorers already at work in the background end with what they had.
+- `/logout`, or `xsidian-shell logout`, removes it. It does not revoke the key: that is done in the console. Environment variables and AWS profiles are not touched.
+
+**Which credential is used**, the first there is:
+
+1. The profile of `--profile`. It leaves out the saved key; `AWS_BEARER_TOKEN_BEDROCK`, if set, still goes before any profile, as the AWS SDK does.
+2. The key saved with `/login`, also when the project names a profile or `AWS_BEARER_TOKEN_BEDROCK` is set: you gave it later and on purpose.
+3. As without `/login`: `AWS_BEARER_TOKEN_BEDROCK`, then the profile of the configuration, then the AWS credential chain (environment, profile or role).
+
+`/login` and `doctor` say which one is used and why. The region is the same whichever it is. The [models of packages](#code-that-adds-models) have their own credentials. A saved file that is broken, or that others can read, is said and left unused.
+
+**What is kept in `~/.xsidian-shell`:** `credentials.json` (the key), `settings.json` (what was chosen with [`/model`](#choosing-the-model)) and `packages/` (what you [`add`](#packages-beta)).
+
 ## The screen
 
 `xsidian-shell` with no request opens a screen in the project's folder, where you converse with an agent that remembers. You write, it works, and what it did stays above. Each message calls Bedrock and spends tokens.
@@ -84,8 +106,10 @@ To keep the cost down:
 | `/model [text]` | [Chooses the model](#choosing-the-model), from a list to search |
 | `/agents` | Shows the explorers, planners, workers and reviewers of this session, and [what each one did](#the-agents) |
 | `/jobs` | Shows the commands left running in the background, and [stops them](#background-commands) |
+| `/login [bedrock]` | [Saves an API key](#signing-in-with-an-api-key) of Amazon Bedrock, pasted where it is not shown |
+| `/logout` | Removes the saved key |
 | `/commit` | Commits what xsidian-shell changed |
-| `/doctor` | Checks Git, the configuration and the visible files; calls no model |
+| `/doctor` | Checks Git, the configuration, the visible files and which credential would be used; calls no model |
 | `/resume [feature]` | Continues a large change |
 | `/exit` | Leaves |
 
@@ -209,6 +233,8 @@ The code decides, from the text of the whole line: what follows `&&`, `;` or `|`
 | Runs | Everything else, reading Git commands included |
 
 A file of secrets can be used without being shown: `docker compose --env-file .env up` and `. ./.env` run.
+
+The file of [the saved API key](#signing-in-with-an-api-key) is one of them, also when a command does not name it. Blocked too: a pattern that reaches it (`cat ~/.xsidian-shell/*`), and reading or copying, with all that is in it, a folder that holds it: your home, one above it, or `~/.xsidian-shell` (`grep -r x ~`, `cp -r ~ elsewhere`, `tar -C ~ -cf - .xsidian-shell`, `find ~ -type f | xargs cat`). A `cd`, and the `-C` of `tar` and `git`, are followed. What leaves the key out runs, such as `--exclude-dir=.xsidian-shell` or `--include='*.ts'`, and so does listing names (`ls`, `du`, `find` alone). A `.xsidian-shell` folder of a project is another one.
 
 `.env.example`, `.env.sample` and `.env.template` are templates, so commands may show and copy them. Copying one into `.env` or `.env.local` asks first, since it can replace real values; with `cp -n` it runs. The file tools of the agents still do not read them.
 
@@ -373,7 +399,7 @@ xsidian-shell does not run the extensions of Pi (`pi.extensions`), which are wri
 
 | Field | Purpose | Default |
 |---|---|---|
-| `aws` | Region and profile | Your AWS environment |
+| `aws` | Region and profile. A [saved API key](#signing-in-with-an-api-key) is used instead of the profile | Your AWS environment |
 | `models` | Model for each step, a Bedrock ID or the [`<provider>/<model>`](#code-that-adds-models) of a package; `chat` is the agent of the screen | The one chosen with [`/model`](#choosing-the-model), or `global.amazon.ergo-1.0` |
 | `verify` | Commands that check a change. They run without asking, unless one is delicate | None: the worker proposes them on a small change, the planner on a large one |
 | `format` | A command that takes file names, run on the changed files before the checks | None: nothing is formatted |
@@ -382,7 +408,7 @@ xsidian-shell does not run the extensions of Pi (`pi.extensions`), which are wri
 | `compactAt` | Tokens at which the conversation of the screen is summarized, from 20,000. Its window, and so the room for an answer, stays as it is, and the other agents are not touched. Each later call costs less, and detail of the older messages is lost sooner | Near the end of the window |
 | `limits` | Maximum model turns per agent | `triageTurns` 4, `exploreTurns` 15, `planTurns` 8, `workTurns` 40, `verifyTurns` 12 (a review that only reads), `probeTurns` 20 (a review that runs things in its copy), `chatTurns` 100 (each message of the screen) |
 
-A terminal option wins over this file, which wins over what was chosen with `/model`, which wins over the default. In the session where you choose, `/model` wins over all. Never put credentials here.
+A terminal option wins over this file, which wins over what was chosen with `/model`, which wins over the default. In the session where you choose, `/model` wins over all. For credentials the order is [another](#signing-in-with-an-api-key): the key of `/login` wins over `aws.profile`, and `--profile` wins over the key. Never put credentials here.
 
 ## Security and privacy
 
@@ -390,6 +416,7 @@ A terminal option wins over this file, which wins over what was chosen with `/mo
 - **The agent of the screen reads any file that may not hold secrets**, ignored or outside the project included, so a private file with an ordinary name can be sent to Amazon Bedrock. `exclude` is respected.
 - A command is less strict than reading a file: `cat` of some credential files, or `env`, is not stopped, and what it prints is sent to Amazon Bedrock.
 - Files that may hold secrets (`.env*`, private keys, `.npmrc`, credential files) are never listed, searched or read, even when tracked. The rule goes by file name: it does not detect a secret written inside a source file.
+- **The key saved with `/login`** is sent by xsidian-shell only to Amazon Bedrock. It is not put in the environment, so no command, check, job or review copy gets it there. The file tools of the agents refuse its file, and the [command rules](#commands) block the plain ways to it: naming it, a pattern of it, and reading or copying a folder that holds it. **Those rules are not a sandbox: a command the agent writes on purpose can get to the file**, for instance through a variable, a script, a link, or a program or option the rules do not know, and what it prints is sent to the model. So can the code of a package. The file is in clear text on disk, as those of the AWS CLI are. Where that matters, use a short-term key, or AWS credentials that expire. `AWS_BEARER_TOKEN_BEDROCK` of your own environment does reach commands.
 - **The code the agents read is sent to Amazon Bedrock.** Do not use xsidian-shell on repositories where that is not allowed.
 - A change edits files without asking, only on a clean Git tree. It cannot write outside the project, through links, in `.git/`, or in files that are sensitive, excluded, ignored by Git or `xsidian-shell.config.json`.
 - **No command changes `xsidian-shell.config.json`.** When one that xsidian-shell runs (the agent's, a check or `format`) rewrites, removes or creates it, it is put back and said. An edit of yours made while a command runs is undone too. A program a command leaves running, such as one in the [background](#background-commands), could still change it afterwards.

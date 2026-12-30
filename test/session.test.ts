@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { createCompletion } from '../src/adapters/tui/complete.ts'
 import { WOKEN } from '../src/adapters/tui/screen.ts'
 import { completions, runSession, type Actions } from '../src/adapters/tui/session.ts'
 import { XsidianError } from '../src/core/errors.ts'
@@ -18,6 +19,8 @@ function fakeActions(overrides: Partial<Actions> = {}) {
     reset: () => void done.push('reset'),
     resume: async (feature) => void done.push(`resume ${feature ?? ''}`.trim()),
     model: async (query) => void done.push(`model ${query ?? ''}`.trim()),
+    login: async (to) => void done.push(`login ${to ?? ''}`.trim()),
+    logout: async () => void done.push('logout'),
     agents: () => void done.push('agents'),
     jobs: () => void done.push('jobs'),
     doctor: async () => void done.push('doctor'),
@@ -140,10 +143,16 @@ test('completes the commands of /help, which speaks of no extension', async () =
 
   const offered = completions()
 
-  expect(offered.map((command) => command.name)).toEqual(['help', 'new', 'compact', 'model', 'agents', 'jobs', 'commit', 'doctor', 'resume', 'exit'])
+  expect(offered.map((command) => command.name)).toEqual(['help', 'new', 'compact', 'model', 'login', 'logout', 'agents', 'jobs', 'commit', 'doctor', 'resume', 'exit'])
   for (const { name } of offered) expect(help).toContain(`\n/${name}`)
   expect(offered.find((command) => command.name === 'model')?.description).toBe('[text] chooses the model of every agent, from a list to search')
   expect(help).not.toContain('extension')
+})
+
+test('/a still completes to /agents', async () => {
+  const found = await createCompletion(completions).getSuggestions(['/a'], 0, 2, { signal: new AbortController().signal })
+
+  expect(found?.items[0]?.value).toBe('agents')
 })
 
 test('a read that a report woke starts the turn of the reports, and one that fails does not end the session', async () => {
@@ -165,4 +174,60 @@ test('a read that a report woke starts the turn of the reports, and one that fai
 
   expect([turns, done, printed]).toEqual([2, [], ['\nNo model.']])
   expect(asked).toEqual([due, due, due])
+})
+
+test('/login and /logout send nothing to a model', async () => {
+  const { done, actions } = fakeActions()
+
+  await runSession(fakeScreen('/login', '/login bedrock', '/logout'), actions)
+
+  expect(done).toEqual(['login', 'login bedrock', 'logout'])
+})
+
+test('a key written after /login is neither shown nor used', async () => {
+  const screen = fakeScreen('/login made-up-key', '/login bedrock made-up-key')
+  const { done, actions } = fakeActions()
+
+  await runSession(screen, actions)
+  const shown = screen.printed.join('\n')
+
+  expect(done).toEqual([])
+  expect(shown).toContain('> /login …')
+  expect(shown).toContain('/login takes no key')
+  expect(shown).not.toContain('made-up-key')
+})
+
+const SHAPED = 'ABSKQmVkcm9ja0FQSUtleS1tYWRlLXVw'
+
+test.each([
+  SHAPED,
+  `use ${SHAPED} to deploy`,
+  `/resume ${SHAPED}`,
+  `/model ${SHAPED}`,
+  `/login=${SHAPED}`,
+  'export AWS_BEARER_TOKEN_BEDROCK=MadeUpValue0123456789',
+])('a message that holds a key is neither shown nor used: %s', async (message) => {
+  const screen = fakeScreen(message)
+  const { done, actions } = fakeActions()
+
+  await runSession(screen, actions)
+  const shown = screen.printed.join('\n')
+
+  expect(done).toEqual([])
+  expect(shown).toContain('it was not sent, shown or kept')
+  expect(shown).toContain('/login')
+  expect(shown).not.toContain(SHAPED)
+  expect(shown).not.toContain('made-up-value')
+})
+
+test.each(['/login=made-up', '/loginmade-up', '/logout=made-up', '/logout made-up'])('%s does nothing and shows nothing of what followed', async (message) => {
+  const screen = fakeScreen(message)
+  const { done, actions } = fakeActions()
+
+  await runSession(screen, actions)
+  const shown = screen.printed.join('\n')
+
+  expect(done).toEqual([])
+  expect(shown).toContain('takes no key')
+  expect(shown).not.toContain('made-up')
 })

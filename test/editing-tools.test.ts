@@ -139,3 +139,16 @@ describe('what is not written', () => {
     expect(readFileSync(join(outside, 'a.txt'), 'utf8')).toBe('kept')
   })
 })
+
+test.each(['outside', 'by a link', 'inside, as when the project is the home'])('the saved key is neither edited nor written over: %s', async (where) => {
+  const home = tempDirectory()
+  write(home, '.xsidian-shell/credentials.json', 'made-up')
+  const { root, call } = open({ 'a.ts': 'a\n' })
+  if (where === 'by a link') symlinkSync(join(home, '.xsidian-shell/credentials.json'), join(root, 'link.txt'))
+  if (where.startsWith('inside')) write(root, '.xsidian-shell/credentials.json', 'made-up')
+  const path = where === 'outside' ? join(home, '.xsidian-shell/credentials.json') : where === 'by a link' ? 'link.txt' : '.xsidian-shell/credentials.json'
+
+  await expect(call('edit', { path, edits: [change('made-up', 'other')] })).rejects.toThrow('Cannot write')
+  await expect(call('write', { path, content: 'other' })).rejects.toThrow('Cannot write')
+  expect(readFileSync(join(home, '.xsidian-shell/credentials.json'), 'utf8')).toBe('made-up')
+})

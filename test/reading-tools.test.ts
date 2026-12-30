@@ -188,3 +188,21 @@ describe('grep', () => {
     await expect(call('grep', { pattern: '(' })).rejects.toThrow('git grep failed')
   })
 })
+
+// The key saved with /login, in a home of the test.
+test('the saved key is read by none of the tools, by any path', async () => {
+  const { root, outside, call } = open()
+  const secret = 'made-up-key-0123456789'
+  write(outside, '.xsidian-shell/credentials.json', JSON.stringify({ bedrock: { key: secret, saved: '2026-12-30' } }))
+  write(outside, '.xsidian-shell/settings.json', '{}')
+  const file = join(outside, '.xsidian-shell/credentials.json')
+  symlinkSync(file, join(root, 'src/key-link.txt'))
+
+  for (const path of [file, 'src/key-link.txt', '~/.xsidian-shell/credentials.json']) {
+    await expect(call('read', { path })).rejects.toThrow('may hold secrets')
+    await expect(call('grep', { pattern: 'made', path })).rejects.toThrow('may hold secrets')
+  }
+  expect(await call('grep', { pattern: 'made', path: join(outside, '.xsidian-shell') })).toBe('No matches found')
+  expect(await call('grep', { pattern: 'made', path: outside, context: 2 })).not.toContain(secret)
+  expect(await call('find', { pattern: '*.json', path: join(outside, '.xsidian-shell') })).not.toContain(secret)
+})

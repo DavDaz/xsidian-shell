@@ -165,7 +165,7 @@ export function createShell(
 
   /** What the policy and the person let run. Gives why not, when it may not. */
   async function refusal(command: string, remember?: string): Promise<Refused | undefined> {
-    const judged = judgeCommand(command, askDownloads ? installedIn(root, command) : undefined, ownTemporaries)
+    const judged = judgeCommand(command, askDownloads ? installedIn(root, command) : undefined, ownTemporaries, { folder: root, home: env?.HOME })
     const real = forbidden !== undefined && names(root, command, forbidden)
     const { action, reason } = real ? { action: 'block', reason: 'it names the real project: work only in this copy' } : judged
     if (action === 'block') {

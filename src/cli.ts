@@ -2,13 +2,16 @@
 import { homedir } from 'node:os'
 import { parseArgs } from 'node:util'
 import { parseCommand, type Command } from './adapters/arguments.ts'
-import { CONFIG_FILE, loadConfig, namesProvider, PHASES, resolveModel, type Config, type ModelFlags, type Phase } from './adapters/config.ts'
+import { holdsKey, KEY_NOT_TAKEN } from './adapters/bedrock-auth.ts'
+import { CONFIG_FILE, defaultConfig, loadConfig, namesProvider, PHASES, resolveModel, type Config, type ModelFlags, type Phase } from './adapters/config.ts'
+import { loadKey, type SavedKey } from './adapters/credentials.ts'
 import { GitHistory } from './adapters/git-history.ts'
 import { GitProject } from './adapters/git-project.ts'
 import { GitWorkspace } from './adapters/git-workspace.ts'
 import { loadExtensions, modelOptions, modelsOf, type Loaded } from './adapters/extensions.ts'
 import { createJobs } from './adapters/jobs.ts'
-import { chooseModel, listModels } from './adapters/models.ts'
+import { credentialInUse, login, logout, type LoginDependencies } from './adapters/login.ts'
+import { checkKey, chooseModel, listModels } from './adapters/models.ts'
 import { createOpenFiles } from './adapters/open-files.ts'
 import { installDependencies, installPackage, listPackages, removePackage, type Code } from './adapters/packages.ts'
 import { createMeter, createSpending, estimateCost } from './adapters/pricing.ts'
@@ -30,6 +33,7 @@ import { createScreen, type Screen } from './adapters/tui/screen.ts'
 import { completions, runSession } from './adapters/tui/session.ts'
 import { countRuns, formatStatus } from './adapters/tui/status.ts'
 import { createBackground } from './core/background.ts'
+import { XsidianError } from './core/errors.ts'
 import { createChat, type ChatRun } from './core/chat.ts'
 import { commitSmall } from './core/commit.ts'
 import { projectNotes } from './core/context.ts'
@@ -49,6 +53,8 @@ Usage:
   xsidian-shell add npm:<package>[@version] | ./<folder>
   xsidian-shell packages
   xsidian-shell remove <package>
+  xsidian-shell login [bedrock]
+  xsidian-shell logout [bedrock]
   xsidian-shell doctor
   xsidian-shell --version
 
@@ -60,7 +66,16 @@ large change below. It may delegate to explorers, which only read, or to one wor
 It may leave explorers in the background while you converse: each report starts a turn
 by itself, which spends tokens, once nothing is written or asked.
 Esc stops it, not them: Alt+A and s stops one, and /new or leaving stops all.
-doctor checks Git, the configuration and the visible files. It does not call a model.
+doctor checks Git, the configuration, the visible files and which credential would be
+used. It does not call a model.
+A message or an argument that holds what looks like a key of Amazon Bedrock is not
+sent, shown or kept.
+login asks for an API key of Amazon Bedrock in a field that hides it, checks it by
+listing the models, which spends no tokens, and saves it in
+~/.xsidian-shell/credentials.json, which only your user can read. No argument takes a
+key. While it is saved it is used instead of AWS_BEARER_TOKEN_BEDROCK and the profile of
+a project, though not over --profile. logout removes it. /login and /logout do the same
+on the screen.
 A request calls Bedrock: xsidian-shell sizes it, asks what only you can decide,
 explores the code when needed and answers questions. Changes need a clean Git tree:
 files are edited without asking. Commands run without asking too, but one that
@@ -101,16 +116,21 @@ first.
 It sends data to your AWS account and spends its tokens. The model of a package
 sends it wherever that package does.`
 
+const takesNoKey = (name: string) => `${name} takes no key, as it would stay in the history of your shell: run xsidian-shell ${name} alone.`
+
 const loadExclusions = async (root: string) => (await loadConfig(root)).config.exclude
 
 function openProject() {
   return GitProject.open(process.cwd(), loadExclusions)
 }
 
-async function doctor({ print }: Front): Promise<boolean> {
+/** `used`: what says which credential a call would be made with. */
+async function doctor({ print }: Front, used: () => Promise<ModelFlags>): Promise<boolean> {
   const checks = await runDoctor({
     openProject,
     findConfig: async (root) => (await loadConfig(root)).path,
+    // A broken configuration is already a failed check of its own.
+    findCredential: async (root) => credentialInUse(await used(), await loadConfig(root).then(({ config }) => config, defaultConfig)),
   })
 
   print(checks.map(({ name, ok, detail }) => `${ok ? '✓' : '✗'} ${name.padEnd(7)} ${detail}`).join('\n'))
@@ -325,6 +345,44 @@ async function packagesCommand(command: Extract<Command, { name: 'add' | 'packag
   else print(formatPackages(await listPackages(homedir())))
 }
 
+/** A file of keys that cannot be read is said, and does not keep the program from going on. */
+async function savedKey(print: Front['print']): Promise<SavedKey | undefined> {
+  try {
+    return await loadKey(homedir())
+  } catch (error) {
+    if (!(error instanceof XsidianError)) throw error
+    print(`${error.message}\nGoing on without a saved key.\n`)
+  }
+}
+
+const loginWith = (flags: ModelFlags, config: Config): LoginDependencies => ({
+  home: homedir(),
+  flags,
+  config,
+  // The local date, as year-month-day.
+  today: new Intl.DateTimeFormat('en-CA').format(new Date()),
+  check: checkKey,
+})
+
+/** `login` and `logout`. They need no project: its configuration only says the region and the profile. */
+async function account(command: Extract<Command, { name: 'login' | 'logout' }>, options: ModelFlags, front: Front): Promise<boolean> {
+  if (command.extra) throw new XsidianError(takesNoKey(command.name))
+  if (!front.interactive) {
+    const why = command.name === 'login' ? ': the key is asked for in a field that hides it. It cannot be piped in or given as an argument, which would leave it in the history of your shell' : ''
+    throw new XsidianError(`xsidian-shell ${command.name} needs a terminal${why}.`)
+  }
+
+  const root = await openProject().then(
+    (project) => project.root,
+    () => undefined,
+  )
+  const config = root === undefined ? defaultConfig() : await loadConfig(root).then(({ config }) => config, (error) => (front.print(formatError(error)), defaultConfig()))
+  const deps = loginWith({ ...options, login: await savedKey(front.print) }, config)
+  if (command.name === 'login') return login(command.to, front, deps)
+  await logout(front, deps)
+  return true
+}
+
 /** The agent that converses on the screen, with its tools. It lasts as long as the screen. */
 function openConversation(project: GitProject, config: Config, flags: ModelFlags, front: Screen, packages: Packages) {
   const { print, prompts } = front
@@ -410,6 +468,13 @@ async function changeModel(query: string | undefined, { conversation, packages: 
   if (PHASES.some((phase) => config.models[phase])) print('The configuration of this project names models: they are used again the next time you open it.')
 }
 
+/** The agents made from now on follow `flags`, and the conversation moves to it at once, keeping what was said. */
+async function changeCredential({ conversation }: Open, config: Config, flags: ModelFlags) {
+  const options = resolveModel(config, flags, 'chat')
+  // The model of a package has a key of its own.
+  if (!namesProvider(options.model)) await conversation.use(options)
+}
+
 /** A library may write to the console, which would break the screen. Gives back what puts it as it was. */
 function consoleTo(print: Front['print']): () => void {
   const real = { ...console }
@@ -486,8 +551,8 @@ async function stopBackground(background: Open['background']): Promise<void> {
   clearTimeout(timer)
 }
 
-/** Stays open for one message after another. */
-async function screen(flags: ModelFlags) {
+/** Stays open for one message after another. `warnings`: what was found before it opened. */
+async function screen(flags: ModelFlags, warnings: string[]) {
   // Before the screen opens: outside a repository, or with a broken configuration, there is nothing to do in it.
   const project = await openProject()
   const { config } = await loadConfig(project.root)
@@ -512,6 +577,7 @@ async function screen(flags: ModelFlags) {
     front.print(formatHeader(pkg.version, project.root, homedir(), PHASES.map((phase) => resolveModel(config, flags, phase).model)))
     // They are read again with each message, so one that cannot be read does not keep the screen from opening.
     front.print(await projectNotes(project).then(formatNotes, formatError))
+    warnings.forEach((text) => front.print(`\n${text.trimEnd()}`))
     said.forEach((text) => front.print(text))
     const open = openConversation(project, config, flags, front, packages)
     const { chat, conversation, jobs, background } = open
@@ -568,8 +634,14 @@ async function screen(flags: ModelFlags) {
       agents: () => front.agents(),
       jobs: () => front.jobs(),
       model: (query) => changeModel(query, open, config, flags, front),
+      login: async (to) => {
+        if (await login(to, front, loginWith(flags, config))) await changeCredential(open, config, flags)
+      },
+      logout: async () => {
+        if (await logout(front, loginWith(flags, config))) await changeCredential(open, config, flags)
+      },
       resume: (feature) => chat.large(() => front.interruptible((signal) => resume(feature, flags, front, signal, open.packages))),
-      doctor: () => doctor(front),
+      doctor: () => doctor(front, async () => flags),
     })
   } finally {
     await close()
@@ -578,34 +650,54 @@ async function screen(flags: ModelFlags) {
   }
 }
 
+function readArguments(args: string[]) {
+  if (args.some(holdsKey)) throw new XsidianError(`${KEY_NOT_TAKEN} It is still in the history of your shell: remove it there.`)
+  try {
+    return parseArgs({
+      args,
+      allowPositionals: true,
+      options: {
+        model: { type: 'string' },
+        region: { type: 'string' },
+        profile: { type: 'string' },
+        version: { type: 'boolean' },
+        help: { type: 'boolean', short: 'h' },
+      },
+    })
+  } catch (error) {
+    // Its message writes the option back, which next to login may be a key.
+    const word = args.map((arg) => /^-*(log(?:in|out))\S*$/i.exec(arg)?.[1]).find(Boolean)
+    if (word) throw new XsidianError(takesNoKey(word.toLowerCase()))
+    throw error
+  }
+}
+
 async function main() {
-  const { values, positionals } = parseArgs({
-    allowPositionals: true,
-    options: {
-      model: { type: 'string' },
-      region: { type: 'string' },
-      profile: { type: 'string' },
-      version: { type: 'boolean' },
-      help: { type: 'boolean', short: 'h' },
-    },
-  })
+  const { values, positionals } = readArguments(process.argv.slice(2))
   const command = parseCommand(positionals)
 
   if (values.version) return console.log(pkg.version)
   // Without a terminal there is no screen to open.
   if (values.help || (command.name === 'screen' && !isInteractive())) return console.log(HELP)
-  // With what was chosen with /model, which only the commands that call a model need.
-  const flags = async (): Promise<ModelFlags> => ({ ...values, saved: (await loadSettings(homedir())).model })
-  if (command.name === 'screen') return screen(await flags())
+  // With what was chosen with /model, and the key of /login, which only the commands that call a model need.
+  const flags = async (print: Front['print']): Promise<ModelFlags> => {
+    return { ...values, saved: (await loadSettings(homedir())).model, login: await savedKey(print) }
+  }
+  if (command.name === 'screen') {
+    const warnings: string[] = []
+    return screen(await flags((text) => warnings.push(text)), warnings)
+  }
   if (command.name === 'add' || command.name === 'packages' || command.name === 'remove') return packagesCommand(command, consoleFront())
   if (command.name !== 'unknown') {
     const front = consoleFront()
     const ok =
-      command.name === 'doctor'
-        ? await doctor(front)
-        : command.name === 'request'
-          ? await request(command.request, await flags(), front)
-          : !stopped(await resume(command.feature, await flags(), front))
+      command.name === 'login' || command.name === 'logout'
+        ? await account(command, values, front)
+        : command.name === 'doctor'
+          ? await doctor(front, async () => ({ ...values, login: await loadKey(homedir()) }))
+          : command.name === 'request'
+            ? await request(command.request, await flags(front.print), front)
+            : !stopped(await resume(command.feature, await flags(front.print), front))
     if (!ok) process.exitCode = 1
     return
   }

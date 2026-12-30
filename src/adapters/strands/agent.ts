@@ -6,6 +6,7 @@ import type { z } from 'zod'
 import { addTokens, type Access, type Actions, type AgentRequest, type AgentResponse, type AgentRunner, type Conversation, type RunWatch } from '../../core/agent-runner.ts'
 import { AgentError, XsidianError } from '../../core/errors.ts'
 import type { Project } from '../../core/project.ts'
+import { bedrockError, keyAuth } from '../bedrock-auth.ts'
 import { catalogModel } from '../catalog.ts'
 import { namesProvider } from '../config.ts'
 import { clean, visible } from '../report.ts'
@@ -20,6 +21,8 @@ export interface ModelOptions {
   model: string
   region?: string
   profile?: string
+  /** The key saved with /login, which Bedrock is then called with. */
+  apiKey?: string
   /** A smaller window than the model has. For a model Strands does not know, its window. */
   contextWindow?: number
   /** The tokens at which a conversation is summarized, when it is before the end of the window. */
@@ -201,7 +204,7 @@ export function logWarningsTo(write: (text: string) => void): void {
   configureLogging({ debug: () => {}, info: () => {}, warn: line, error: line })
 }
 
-export function bedrock({ model, region, profile, contextWindow }: ModelOptions): Model {
+export function bedrock({ model, region, profile, apiKey, contextWindow }: ModelOptions): Model {
   // One of a package, which is opened by what loaded it. AWS would not say why it refuses it.
   if (namesProvider(model)) throw new XsidianError(`${visible(model)} is not a model of Amazon Bedrock, and no installed package gives it: change it in --model or the configuration`)
   const listed = catalogModel(model)
@@ -212,7 +215,8 @@ export function bedrock({ model, region, profile, contextWindow }: ModelOptions)
     // Only what is written is paid.
     maxTokens: most,
     ...(region ? { region } : {}),
-    ...(profile ? { clientConfig: { profile } } : {}),
+    // The profile stays with a key, as the region may come from it.
+    ...(profile || apiKey ? { clientConfig: { ...(profile ? { profile } : {}), ...keyAuth(apiKey) } } : {}),
   })
   // Strands does not know every model, and when both know one the smaller window is the safe one.
   const windows = [created.modelInfo.limits?.contextWindow, listed?.contextWindow].filter((size) => size !== undefined)
@@ -220,7 +224,20 @@ export function bedrock({ model, region, profile, contextWindow }: ModelOptions)
   // Without a window, Strands would warn and assume one.
   created.updateConfig({ contextWindowLimit: known ? Math.min(contextWindow ?? known, known) : (contextWindow ?? DEFAULT_WINDOW) })
   if (known) fitAnswers(created, known, most)
+  explainFailures(created, apiKey)
   return created
+}
+
+/** The errors of AWS, without the key and saying what to do about the credential. */
+function explainFailures(model: BedrockModel, apiKey: string | undefined): void {
+  const stream = model.stream.bind(model)
+  model.stream = async function* (messages, options) {
+    try {
+      yield* stream(messages, options)
+    } catch (error) {
+      throw bedrockError(error, apiKey)
+    }
+  }
 }
 
 /** The region Strands uses when none is configured anywhere. */

@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-xsidian-shell is a terminal agent, compiled with Bun, that sizes a request and answers it, makes a small change or plans a large one. `README.md` says what it does today. `PLAN.md` holds the design decisions with their reasons and the results of real runs: read its relevant section before changing a behavior.
+xsidian-shell is a terminal agent, built with Bun, that answers a request, makes a small change or plans a large one. `README.md` says what it does today. `PLAN.md` holds design decisions, reasons and results of real runs: read its relevant section before changing a behavior.
 
 ## Commands
 
@@ -16,9 +16,9 @@ bun run build                              # runs check, then compiles dist/xsid
 bun run dev doctor                         # run from source; doctor calls no model
 ```
 
-- There is no linter or formatter: match the surrounding style (no semicolons, single quotes, `.ts` in import paths).
+- No linter or formatter: match the style (no semicolons, single quotes, `.ts` in import paths).
 - Tests spend no tokens. **A request or `resume` calls Amazon Bedrock and spends money**, so do not run one unless asked.
-- `bun run dev` works on this repository. To try another project, run `dist/xsidian-shell` from its folder.
+- `bun run dev` works on this repository. Elsewhere, run `dist/xsidian-shell` from that folder.
 - Routes that write need a terminal on stdin and stdout, so they cannot be tried from a non-interactive shell.
 
 ## Working rules
@@ -51,12 +51,12 @@ None justifies complexity ahead of need: the over-engineering limit above decide
 - `src/core/` holds the rules. It may import only its own files and `zod`; everything else arrives as a parameter. `test/architecture.test.ts` enforces it, and also rejects the text `process.`, `Bun.` or `console.` anywhere in core, comments included.
 - `src/adapters/` touches the outside world: Git, disk, shell, terminal, Strands.
 - `src/cli.ts` only wires the adapters into core and sets the exit code.
-- `src/adapters/tui/` is the screen `xsidian-shell` opens without a request. Its messages are one conversation (`core/chat.ts`). It asks through the same functions of `adapters/terminal.ts` as the command line: they receive a `Front` (printer, prompts and `watch`, which shows a run of an agent; `tui/steps.ts` draws it). While the screen is open nothing may write to the console.
+- `src/adapters/tui/` is the screen opened without a request. Its messages are one conversation (`core/chat.ts`). It asks through the same functions of `adapters/terminal.ts` as the command line: they receive a `Front` (printer, prompts and `watch`, which shows a run of an agent; `tui/steps.ts` draws it). While the screen is open nothing may write to the console.
 
 ### Flow
 
 - `core/flow.ts` loops: triage, then `route()` (`core/route.ts`, a pure function where the first rule that applies wins), then that step, until a route is final. Clarifying, exploring and asking happen at most once each, and triage runs again after each one.
-- `core/large.ts` plans, gets the document approved, then does one task and one commit at a time. `resume` enters here directly. When no task is left, a feature with a risk is reviewed whole (`phases/final.ts`).
+- `core/large.ts` plans, gets the document approved, then does one task and one commit at a time. `resume` enters here directly. When no task is left, a risky feature is reviewed whole (`phases/final.ts`).
 - A message of the screen does not go through the flow: `core/chat.ts` gives it to the agent that remembers, as the `author` of `work()`, and commits only on `/commit`. When that agent finds the task large and changed nothing, the person is asked and `core/large.ts` can plan it; its result is told to the agent with the next message.
 - That agent delegates (`phases/delegate.ts`): explorers at once, or one worker, whose work counts as of the message. Explorers may run in the background (`core/background.ts`): each report is handed over once, and may start a turn that is not of the person.
 - A `signal` stops everything it reaches (`core/stoppable.ts`): agents, commands and the reviewer. A large change then ends `paused`, and writes and commits nothing more.
@@ -82,7 +82,7 @@ The budgets and turn constants come from measured runs: do not adjust them by gu
 
 ### Safety boundaries
 
-The interfaces in `core/project.ts` are split by permission, and each has one adapter allowed to do that thing:
+The interfaces in `core/project.ts` are split by permission, each with one adapter allowed to do it:
 
 | Interface | Adapter | Rule |
 |---|---|---|
@@ -95,6 +95,7 @@ The interfaces in `core/project.ts` are split by permission, and each has one ad
 - The agent of the screen has its own tools (`adapters/strands/coding-tools/`) and reads through `adapters/open-files.ts`, not `Project`: any file, ignored or outside the project, but no secrets and nothing in `exclude`. It never writes there, and `bash` goes through `Shell`.
 - Only `adapters/packages.ts` downloads packages, to `~/.xsidian-shell/packages/`. It saves only the documents of their skills, unless the person accepts the code one declares in `xsidian.extensions`; no installation script runs. Their skills (`adapters/skills.ts`) are third-party text: only the agent of the screen, the planner and the worker get them, never a reviewer, and nothing in them grants a permission. With skills installed, the shell also asks before a command downloads a program and runs it.
 - Listen to the signals before a command is launched, and put the configuration back before that stops: the other order left commands running (PLAN.md, "Background commands").
+- Only `adapters/credentials.ts` touches the key of `/login`, never put in the environment, a log or a prompt.
 - Run Git only through `runGit()`: no shell, with hooks and `core.fsmonitor` disabled. The one exception is `GitProject.open`, which finds the root with `rev-parse`.
 - Text from a model or a command goes through `clean`, `cleanLines` or `visible` before it is printed. A command shown to the person uses `visible`, which escapes hidden characters instead of removing them.
 - The configuration is a strict Zod object, so an unknown field is an error. A new field goes in `adapters/config.ts` and in the table of `README.md`.
@@ -103,7 +104,7 @@ The interfaces in `core/project.ts` are split by permission, and each has one ad
 
 ## Tests
 
-Use the existing helpers instead of new mocks:
+Use these helpers, not new mocks:
 
 - `fakeRunner(...replies)`: a fake `AgentRunner` for core logic. It validates replies against the schema and records the requests.
 - `fakeProject(files, contents)`: an in-memory `Project`.

@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 import { parseCommand, parseInput } from '../src/adapters/arguments.ts'
+import { holdsKey } from '../src/adapters/bedrock-auth.ts'
 
 test.each([
   [[], { name: 'screen' }],
@@ -61,4 +62,80 @@ test.each([
 
 test.each([[['add']], [['remove']], [['add', 'npm:a', 'npm:b']], [['packages', 'demo']]])('does not take %p', (positionals) => {
   expect(parseCommand(positionals).name).toBe('unknown')
+})
+
+test.each([
+  [['login'], { name: 'login' }],
+  [['login', 'bedrock'], { name: 'login', to: 'bedrock' }],
+  [['logout'], { name: 'logout' }],
+  [['logout', 'bedrock'], { name: 'logout' }],
+  // No argument takes a key, and what was given is not kept to be echoed.
+  [['login', 'made-up-key'], { name: 'login', extra: true }],
+  [['login', 'bedrock', 'made-up-key'], { name: 'login', extra: true }],
+  [['login=made-up'], { name: 'login', extra: true }],
+  [['loginmade-up'], { name: 'login', extra: true }],
+  [['LOGIN', 'made-up'], { name: 'login', extra: true }],
+  [['login made-up', 'more'], { name: 'login', extra: true }],
+  [['logout=made-up'], { name: 'logout', extra: true }],
+  [['logout', 'made-up'], { name: 'logout', extra: true }],
+  // A request in quotes may start with the word.
+  [['login is broken on mobile'], { name: 'request', request: 'login is broken on mobile' }],
+  [['logout does not clear the session'], { name: 'request', request: 'logout does not clear the session' }],
+])('reads the command %p', (positionals, command) => {
+  expect(parseCommand(positionals)).toEqual(command as never)
+})
+
+test.each([
+  ['/login', { name: 'login' }],
+  ['/login bedrock', { name: 'login', to: 'bedrock' }],
+  ['  /LOGIN Bedrock ', { name: 'login', to: 'bedrock' }],
+  ['/logout', { name: 'logout' }],
+  ['/logout bedrock', { name: 'logout' }],
+  ['/login made-up-key', { name: 'login', extra: true }],
+  ['/login bedrock made-up-key', { name: 'login', extra: true }],
+  ['/login\nmade-up-key', { name: 'login', extra: true }],
+  ['/logout everything', { name: 'logout', extra: true }],
+  ['/login=made-up', { name: 'login', extra: true }],
+  ['/login:made-up', { name: 'login', extra: true }],
+  ['/loginmade-up', { name: 'login', extra: true }],
+  ['/LOGIN=made-up', { name: 'login', extra: true }],
+  ['/login/made-up', { name: 'login', extra: true }],
+  ['/logout=made-up', { name: 'logout', extra: true }],
+  ['/logout made-up', { name: 'logout', extra: true }],
+  ['/logoutmade-up', { name: 'logout', extra: true }],
+])('reads the message %p', (text, input) => {
+  expect(parseInput(text)).toEqual(input as never)
+})
+
+// Made up, in the shapes of the keys of Amazon Bedrock.
+const LONG = 'ABSKQmVkcm9ja0FQSUtleS1tYWRlLXVw'
+const SHORT = 'bedrock-api-key-YmVkcm9jay5hbWF6b25hd3MuY29tLz9BY3Rpb24='
+
+test.each([
+  LONG,
+  SHORT,
+  `use ${LONG} for this`,
+  `/model ${SHORT}`,
+  `/login=${LONG}`,
+  'AWS_BEARER_TOKEN_BEDROCK=MadeUpValue0123456789',
+  'export AWS_BEARER_TOKEN_BEDROCK="MadeUpValue0123456789"',
+  "AWS_BEARER_TOKEN_BEDROCK = 'MadeUpValue0123456789'",
+])('%p holds a key', (text) => {
+  expect(holdsKey(text)).toBe(true)
+})
+
+test.each([
+  'what is ABSK?',
+  'ABSKshort',
+  'rename the branch bedrock-api-key-rotation-and-expiry-handling',
+  'bedrock-api-key-<key>',
+  'AWS_BEARER_TOKEN_BEDROCK wins over the profile of the configuration',
+  'set AWS_BEARER_TOKEN_BEDROCK=<your-bedrock-api-key-goes-here>',
+  'set AWS_BEARER_TOKEN_BEDROCK=$KEY',
+  'set AWS_BEARER_TOKEN_BEDROCK=your-bedrock-api-key-here',
+  'const key = AWS_BEARER_TOKEN_BEDROCK=process.env.BEDROCK_KEY',
+  'AWS_BEARER_TOKEN_BEDROCK="${BEDROCK_KEY_OF_THE_TEAM_VAULT}"',
+  'AWS_BEARER_TOKEN_BEDROCK=short',
+])('%p holds no key', (text) => {
+  expect(holdsKey(text)).toBe(false)
 })

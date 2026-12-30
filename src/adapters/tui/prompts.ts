@@ -1,10 +1,12 @@
 // The questions of a run, asked on the screen. They take and give what clack's do, so `terminal.ts` works with either.
-import { CANCEL_SYMBOL, isCancel, type confirm, type multiselect, type select, type text } from '@clack/prompts'
+import { CANCEL_SYMBOL, isCancel, type confirm, type multiselect, type password, type select, type text } from '@clack/prompts'
 import { Editor, Text, type Component, type EditorTheme, type TUI } from '@earendil-works/pi-tui'
+import { holdsKey } from '../bedrock-auth.ts'
 import { cleanLines } from '../report.ts'
 import type { Front } from '../terminal.ts'
 import { createChoice, createChoices } from './choice.ts'
 import { createSearch } from './search.ts'
+import { createSecret } from './secret.ts'
 
 /** Those of a run, and the ones only the screen asks: several options, and one of a list to search. */
 export type ScreenPrompts = Front['prompts'] & { multiselect: typeof multiselect; pick: typeof pick }
@@ -72,11 +74,17 @@ export function createPrompts(tui: TUI, theme: EditorTheme, hold: Hold): ScreenP
       editor.onSubmit = (value) => {
         const wrong = typeof validate === 'function' ? validate(value) : undefined
         if (!wrong) return answer(value, value)
-        // Submitting empties the editor, and what was typed should not be lost.
-        editor.setText(value)
+        // Submitting empties the editor, and what was typed should not be lost, unless it is a key, which is not left in sight.
+        editor.setText(holdsKey(value) ? '' : value)
         problem.setText(cleanLines(String(wrong instanceof Error ? wrong.message : wrong)))
       }
       return { parts: [editor, problem], focus: editor }
+    })
+
+  const secret = ({ message }: Parameters<typeof password>[0]) =>
+    hold<string>(message, (answer) => {
+      const field = createSecret((value) => answer(value, '(hidden)'))
+      return { parts: [field, new Text('Enter sends, Esc cancels', 0, 0)], focus: field }
     })
 
   const search: ScreenPrompts['pick'] = ({ message, options, initialValue, query = '' }) =>
@@ -86,5 +94,5 @@ export function createPrompts(tui: TUI, theme: EditorTheme, hold: Hold): ScreenP
       return { parts: [found], focus: found }
     })
 
-  return { select: selectOne, multiselect: selectSeveral, confirm: yesOrNo, text: write, pick: search, isCancel } as ScreenPrompts
+  return { select: selectOne, multiselect: selectSeveral, confirm: yesOrNo, text: write, password: secret, pick: search, isCancel } as ScreenPrompts
 }

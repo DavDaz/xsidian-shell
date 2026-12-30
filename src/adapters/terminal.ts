@@ -7,6 +7,7 @@ import type { BlockedChoice, Decision, LargeDependencies, Next } from '../core/l
 import type { Question } from '../core/schemas.ts'
 import type { Phase } from './config.ts'
 import type { Answer, Ask } from './strands/coding-tools/ask.ts'
+import { holdsKey, KEY_NOT_TAKEN } from './bedrock-auth.ts'
 import { blockers, clean, cleanLines, formatCall, outputTail, visible } from './report.ts'
 import { outsidePaths, type Approval } from './shell.ts'
 
@@ -18,13 +19,21 @@ export type ReviewPrompts = Pick<typeof clack, 'select' | 'text' | 'isCancel'>
 /** Where a run is shown and where the person answers. */
 export interface Front {
   print(text: string): void
-  prompts: Pick<typeof clack, 'select' | 'text' | 'confirm' | 'isCancel'>
+  prompts: Pick<typeof clack, 'select' | 'text' | 'password' | 'confirm' | 'isCancel'>
   /** Whether the person can be asked. */
   interactive: boolean
   /** Whether what each agent spent is shown with what it did, so no line of its own says it. */
   windowed?: boolean
   /** Shows what one run of an agent does, as it does it. `about`: what it works on. */
   watch(phase: Phase, model: string, about?: string): RunWatch
+}
+
+/** The ordinary text field shows what is in it, so it does not take a key. */
+function textField(prompts: Pick<typeof clack, 'text'>, { validate, ...question }: Parameters<typeof clack.text>[0]) {
+  return prompts.text({
+    ...question,
+    validate: (value) => (holdsKey(value ?? '') ? KEY_NOT_TAKEN : typeof validate === 'function' ? validate(value) : undefined),
+  })
 }
 
 /** On the plain terminal a run shows the tools it uses: all of them for who writes or reviews, its skills for the planner. */
@@ -65,7 +74,7 @@ export function createAsk(
             })),
             initialValue: options[(recommended ?? 1) - 1],
           })
-        : await prompts.text({ message, validate: (value) => (value?.trim() ? undefined : 'Write an answer') })
+        : await textField(prompts, { message, validate: (value) => (value?.trim() ? undefined : 'Write an answer') })
 
     return prompts.isCancel(answer) ? undefined : String(answer).trim()
   }
@@ -82,7 +91,7 @@ const TYPED = -1
  */
 export function createQuestions(prompts: QuestionPrompts, answered: (question: string, answer: string) => void): Ask {
   const write = async (message: string): Promise<string | undefined> => {
-    const typed = await prompts.text({ message, validate: (value) => (value?.trim() ? undefined : 'Write an answer') })
+    const typed = await textField(prompts, { message, validate: (value) => (value?.trim() ? undefined : 'Write an answer') })
     return prompts.isCancel(typed) ? undefined : String(typed).trim()
   }
 
@@ -159,7 +168,7 @@ export function createConfirm(
 
 /** What should change, in the words of the person. Undefined when they cancel. */
 async function askChange(prompts: Pick<ReviewPrompts, 'text' | 'isCancel'>): Promise<string | undefined> {
-  const comment = await prompts.text({ message: 'What should change?', validate: (value) => (value?.trim() ? undefined : 'Write what to change') })
+  const comment = await textField(prompts, { message: 'What should change?', validate: (value) => (value?.trim() ? undefined : 'Write what to change') })
   return prompts.isCancel(comment) ? undefined : String(comment).trim()
 }
 
@@ -311,7 +320,7 @@ export function createNewCommand(
 
     const how = unstartable ? 'Could not start' : 'Already fails, before any change'
     print(`\n${how}: ${clean(command)}\n${outputTail(output)}`)
-    const answer = await prompts.text({ message: 'Command to run instead? The same one runs it again; leave it empty to keep it.' })
+    const answer = await textField(prompts, { message: 'Command to run instead? The same one runs it again; leave it empty to keep it.' })
     return prompts.isCancel(answer) ? undefined : String(answer ?? '').trim() || undefined
   }
 }
@@ -352,7 +361,7 @@ export function createOffer(
     if (prompts.isCancel(choice)) return { kind: 'leave' }
     if (choice !== 'message') return { kind: choice }
 
-    const typed = await prompts.text({
+    const typed = await textField(prompts, {
       message: 'Commit message',
       initialValue: message,
       validate: (value) => (value?.trim() ? undefined : 'Write a message'),

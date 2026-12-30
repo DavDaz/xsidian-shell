@@ -1175,6 +1175,20 @@ David asked to delegate in the background as Gentle Shell does. Waiting for expl
 - Trial with Bedrock (2026-12-30, Ergo, about 0.08 USD, a copy of this repository): asked for an explorer in the background and a short answer, it gave the answer in 8 s. The explorer ended at 41 s with a draft in the editor: nothing started and the draft stayed. Once deleted, the turn started by itself and told what the report said.
 - An independent check ran 600 random sequences of ends, keys, questions, views and `/new` (1,484 reports): none was lost or given twice, and no turn started over something of the person.
 
+### Logging in with an API key (2026-12-30)
+
+David asked for `/login` for Amazon Bedrock, with an API key, as gentle-shell has, keeping the AWS credentials as they work; Anthropic comes next, only with its package, so what can be logged in to is a list of one. Until now a key meant `AWS_BEARER_TOKEN_BEDROCK` in the environment, which every command inherits.
+
+- **Approved by David.** The key is pasted hidden and checked before it is saved, in `~/.xsidian-shell/credentials.json`, which only the user reads. Commands do not get it and the agent is blocked from reading the file, by rules that are not a sandbox: a command written on purpose can get to it. It is used only after `/login`, `/logout` goes back, and `--profile` wins over it.
+- **The order:** `--profile`, the saved key, then what there was (`AWS_BEARER_TOKEN_BEDROCK`, `aws.profile`, the AWS chain). The key wins over `aws.profile` because the person gave it later and on purpose. `resolveModel` carries it, so every agent, the commands of the line and the list of `/model` follow it. A profile is still given to the clients, for its region.
+- **The clients take `token` and `authSchemePreference: ['httpBearerAuth']`** (`adapters/bedrock-auth.ts`): nothing is signed, no credential is looked for and it wins over the variable of the environment, as tests against a server of their own check. The `apiKey` option of Strands is not used: it signs first, so it needs AWS credentials.
+- **Checked with `ListFoundationModels`,** which spends no tokens. Refused is a 401, or a 403 that names the key, the bearer token or the authentication, judged without the key or the mark left in its place, which a server may write back. Confirmed with Amazon Bedrock and made-up keys on 2026-12-30, all 403 `AccessDeniedException`: `Invalid API Key format: Must start with pre-defined prefix`, `Authentication failed: Please make sure your API Key is valid.` and `Bearer Token has expired`. A 403 `is not authorized to perform` is about what the key may do, and it, any other error and no network make it unchecked: saved only on yes, default no.
+- **In the file** (`adapters/credentials.ts`, the only one that touches it): strict, apart from `settings.json`, which `/model` rewrites whole. Written to a temporary file and renamed, 0600, in a folder made 0700. A link is not followed. A key with anything but visible ASCII is not taken, as the error of an HTTP header writes its whole value. Every error of AWS has the key taken out, as a proxy could echo it. A file that cannot be used is said and left out.
+- **The policy also blocks** what takes the file without naming it (`adapters/key-reach.ts`): a pattern that reaches it, and reading or copying recursively from the home, above it or from `~/.xsidian-shell`, following `cd` and the `-C` of `tar` and `git`. Filters that leave the key out are honored, so ordinary searches go on. The name alone was already blocked, and already refused by the other tools.
+- **An independent check of the same day** got a key typed outside the hidden field (`/login=KEY`) to the model, printed it with `grep -r x ~`, and found a temporary file left by a killed save. So: a text with the shape of a key (`ABSK…`, `bedrock-api-key-…`, `AWS_BEARER_TOKEN_BEDROCK=…`, 20 characters or more) is not taken from a message, an answer or an argument; `/login…` and `/logout…` are the command whatever follows; leftovers are removed on the next save and `/logout`; and a `~/.xsidian-shell` others can write to loses that permission. Taken away and not refused, as a umask of 002 makes such folders.
+- **A run that fails** says when the saved key was refused. An expired `aws login` is told apart by the name and the exact words of the AWS provider, and says that `aws login` or `/login` mend it.
+- **Known limits.** The key is on disk in clear, as Pi and the AWS CLI keep theirs. The policy reads text and is not a sandbox: **a command the agent writes on purpose can get to the file**, with a variable, a script, a link, a `find` or a list piped in a way the rules do not follow, or a program or option they do not know, and so can the code of a package. A key of another shape is only caught after `/login` or `/logout`. `--profile` does not win over `AWS_BEARER_TOKEN_BEDROCK`, as before `/login`: the SDK takes the variable first. A refusal worded otherwise than those above is shown as AWS wrote it, and the check calls it unchecked. The program was tried only with a server of the tests.
+
 ## Resume a document in gentle-shell
 
 `gentle-shell` runs apart from Pi, in `~/.gentle-shell`, and uses the AWS credentials of the terminal.
@@ -1195,7 +1209,7 @@ Saving a conversation, parallel writers, an HTML canvas for screens, a terminal 
 ## Technical decisions
 
 - **Base:** strict TypeScript and Bun 1.4.5 or later. `@strands-agents/sdk` 1.29.0 pinned, **without the harness**: most of what it adds would have to be turned off, and its dependencies complicate the executable.
-- **Provider:** AWS Bedrock with `BedrockModel` and an AWS profile. Default model: `global.amazon.ergo-1.0`. Others come only from [packages](#packages-with-code-2026-12-29-branch-featpackage-extensions) the person adds.
+- **Provider:** AWS Bedrock with `BedrockModel` and an AWS profile, or since 2026-12-30 an API key saved with `/login`. Default model: `global.amazon.ergo-1.0`. Others come only from [packages](#packages-with-code-2026-12-29-branch-featpackage-extensions) the person adds.
 - **Validation:** Zod 4.
 - **Terminal:** simple questions with `@clack/prompts` on the command line; `@earendil-works/pi-tui` 1.12.0 for the screen.
 - **Tests:** `bun test`, with fake runners and a scripted Strands model. Tests spend no tokens.
@@ -1236,6 +1250,10 @@ src/
     probe.ts          what a reviewer is given to work on that copy
     config.ts         reads and validates xsidian-shell.config.json
     settings.ts       what was chosen with /model, in the home folder
+    credentials.ts    the only module that reads or writes the key of /login
+    bedrock-auth.ts   gives the key to the Bedrock clients, words their errors and knows the shape of a key
+    key-reach.ts      which commands take the saved key without naming it
+    login.ts          /login and /logout, and which credential is used
     models.ts         lists the Bedrock models of the account
     catalog.ts        limits and prices of the Bedrock models
     bedrock-models.json  their list, a copy of pi-ai's
@@ -1247,7 +1265,7 @@ src/
     pricing.ts        estimates the cost of a run
     task-store.ts     writes .xsidian-shell/
     terminal.ts       questions and approvals
-    tui/              the screen: screen.ts, prompts.ts, choice.ts, search.ts, session.ts, status.ts, card.ts, agents.ts, jobs.ts
+    tui/              the screen: screen.ts, prompts.ts, choice.ts, search.ts, session.ts, status.ts, card.ts, agents.ts, jobs.ts, secret.ts
 test/
 ```
 
@@ -1309,7 +1327,7 @@ odd/tasks/<feature>.md       large work only, committed
 ```
 
 - Detect the stack and commands of each project and confirm them with the person.
-- Credentials come from environment variables or the AWS profile. Never from the configuration or the package.
+- Credentials come from environment variables or the AWS profile, and since 2026-12-30 also from [a key saved with `/login`](#logging-in-with-an-api-key-2026-12-30). Never from the configuration or the package.
 
 ## Safety
 
@@ -1336,7 +1354,7 @@ odd/tasks/<feature>.md       large work only, committed
 - Some models report cached tokens outside `inputTokens`, so input is the total minus the output.
 - Ergo caches on its own and rejects explicit cache points (`cachePoint`), so xsidian-shell sets no `cacheConfig` (tried 2026-12-23). The `cached` count of a run is that automatic cache.
 - A correct structured response may end with `stopReason: 'toolUse'`. Check `structuredOutput`, not `endTurn`.
-- If `AWS_BEARER_TOKEN_BEDROCK` is set, the SDK uses it instead of the AWS profile.
+- If `AWS_BEARER_TOKEN_BEDROCK` is set, the SDK uses it instead of the AWS profile. A `token` given to the client, with `authSchemePreference: ['httpBearerAuth']`, wins over the variable (2026-12-30).
 - The Bedrock client uses HTTP/2.
 - Build with `--no-compile-autoload-dotenv` and `--no-compile-autoload-bunfig`, so files of the project where xsidian-shell runs are not loaded.
 - Run Git with `execFile` and separate arguments, never a shell string. Disable `core.fsmonitor`, a repository setting that runs commands.

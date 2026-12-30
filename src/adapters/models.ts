@@ -1,6 +1,7 @@
 // The models there are to choose from on the screen, and the choosing.
 import { BedrockClient, GetFoundationModelAvailabilityCommand, ListFoundationModelsCommand, paginateListInferenceProfiles } from '@aws-sdk/client-bedrock'
 import { XsidianError } from '../core/errors.ts'
+import { bedrockError, keyAuth, refusesKey, withoutKey } from './bedrock-auth.ts'
 import { namesProvider } from './config.ts'
 import { catalogModel, type ModelEntry } from './catalog.ts'
 import { clean } from './report.ts'
@@ -17,9 +18,33 @@ export type Offered = (options: ModelOptions) => Promise<Offer[]>
 /** How many models are asked about at once. */
 const AT_ONCE = 10
 
+async function controlPlane(options: ModelOptions): Promise<BedrockClient> {
+  return new BedrockClient({ region: await bedrockRegion(options), ...(options.profile ? { profile: options.profile } : {}), ...keyAuth(options.apiKey) })
+}
+
+/** What AWS said of a key: refused, or nothing that tells whether it is good. */
+export type KeyCheck = { kind: 'accepted' } | { kind: 'refused' | 'unchecked'; reason: string }
+
+const CHECK_MS = 15_000
+
+/** By listing the models, which spends no tokens. */
+export async function checkKey(options: ModelOptions & { apiKey: string }): Promise<KeyCheck> {
+  const client = await controlPlane(options)
+  try {
+    await client.send(new ListFoundationModelsCommand({}), { abortSignal: AbortSignal.timeout(CHECK_MS) })
+    return { kind: 'accepted' }
+  } catch (thrown) {
+    const error = thrown as Error
+    const reason = clean(withoutKey(`${error.name}: ${error.message}`, options.apiKey))
+    return { kind: refusesKey(error, options.apiKey) ? 'refused' : 'unchecked', reason }
+  } finally {
+    client.destroy()
+  }
+}
+
 /** The inference profiles of the region, and the models that are called without one. */
 export const offeredByAws: Offered = async (options) => {
-  const client = new BedrockClient({ region: await bedrockRegion(options), ...(options.profile ? { profile: options.profile } : {}) })
+  const client = await controlPlane(options)
   /** The id to call, and the model behind it: several profiles share one. */
   const found: { id: string; model: string }[] = []
   for await (const page of paginateListInferenceProfiles({ client }, {})) {
@@ -48,7 +73,8 @@ export const offeredByAws: Offered = async (options) => {
 
 /** What the account offers and the catalog knows, which is what can use tools, by name. */
 export async function listBedrockModels(options: ModelOptions, offered: Offered = offeredByAws): Promise<ModelEntry[]> {
-  const offers = await offered(options).catch((error: Error) => {
+  const offers = await offered(options).catch((thrown: unknown) => {
+    const error = bedrockError(thrown, options.apiKey) as Error
     throw new XsidianError(`AWS did not list the models: ${clean(`${error.name}: ${error.message}`)}`)
   })
   const enabled = new Map(offers.map((offer) => [offer.id, offer.enabled]))

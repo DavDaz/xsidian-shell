@@ -556,3 +556,27 @@ test.each([
 
   expect(printed).toEqual([...lines])
 })
+
+// The ordinary text field shows what is in it, so no question takes a key there.
+test.each<[string, (prompts: any) => Promise<unknown>]>([
+  ['a question of a run', (prompts) => createAsk(true, prompts)({ question: 'q', options: [] })],
+  ['a question of the agent', (prompts) => createQuestions(prompts, () => {})([{ question: 'q', header: 'h', options: [] }])],
+  ['what should change', (prompts) => createNext(true, prompts)('budgets', undefined)],
+  ['the command to run instead', (prompts) => createNewCommand(true, prompts, () => {})({ command: 'make', output: '' })],
+  ['the commit message', (prompts) => createOffer(true, prompts)({ message: 'fix: it', current: 'feat/x', initial: 'leave' })],
+])('%s does not take a key', async (_, ask) => {
+  let validate: ((value: string) => string | Error | undefined) | undefined
+  const prompts = {
+    select: async ({ options }: { options: { value: unknown }[] }) => options.find((option) => ['change', 'message', -1].includes(option.value as never))?.value,
+    text: async (question: { validate: typeof validate }) => {
+      validate = question.validate
+      return 'typed'
+    },
+    isCancel: () => false,
+  }
+
+  await ask(prompts)
+
+  expect(validate?.('ABSKQmVkcm9ja0FQSUtleS1tYWRlLXVw')).toContain('/login')
+  expect(validate?.('an ordinary answer')).toBeUndefined()
+})

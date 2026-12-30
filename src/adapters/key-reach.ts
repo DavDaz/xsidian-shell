@@ -1,0 +1,185 @@
+// Which commands would take the file of the key saved with /login without naming it: by a pattern, or by reading or
+// copying a folder that holds it. As the rest of the policy it reads text, and is not a sandbox.
+import { homedir } from 'node:os'
+import { posix } from 'node:path'
+import { KEY_FILE } from './credentials.ts'
+import { DATA_FOLDER } from './task-store.ts'
+
+export interface Place {
+  /** The folder the command is in, as `cd` leaves it. */
+  folder: string
+  /** What `~` stands for there. */
+  home: string
+}
+
+/** The file, and what a save that was killed may leave of it. */
+const KEY_NAMES = [KEY_FILE, 'credentials-00000000-0000-0000-0000-000000000000.key']
+
+/** A path as the command means it. */
+export function resolvePath(path: string, { folder, home }: Place): string {
+  const expanded = path.replace(/^(~|\$HOME|\$\{HOME\})(?=\/|$)/, () => home).replace(/^(\$PWD|\$\{PWD\})(?=\/|$)/, () => folder)
+  return posix.resolve(folder, expanded)
+}
+
+const glob = (pattern: string, name: string) => pattern === name || (!pattern.startsWith('!') && new Bun.Glob(pattern).match(name))
+
+/** As a shell takes one part of a path: a pattern finds a name with a dot only when it does not start with a wildcard. */
+const matches = (part: string, name: string) => part === name || (/[*?[{]/.test(part) && !(name.startsWith('.') && /^[*?[]/.test(part)) && glob(part, name))
+
+const parts = (path: string) => path.split('/').filter(Boolean)
+const keyFolder = () => parts(posix.join(homedir(), DATA_FOLDER))
+
+/** Whether it names the file itself, by a pattern too. */
+export function namesKey(path: string, place: Place): boolean {
+  const named = parts(resolvePath(path, place))
+  const folder = keyFolder()
+  return named.length === folder.length + 1 && folder.every((name, at) => matches(named[at]!, name)) && KEY_NAMES.some((name) => matches(named.at(-1)!, name))
+}
+
+/** The first of these paths that is a folder with the file at most `depth` levels under it, in full. */
+function holder(paths: string[], place: Place, depth = Infinity): string | undefined {
+  const folder = keyFolder()
+  return paths
+    .map((path) => resolvePath(path, place))
+    .find((full) => {
+      const named = parts(full)
+      return named.length <= folder.length && folder.length - named.length < depth && named.every((part, at) => matches(part, folder[at]!))
+    })
+}
+
+/** A single dash followed by one of these letters, alone or with others. */
+const short = (args: string[], letters: string) => args.some((arg) => new RegExp(`^-[^-]*[${letters}]`).test(arg))
+const long = (args: string[], ...names: string[]) => args.some((arg) => names.includes(arg))
+
+/** The values of an option, written `--name=value`, `--name value` or `-n value`. */
+const values = (args: string[], ...names: string[]) =>
+  args.flatMap((arg, at) => {
+    if (names.includes(arg)) return [args[at + 1] ?? '']
+    return names.filter((name) => name.startsWith('--') && arg.startsWith(`${name}=`)).map((name) => arg.slice(name.length + 1))
+  })
+
+/** The words that are not options, nor the values of those in `valued`. */
+function operands(args: string[], valued: string[] = []): string[] {
+  const found: string[] = []
+  for (let at = 0; at < args.length; at++) {
+    const arg = args[at]!
+    if (arg === '--') return [...found, ...args.slice(at + 1)]
+    if (!arg.startsWith('-') || arg === '-') found.push(arg)
+    else if (valued.includes(arg)) at++
+  }
+  return found
+}
+
+/** Whether what is left out, or what alone is taken, keeps the file out. */
+function filtered({ excluded = [] as string[], excludedFolders = [] as string[], included = [] as string[] }): boolean {
+  const covers = (patterns: string[], name: string) => patterns.some((pattern) => glob(pattern, name))
+  if (covers(excludedFolders, DATA_FOLDER) || KEY_NAMES.every((name) => covers(excluded, name))) return true
+  return included.length > 0 && !KEY_NAMES.some((name) => covers(included, name))
+}
+
+const SEARCH_VALUED = ['-e', '-f', '-m', '-A', '-B', '-C', '-d', '-D', '--regexp', '--file']
+
+/** The paths of a search: all its operands, or all but the first, which is what it looks for. */
+function searched(args: string[], valued = SEARCH_VALUED): string[] {
+  const given = operands(args, valued)
+  return args.some((arg) => /^-[^-]*[ef]|^--(regexp|file)\b/.test(arg)) ? given : given.slice(1)
+}
+
+function grep(args: string[], place: Place): string | undefined {
+  const recurses = short(args, 'rR') || long(args, '--recursive', '--dereference-recursive') || values(args, '-d', '--directories').includes('recurse')
+  const left = { excluded: values(args, '--exclude'), excludedFolders: values(args, '--exclude-dir'), included: values(args, '--include') }
+  if (!recurses || filtered(left)) return undefined
+
+  const paths = searched(args)
+  return holder(paths.length > 0 ? paths : ['.'], place)
+}
+
+/** `rg` and `ag`, which go into folders by themselves, and into hidden ones only when told. */
+function fastSearch(name: string, args: string[], place: Place, piped: boolean): string | undefined {
+  if (long(args, '--files')) return undefined
+  const globs = values(args, '-g', '--glob')
+  const left = { excluded: globs.filter((one) => one.startsWith('!')).map((one) => one.slice(1)), included: globs.filter((one) => !one.startsWith('!')) }
+  if (name === 'rg' && filtered(left)) return undefined
+
+  const paths = searched(args, [...SEARCH_VALUED, '-g', '-t', '-T', '-M', '--glob', '--type', '--max-depth'])
+  // With nothing named, a piped one reads what it is sent.
+  if (paths.length === 0 && piped) return undefined
+  const unrestricted = args.filter((arg) => /^-[^-]*u/.test(arg)).join('').split('u').length - 1
+  const hidden = long(args, '--hidden', '-.') || unrestricted >= (name === 'rg' ? 2 : 1)
+  // A hidden folder that is named is searched without being told.
+  return holder(paths.length > 0 ? paths : ['.'], place, hidden ? Infinity : 1)
+}
+
+function gitGrep(args: string[], place: Place): string | undefined {
+  const at = args.indexOf('grep')
+  if (at < 0 || !args.includes('--no-index')) return undefined
+  const there = values(args.slice(0, at), '-C').reduce((from, to) => ({ ...from, folder: resolvePath(to, from) }), place)
+  const paths = searched(args.slice(at + 1))
+  return holder(paths.length > 0 ? paths : ['.'], there)
+}
+
+/** `tar` when it packs, which follows `-C` for what comes after it. */
+function tar(args: string[], place: Place): string | undefined {
+  const bundle = args[0]?.startsWith('-') === false ? args[0] : undefined
+  const packs = /[cru]/.test(bundle ?? '') || short(args, 'cru') || long(args, '--create', '--append', '--update')
+  if (!packs || filtered({ excluded: values(args, '--exclude'), excludedFolders: values(args, '--exclude') })) return undefined
+
+  let here = place
+  // The name of the archive, which the letters without a dash ask for first.
+  let archive = bundle?.includes('f') ? 1 : 0
+  for (let at = bundle ? 1 : 0; at < args.length; at++) {
+    const arg = args[at]!
+    const folder = arg.startsWith('--directory=') ? arg.slice('--directory='.length) : arg === '-C' || arg === '--directory' ? (args[++at] ?? '') : undefined
+    if (folder !== undefined) here = { ...here, folder: resolvePath(folder, here) }
+    else if (long([arg], '--file', '--exclude', '--exclude-from', '--files-from', '-T', '-X') || /^-[^-]*f$/.test(arg)) at++
+    else if (arg.startsWith('-')) continue
+    else if (archive > 0) archive--
+    else {
+      const taken = holder([arg], here)
+      if (taken) return taken
+    }
+  }
+}
+
+const allButLast = (paths: string[]) => paths.slice(0, -1)
+
+/** The folder that holds the file, when this command would read or copy it along with what it names. */
+export function takesKey(name: string, args: string[], place: Place, piped: boolean): string | undefined {
+  const exclusions = { excluded: values(args, '--exclude') }
+
+  if (name === 'grep' || name === 'egrep' || name === 'fgrep') return grep(args, place)
+  if (name === 'rg' || name === 'ag') return fastSearch(name, args, place, piped)
+  if (name === 'git') return gitGrep(args, place)
+  if (name === 'tar') return tar(args, place)
+
+  if (name === 'cp' && (short(args, 'rRa') || long(args, '--recursive', '--archive'))) {
+    const given = operands(args, ['-t', '-S', '--target-directory', '--suffix'])
+    return holder(values(args, '-t', '--target-directory').length > 0 ? given : allButLast(given), place)
+  }
+  if (name === 'rsync' && (short(args, 'ra') || long(args, '--recursive', '--archive'))) {
+    return filtered(exclusions) ? undefined : holder(allButLast(operands(args, ['-e', '--rsh', '-f', '--filter', '-B', '-T', '--exclude'])), place)
+  }
+  if (name === 'scp' && short(args, 'r')) return holder(allButLast(operands(args, ['-P', '-i', '-o', '-F', '-l', '-S', '-c', '-J'])), place)
+  if (name === 'zip' && (short(args, 'r') || long(args, '--recurse-paths'))) return holder(operands(args).slice(1), place)
+  if ((name === '7z' || name === '7za') && (args[0] === 'a' || args[0] === 'u')) return holder(operands(args).slice(2), place)
+  if (name === 'diff' && (short(args, 'r') || long(args, '--recursive'))) return holder(operands(args), place)
+  if (name === 'aws' && args.includes('s3')) {
+    const at = args.findIndex((arg) => arg === 'sync' || ((arg === 'cp' || arg === 'mv') && args.includes('--recursive')))
+    return at < 0 ? undefined : holder(allButLast(operands(args.slice(at + 1))), place)
+  }
+}
+
+/** The folder that holds the file, when what `find` gives includes it. */
+export function findsKey(args: string[], place: Place): string | undefined {
+  const rest = args.slice(args.findIndex((arg) => !/^-[HLP]$/.test(arg)))
+  const end = rest.findIndex((arg) => /^[-(!]/.test(arg))
+  const roots = end < 0 ? rest : rest.slice(0, end)
+
+  // With `!` or `-o` a name that does not match says nothing of what is left out.
+  const mixed = long(args, '!', '-not', '-o', '-or')
+  const names = values(args, '-name', '-iname')
+  if (!mixed && (filtered({ included: names }) || values(args, '-type').includes('d'))) return undefined
+
+  const [depth] = values(args, '-maxdepth')
+  return holder(roots.length > 0 ? roots : ['.'], place, depth === undefined ? Infinity : Number(depth))
+}

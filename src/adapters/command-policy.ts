@@ -1,6 +1,8 @@
 // Which commands run without asking, which ask and which never run, after gentle-shell's guards.
 // It reads the command as text: it is not a sandbox, and a script or a variable gets past it.
+import { homedir } from 'node:os'
 import { isSensitive } from './git-project.ts'
+import { findsKey, namesKey, resolvePath, takesKey, type Place } from './key-reach.ts'
 
 export interface CommandVerdict {
   action: 'run' | 'ask' | 'block'
@@ -22,6 +24,8 @@ interface Segment {
   heredoc?: string
   /** The segment whose output it reads. */
   piped?: Segment
+  /** A folder that holds the saved key, when what it lists includes the key. */
+  found?: string
 }
 
 /** The index of the `)` that closes the one opened just before `from`. */
@@ -257,7 +261,10 @@ function git(args: string[]): CommandVerdict {
 /** What a whole line names, to tell whether it shows a file that may hold secrets. */
 interface Seen {
   names: Set<string>
-  words: string[]
+  /** With the folder each one was written in. */
+  words: [string, Place][]
+  /** A folder with the saved key that a `find` of the line lists. */
+  found?: string
   /** Whether the project has a program. Set when downloading one has to be asked about. */
   installed?: Installed
   /** The variables that hold a temporary folder the line makes. Set when removing one is not asked about. */
@@ -339,8 +346,21 @@ function downloads(name: string, args: string[], installed: Installed): boolean 
 
 const DOWNLOAD = 'it downloads a program and runs it'
 
+const reaches = (folder: string) => {
+  const shown = folder === homedir() || folder.startsWith(`${homedir()}/`) ? `~${folder.slice(homedir().length)}` : folder
+  return block(`${shown} holds the key saved with /login, in ~/.xsidian-shell, and this would read or copy it: name the folders inside instead`)
+}
+
+/** What `xargs` or `parallel` runs on what a `find` before it lists. */
+function fedTheKey(name: string, segment: Segment): string | undefined {
+  if (!READERS.has(name) || !segment.words.some((word) => ['xargs', 'parallel'].includes(base(word)))) return undefined
+  let from = segment.piped
+  while (from && !from.found) from = from.piped
+  return from?.found
+}
+
 /** One command of the line. */
-function judgeWords(words: string[], segment: Segment, depth: number, seen: Seen): CommandVerdict {
+function judgeWords(words: string[], segment: Segment, depth: number, seen: Seen, place: Place): CommandVerdict {
   const [command, ...args] = head(words)
   if (command === undefined) return RUN
   const name = base(command)
@@ -348,9 +368,11 @@ function judgeWords(words: string[], segment: Segment, depth: number, seen: Seen
   if (SHELLS.has(name)) {
     const flag = args.findIndex((arg) => /^-[a-z]*c[a-z]*$/.test(arg))
     const script = flag >= 0 ? args[flag + 1] : segment.heredoc
-    if (script) return walk(script, depth + 1, seen)
+    if (script) return walk(script, depth + 1, seen, place)
   }
-  if (name === 'eval') return walk(args.join(' '), depth + 1, seen)
+  if (name === 'eval') return walk(args.join(' '), depth + 1, seen, place)
+  const taken = takesKey(name, args, place, segment.piped !== undefined) ?? fedTheKey(name, segment)
+  if (taken) return reaches(taken)
   if (seen.installed && (runsDownloaded(name, args, segment) || downloads(name, args, seen.installed))) return ask(DOWNLOAD)
   if (SHELLS.has(name)) return RUN
 
@@ -369,7 +391,14 @@ function judgeWords(words: string[], segment: Segment, depth: number, seen: Seen
       if (arg !== '-exec' && arg !== '-execdir') continue
       const rest = args.slice(index + 1)
       const stop = rest.findIndex((word) => word === ';' || word === '+')
-      verdicts.push(judgeWords(stop < 0 ? rest : rest.slice(0, stop), segment, depth, seen))
+      const run = stop < 0 ? rest : rest.slice(0, stop)
+      verdicts.push(judgeWords(run, segment, depth, seen, place))
+    }
+    const found = findsKey(args, place)
+    if (found) {
+      seen.found = segment.found = found
+      const reads = args.some((arg, index) => (arg === '-exec' || arg === '-execdir') && READERS.has(base(head(args.slice(index + 1))[0] ?? '')))
+      if (reads) verdicts.push(reaches(found))
     }
     return strictest(verdicts)
   }
@@ -397,6 +426,9 @@ const EXPOSING = new Set(
     'vi vim nvim view vimdiff nano emacs code open xdg-open rm shred truncate unlink',
   ].flatMap((line) => line.split(' ')),
 )
+
+/** Those that show, copy or send what the files they are given hold, and the shells, which may. */
+const READERS = new Set([...EXPOSING].filter((name) => !'rm shred truncate unlink find xargs parallel printenv env'.split(' ').includes(name)).concat([...SHELLS]))
 
 const SEARCHES = new Set(['grep', 'egrep', 'fgrep', 'rg', 'ag'])
 /** Options of a search that take a value, which is not the text searched. */
@@ -436,49 +468,83 @@ function copiesTemplate(words: string[]): CommandVerdict | undefined {
 }
 
 /** The word, when it names a file that may hold secrets. */
-function secret(word: string): string | undefined {
+function secret(word: string, place: Place): string | undefined {
   return named(word).find(
     (path) =>
       !/[\s]|:\/\//.test(path) &&
       !/(^|\/)(process|import\.meta)\.env$/.test(path) &&
       !TEMPLATE.test(path) &&
       // A folder of keys is named without its slash.
-      (isSensitive(path) || isSensitive(`${path}/`)),
+      (isSensitive(path) || isSensitive(`${path}/`) || namesKey(path, place)),
   )
 }
 
 const MAX_DEPTH = 4
 
-function walk(command: string, depth: number, seen: Seen): CommandVerdict {
+/** Where a `cd` leaves what comes after it. */
+function moved(words: string[], place: Place): Place {
+  const [command, ...args] = head(words)
+  if ((command !== 'cd' && command !== 'pushd') || args.includes('-')) return place
+  return { ...place, folder: resolvePath(args.find((arg) => !arg.startsWith('-')) ?? '~', place) }
+}
+
+/** Where one command runs, which `env -C` changes for it alone. */
+function chdir(words: string[], place: Place): Place {
+  const before = words.slice(0, words.length - head(words).length)
+  const env = before.findIndex((word) => base(word) === 'env')
+  if (env < 0) return place
+  const options = before.slice(env + 1)
+  const to = options.flatMap((word, at) => (word === '-C' || word === '--chdir' ? [options[at + 1] ?? ''] : word.startsWith('--chdir=') ? [word.slice('--chdir='.length)] : []))[0]
+  return to === undefined ? place : { ...place, folder: resolvePath(to, place) }
+}
+
+function walk(command: string, depth: number, seen: Seen, place: Place): CommandVerdict {
   if (depth > MAX_DEPTH) return ask('it is nested too deeply to read')
   const { segments, nested } = parse(command)
+  let here = place
 
   const verdicts = segments.map((segment) => {
+    const at = chdir(segment.words, here)
+    here = moved(segment.words, here)
     for (const word of segment.words) seen.names.add(base(word))
     const copy = copiesTemplate(segment.words)
     // Its `.env` is written, not shown, so it does not count as named.
-    if (!copy) seen.words.push(...operands(segment.words))
-    const target = segment.redirects.map(secret).find(Boolean)
+    if (!copy) seen.words.push(...operands(segment.words).map((word): [string, Place] => [word, at]))
+    const target = segment.redirects.map((word) => secret(word, at)).find(Boolean)
     if (target) return block(`${target} may hold secrets`)
-    return copy ?? judgeWords(segment.words, segment, depth, seen)
+    return copy ?? judgeWords(segment.words, segment, depth, seen, at)
   })
 
-  return strictest([...verdicts, ...nested.map((text) => walk(text, depth + 1, seen))])
+  const before = seen.found
+  seen.found = undefined
+  verdicts.push(...nested.map((text) => walk(text, depth + 1, seen, here)))
+  // What a `find` in a substitution lists is given to who reads it.
+  const given = segments.some((segment) => READERS.has(base(head(segment.words)[0] ?? '')) && segment.words.some((word) => word.includes('$()')))
+  if (seen.found && given) verdicts.push(reaches(seen.found))
+  seen.found ??= before
+
+  return strictest(verdicts)
 }
 
 /**
  * `installed`: given, a program the project does not have is asked about before it is downloaded and run.
  * `ownTemporaries`: removing a folder the same line made with `mktemp -d` is not asked about.
+ * `folder` and `home`: where the command runs, to follow the paths it names.
  */
-export function judgeCommand(command: string, installed?: Installed, ownTemporaries = false): CommandVerdict {
+export function judgeCommand(
+  command: string,
+  installed?: Installed,
+  ownTemporaries = false,
+  { folder = process.cwd(), home = homedir() }: Partial<Place> = {},
+): CommandVerdict {
   const seen: Seen = { names: new Set(), words: [], installed, ...(ownTemporaries ? { temporary: temporaryFolders(command) } : {}) }
-  const verdict = walk(command, 0, seen)
+  const verdict = walk(command, 0, seen, { folder, home })
 
   // Loading an `.env` file shows nothing, so `.` and `source` may.
   const sourced = seen.names.has('.') || seen.names.has('source')
   const exposed = [...seen.names].some((name) => EXPOSING.has(name))
   const shown = seen.words
-    .map(secret)
+    .map(([word, place]) => secret(word, place))
     .find((path) => path !== undefined && (exposed || (sourced && !/(^|\/)[^/]*\.env(\.[^/]*)?$/.test(path))))
 
   return shown ? strictest([verdict, block(`${shown} may hold secrets`)]) : verdict

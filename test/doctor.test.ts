@@ -12,10 +12,13 @@ const project: Project = {
   exists: async () => true,
 }
 
-test('reports every check', async () => {
-  const checks = await runDoctor({ openProject: async () => project, findConfig: async () => undefined })
+const findCredential = async () => 'your AWS credentials'
 
-  expect(checks.map((check) => check.ok)).toEqual([true, true, true])
+test('reports every check', async () => {
+  const checks = await runDoctor({ openProject: async () => project, findConfig: async () => undefined, findCredential })
+
+  expect(checks.map((check) => check.ok)).toEqual([true, true, true, true])
+  expect(checks[3]).toEqual({ name: 'AWS', ok: true, detail: 'your AWS credentials' })
   expect(checks[1]?.detail).toContain('using defaults')
   expect(checks[2]?.detail).toBe('1 visible, 2 hidden for safety, 3 excluded')
 })
@@ -26,9 +29,10 @@ test('keeps checking after an invalid config', async () => {
     findConfig: async () => {
       throw new XsidianError('bad config')
     },
+    findCredential,
   })
 
-  expect(checks.map((check) => check.ok)).toEqual([true, false, true])
+  expect(checks.map((check) => check.ok)).toEqual([true, false, true, true])
 })
 
 test('stops when there is no project', async () => {
@@ -37,6 +41,7 @@ test('stops when there is no project', async () => {
       throw new XsidianError('not a repository')
     },
     findConfig: async () => undefined,
+    findCredential,
   })
 
   expect(checks).toEqual([{ name: 'Git', ok: false, detail: 'not a repository' }])
@@ -48,7 +53,20 @@ test('does not swallow unexpected errors', () => {
       throw new TypeError('bug')
     },
     findConfig: async () => undefined,
+    findCredential,
   })
 
   expect(run).rejects.toThrow('bug')
+})
+
+test('a credential that cannot be read is a failed check', async () => {
+  const checks = await runDoctor({
+    openProject: async () => project,
+    findConfig: async () => undefined,
+    findCredential: async () => {
+      throw new XsidianError('the file is broken')
+    },
+  })
+
+  expect(checks[3]).toEqual({ name: 'AWS', ok: false, detail: 'the file is broken' })
 })

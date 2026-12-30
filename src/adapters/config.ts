@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { XsidianError } from '../core/errors.ts'
+import type { SavedKey } from './credentials.ts'
 
 export const CONFIG_FILE = 'xsidian-shell.config.json'
 /** Its name before the project was renamed. */
@@ -46,6 +47,9 @@ const Config = z.strictObject({
 
 export type Config = z.infer<typeof Config>
 
+/** What applies where no file says otherwise. */
+export const defaultConfig = (): Config => Config.parse({})
+
 export interface LoadedConfig {
   config: Config
   /** Undefined when the project has no config file and defaults apply. */
@@ -56,7 +60,7 @@ export interface LoadedConfig {
 async function noConfig(root: string): Promise<LoadedConfig> {
   const old = join(root, OLD_CONFIG_FILE)
   if (await Bun.file(old).exists()) throw new XsidianError(`${old} is no longer read: rename it to ${CONFIG_FILE}`)
-  return { config: Config.parse({}), path: undefined }
+  return { config: defaultConfig(), path: undefined }
 }
 
 export async function loadConfig(root: string): Promise<LoadedConfig> {
@@ -91,17 +95,23 @@ export interface ModelFlags {
   picked?: string
   /** Chosen with /model before, and saved. */
   saved?: string
+  /** The key of Bedrock saved with /login, and when. */
+  login?: SavedKey
 }
 
 /** `provider/id`: a model of a package. A Bedrock id has no slash, unless it is an ARN. */
 export const namesProvider = (model: string) => model.includes('/') && !model.startsWith('arn:')
 
-/** What was just chosen wins over a terminal flag, which wins over the config file, then what was saved, then the default. */
+/**
+ * What was just chosen wins over a terminal flag, which wins over the config file, then what was saved, then the default.
+ * A saved key is used over the profile of the configuration, as it was given later and on purpose, and not over --profile.
+ */
 export function resolveModel(config: Config, flags: ModelFlags, phase: Phase = 'triage') {
   return {
     model: flags.picked ?? flags.model ?? config.models[phase] ?? flags.saved ?? DEFAULT_MODEL,
     region: flags.region ?? config.aws.region,
     profile: flags.profile ?? config.aws.profile,
+    ...(flags.login && !flags.profile ? { apiKey: flags.login.key } : {}),
     ...(config.contextWindow ? { contextWindow: config.contextWindow } : {}),
     ...(config.compactAt && phase === 'chat' ? { compactAt: config.compactAt } : {}),
   }

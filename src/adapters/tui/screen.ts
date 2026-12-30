@@ -19,6 +19,7 @@ import {
   type Terminal,
 } from '@earendil-works/pi-tui'
 import type { RunWatch } from '../../core/agent-runner.ts'
+import { mayHoldKey } from '../arguments.ts'
 import type { Phase } from '../config.ts'
 import { cleanLines, formatElapsed } from '../report.ts'
 import type { Front } from '../terminal.ts'
@@ -373,7 +374,8 @@ export function createScreen(
           resolve(message)
         }
         editor.onSubmit = (message) => {
-          editor.addToHistory(message)
+          // The up arrow must not bring a key back.
+          if (!mayHoldKey(message)) editor.addToHistory(message)
           done(message)
         }
         base = { leave: () => done(undefined) }

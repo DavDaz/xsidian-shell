@@ -1,3 +1,5 @@
+import { holdsKey } from './bedrock-auth.ts'
+
 export type Command =
   | { name: 'screen' }
   | { name: 'doctor' }
@@ -6,7 +8,19 @@ export type Command =
   | { name: 'add'; source: string }
   | { name: 'packages' }
   | { name: 'remove'; source: string }
+  | Account
   | { name: 'unknown'; input: string }
+
+/** `extra`: something more was written, which may be a key, so it is not kept to be shown. */
+type Account = { name: 'login'; to?: 'bedrock'; extra?: true } | { name: 'logout'; extra?: true }
+
+type AccountName = Account['name']
+
+function account(name: AccountName, rest: string[]): Account {
+  if (rest.length === 0) return { name }
+  if (rest.length > 1 || rest[0]!.toLowerCase() !== 'bedrock') return { name, extra: true }
+  return name === 'login' ? { name, to: 'bedrock' } : { name }
+}
 
 /**
  * A request is a single quoted argument with more than one word, so that a mistyped
@@ -16,6 +30,11 @@ export function parseCommand(positionals: string[]): Command {
   const [first, ...rest] = positionals
   if (first === undefined) return { name: 'screen' }
   if (first === 'resume' && rest.length <= 1) return { name: 'resume', ...(rest[0] ? { feature: rest[0] } : {}) }
+
+  // Whatever follows the word, so that no key is written back as part of an unknown command. In quotes and alone, a
+  // text that starts with it is a request.
+  const word = /^log(in|out)/i.exec(first)?.[0].toLowerCase() as AccountName | undefined
+  if (word && !(rest.length === 0 && /\s/.test(first.trim()))) return account(word, first.toLowerCase() === word ? rest : [first])
 
   if ((first === 'add' || first === 'remove') && rest.length === 1) return { name: first, source: rest[0]! }
 
@@ -42,13 +61,14 @@ export type Input =
   | { name: 'model'; query?: string }
   | { name: 'resume'; feature?: string }
   | { name: 'request'; request: string }
+  | Account
   /** A command there is not. */
   | { name: 'unknown'; input: string }
   /** One word, which may be a command written without its slash. */
   | { name: 'short'; input: string }
 
 /** The commands of the screen, without their slash. */
-export const SCREEN_COMMANDS = ['help', 'exit', 'doctor', 'new', 'commit', 'compact', 'model', 'agents', 'jobs', 'resume'] as const
+export const SCREEN_COMMANDS = ['help', 'exit', 'doctor', 'new', 'commit', 'compact', 'model', 'login', 'logout', 'agents', 'jobs', 'resume'] as const
 
 /** A slash and letters alone. A path, such as /api/users, is part of a request. */
 const SLASH_COMMAND = /^\/[a-z]*(?=\s|$)/i
@@ -56,6 +76,14 @@ const SLASH_COMMAND = /^\/[a-z]*(?=\s|$)/i
 export function parseInput(message: string): Input {
   const text = message.trim()
   if (!text) return { name: 'empty' }
+
+  // Whatever follows, it is that command: what is written against it may be a key, of any shape.
+  const own = /^\/log(in|out)/i.exec(text)?.[0]
+  if (own) {
+    const after = text.slice(own.length)
+    const word = own.slice(1).toLowerCase() as AccountName
+    return /^\S/.test(after) ? { name: word, extra: true } : account(word, after.split(/\s+/).filter(Boolean))
+  }
 
   const command = SLASH_COMMAND.exec(text)?.[0]
   if (command === undefined) return /\s/.test(text) ? { name: 'request', request: text } : { name: 'short', input: text }
@@ -67,4 +95,10 @@ export function parseInput(message: string): Input {
   if (name === 'model') return { name, ...(rest.length > 0 ? { query: text.slice(command.length).trim() } : {}) }
   if (rest.length === 0 && (name === 'help' || name === 'exit' || name === 'doctor' || name === 'new' || name === 'agents' || name === 'jobs' || name === 'commit')) return { name }
   return { name: 'unknown', input: text }
+}
+
+/** Whether a message may hold a key, so it is kept nowhere. */
+export function mayHoldKey(message: string): boolean {
+  const input = parseInput(message)
+  return holdsKey(message) || ((input.name === 'login' || input.name === 'logout') && input.extra === true)
 }
