@@ -21,6 +21,10 @@ export const CompactAt = z.number().int().min(20_000)
 export const PHASES = ['triage', 'explore', 'plan', 'work', 'verify', 'chat'] as const
 export type Phase = (typeof PHASES)[number]
 
+/** How much a model is asked to think. */
+export const EFFORTS = ['off', 'low', 'medium', 'high', 'xhigh', 'max'] as const
+export type Effort = (typeof EFFORTS)[number]
+
 // Strict objects: a typo or a pasted credential is reported instead of ignored.
 const Config = z.strictObject({
   aws: z.strictObject({ region: text.optional(), profile: text.optional() }).prefault({}),

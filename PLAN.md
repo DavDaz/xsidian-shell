@@ -992,7 +992,7 @@ xsidian-shell runs on Strands alone. Pi, its extensions and the Claude subscript
 - **The cost of that:** a model newer than the list is not listed by `/model` until it is updated. `--model` and the configuration take its id meanwhile.
 - **`/model` leaves out the models the account has not enabled** (David did not want to see them), says how many, keeps the one in use and takes one by its name, as AWS enables some at their first use.
 
-**Updating the list.** In a temporary folder: `bun add @earendil-works/pi-ai@<version>`, take `AMAZON_BEDROCK_MODELS` from `dist/providers/amazon-bedrock.models.js`, sort by id and write one model a line: `id: { name, contextWindow, maxTokens, cost: { input, output, cacheRead, cacheWrite } }`, without `cost.tiers`. Then change the version named in `adapters/catalog.ts`.
+**Updating the list.** In a temporary folder: `bun add @earendil-works/pi-ai@<version>`, take `AMAZON_BEDROCK_MODELS` from `dist/providers/amazon-bedrock.models.js`, sort by id and write one model a line: `id: { name, contextWindow, maxTokens, cost: { input, output, cacheRead, cacheWrite } }`, without `cost.tiers`. Add `efforts` to the models that take a level, from `reasoning` and `thinkingLevelMap` of the same entry: see "Models and profiles". Then change the version named in `adapters/catalog.ts`.
 
 **Measured** (2026-12-29, Linux x86_64, Bun 1.5.0):
 

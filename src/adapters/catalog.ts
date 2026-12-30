@@ -2,6 +2,7 @@
 // the list of pi-ai 1.12.0 (MIT, Copyright (c) 2025 Mario Zechner), with only what is read here. How to update it is in
 // PLAN.md, "One engine".
 import models from './bedrock-models.json'
+import type { Effort } from './config.ts'
 
 export interface ModelEntry {
   /** What `--model` and the configuration take. */
@@ -12,11 +13,13 @@ export interface ModelEntry {
   maxTokens: number
   /** USD per million tokens. */
   cost?: { input: number; output: number; cacheRead: number; cacheWrite: number }
+  /** The levels of effort it takes. Without them, it takes none. */
+  efforts?: Effort[]
   /** Only in a list asked to the account: false when it has not enabled it. */
   enabled?: boolean
 }
 
-const CATALOG: Record<string, Omit<ModelEntry, 'id' | 'enabled'>> = models
+const CATALOG = models as Record<string, Omit<ModelEntry, 'id' | 'enabled'>>
 
 export function catalogModel(id: string): ModelEntry | undefined {
   if (!Object.hasOwn(CATALOG, id)) return undefined
