@@ -27,6 +27,8 @@ export interface AgentsViewOptions {
   noun: string
   /** Stops the one pointed at, when what is listed can be stopped. */
   stop?(run: ShownRun): void
+  /** Which of them `stop` stops, all when it is not given. */
+  stops?(run: ShownRun): boolean
   /** Oldest first. */
   runs(): readonly ShownRun[]
   /** Whether a question is under the view. */
@@ -42,7 +44,8 @@ function pad(line: string, width: number): string {
   return shown + ' '.repeat(Math.max(0, width - visibleWidth(shown)))
 }
 
-export function createAgentsView({ title: listTitle, none, noun, stop, runs, asked, close }: AgentsViewOptions): AgentsView {
+export function createAgentsView({ title: listTitle, none, noun, stop, stops, runs, asked, close }: AgentsViewOptions): AgentsView {
+  const applies = stops ?? (() => true)
   let picked: ShownRun | undefined
   /** The run has the whole width. */
   let inside = false
@@ -99,9 +102,10 @@ export function createAgentsView({ title: listTitle, none, noun, stop, runs, ask
 
   function keys(split: boolean): string {
     if (asked()) return yellow('A question is waiting. q closes this and shows it.')
-    const stops = stop ? 's stop · ' : ''
-    if (inside) return dim(`↑↓ scroll · ${stops}f follow · Esc back · q close`)
-    const move = `↑↓ ${noun} · ${stops}`
+    const pointed = current(listed())
+    const key = stop && (pointed ? applies(pointed) : !stops) ? 's stop · ' : ''
+    if (inside) return dim(`↑↓ scroll · ${key}f follow · Esc back · q close`)
+    const move = `↑↓ ${noun} · ${key}`
     return dim(split ? `${move}PgUp/PgDn scroll · f follow · Enter expand · q close` : `${move}Enter open · q close`)
   }
 
@@ -147,7 +151,7 @@ export function createAgentsView({ title: listTitle, none, noun, stop, runs, ask
       if (any(key, 'q', 'ctrl+c')) close()
       else if (stop && any(key, 's')) {
         const run = current(listed())
-        if (run) stop(run)
+        if (run && applies(run)) stop(run)
       }
       else if (any(key, 'escape')) inside ? (inside = false) : close()
       else if (key === 'F' || any(key, 'enter', 'tab', 'shift+f')) inside = !inside && runs().length > 0

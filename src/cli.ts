@@ -12,7 +12,7 @@ import { chooseModel, listModels } from './adapters/models.ts'
 import { createOpenFiles } from './adapters/open-files.ts'
 import { installDependencies, installPackage, listPackages, removePackage, type Code } from './adapters/packages.ts'
 import { createMeter, createSpending, estimateCost } from './adapters/pricing.ts'
-import { clean, cleanLines, formatBaseline, formatChange, formatCodeWarning, formatCommit, formatContext, formatError, formatExtensions, formatFinal, formatHeader, formatInstalled, formatJobEnded, formatNotes, formatLarge, formatOffered, formatPackages, formatReply, formatReport, formatStep, formatTask, formatTokens, outputTail, visible } from './adapters/report.ts'
+import { clean, cleanLines, formatBaseline, formatChange, formatCodeWarning, formatCommit, formatContext, formatError, formatExtensions, formatFinal, formatGoingOn, formatHeader, formatInstalled, formatJobEnded, formatNotes, formatLarge, formatOffered, formatPackages, formatReply, formatReport, formatStep, formatTask, formatTokens, outputTail, visible } from './adapters/report.ts'
 import { openProbe } from './adapters/probe.ts'
 import { createStrandsConversation, createStrandsRunner, logWarningsTo } from './adapters/strands/agent.ts'
 import type { Writer } from './adapters/strands/tools.ts'
@@ -29,7 +29,8 @@ import { shownJobs } from './adapters/tui/jobs.ts'
 import { createScreen, type Screen } from './adapters/tui/screen.ts'
 import { completions, runSession } from './adapters/tui/session.ts'
 import { countRuns, formatStatus } from './adapters/tui/status.ts'
-import { createChat } from './core/chat.ts'
+import { createBackground } from './core/background.ts'
+import { createChat, type ChatRun } from './core/chat.ts'
 import { commitSmall } from './core/commit.ts'
 import { projectNotes } from './core/context.ts'
 import { runDoctor } from './core/doctor.ts'
@@ -56,7 +57,9 @@ reads any file that holds no secrets, edits the project and runs commands. What 
 changes is checked, and committed only when you write /commit. A task it could not
 finish from your message and the diff alone is offered as a plan in tasks, as a
 large change below. It may delegate to explorers, which only read, or to one worker.
-Esc stops it.
+It may leave explorers in the background while you converse: each report starts a turn
+by itself, which spends tokens, once nothing is written or asked.
+Esc stops it, not them: Alt+A and s stops one, and /new or leaving stops all.
 doctor checks Git, the configuration and the visible files. It does not call a model.
 A request calls Bedrock: xsidian-shell sizes it, asks what only you can decide,
 explores the code when needed and answers questions. Changes need a clean Git tree:
@@ -334,15 +337,19 @@ function openConversation(project: GitProject, config: Config, flags: ModelFlags
   })
   const ask = createQuestions(prompts, (question, answer) => chat.answered(question, answer))
   // Outside the conversation: /new forgets it and not them.
-  const jobs = createJobs(shell, { onEnd: (job) => print(`\n${formatJobEnded(job)}`) })
+  const jobs = createJobs(shell, { onEnd: (job) => front.later(`\n${formatJobEnded(job)}`) })
+  // Outside it too: /new stops them all, and /model and /compact leave them be.
+  const background = createBackground({ onEnd: () => front.rouse() })
   let todo = createTodoList()
   // What the message being answered is run with, and who is told of what its delegates spend.
   let message: { config: Config; spent: (phase: 'explore' | 'work', tokens: Tokens) => void } = { config, spent: () => {} }
   const delegates: Delegating = {
     project,
-    agent: (phase, writer, skills) => {
+    background,
+    agent: (phase, writer, skills, stop) => {
       const resolved = resolveModel(message.config, flags, phase)
-      const watch = (request: { about?: string }) => front.watch(phase, resolved.model, request.about)
+      const shown = stop ? front.watchAside(stop) : front.watch
+      const watch = (request: { about?: string }) => shown(phase, resolved.model, request.about)
       return createStrandsRunner(modelOptions(loaded, resolved), project, undefined, writer, watch, skills)
     },
     settings: () => ({ limits: message.config.limits, format: message.config.format }),
@@ -367,9 +374,17 @@ function openConversation(project: GitProject, config: Config, flags: ModelFlags
     print(`\n${formatError(error)}\nUsing ${clean(resolveModel(config, flags, 'chat').model)}.`)
     conversation = start()
   }
-  const chat = createChat({ conversation, project, workspace, history: new GitHistory(project.root), tasks: () => todo.open(), jobs: jobs.news })
+  const chat = createChat({
+    conversation,
+    project,
+    workspace,
+    history: new GitHistory(project.root),
+    tasks: () => todo.open(),
+    jobs: jobs.news,
+    reports: background,
+  })
 
-  return { chat, conversation, jobs, packages, answering: (next: typeof message) => void (message = next) }
+  return { chat, conversation, jobs, background, packages, answering: (next: typeof message) => void (message = next) }
 }
 
 type Open = ReturnType<typeof openConversation>
@@ -403,9 +418,17 @@ function consoleTo(print: Front['print']): () => void {
   return () => void Object.assign(console, real)
 }
 
-/** One message of the conversation, checked with the configuration as it is now. */
-async function converse({ chat, conversation, jobs, packages, answering }: Open, text: string, flags: ModelFlags, front: Screen) {
+/**
+ * One message of the conversation, checked with the configuration as it is now. Without `text`, the turn that starts by
+ * itself for the reports of the background.
+ */
+async function converse({ chat, conversation, jobs, background, packages, answering }: Open, text: string | undefined, flags: ModelFlags, front: Screen) {
   const { print } = front
+  // Said first, so what fails from here on is known to be of this turn.
+  if (text === undefined) {
+    const labels = background.waiting().flatMap((report) => (report.stopped ? [] : [report.label]))
+    print(`\n${formatGoingOn(labels)}`)
+  }
   const { config, large, verifier, correct, newCommand, onBaseline, onStep, meter } = await openRun(flags, front, packages)
   /** Apart from the tokens of the reply, and each at the price of its own model. */
   let delegated = addTokens()
@@ -417,30 +440,28 @@ async function converse({ chat, conversation, jobs, packages, answering }: Open,
     },
   })
 
-  const reply = await front.interruptible((signal) =>
-    chat.say(
-      text,
-      {
-        shell: large.shell,
-        verify: config.verify,
-        format: config.format,
-        maxTurns: config.limits.chatTurns,
-        // Not asked: the person stops it with Esc.
-        retry: async ({ command, output }) => {
-          print(`\nFailed: ${clean(command)}\n${outputTail(output ?? '')}\nTrying to fix it. Esc stops.`)
-          return true
-        },
-        verifier,
-        correct,
-        newCommand,
-        onBaseline,
-        onStep,
-        offerPlan: createPlanOffer(front.prompts, print, front.say),
-        large: (input, signal) => startLarge({ ...large, signal }, input),
+  const reply = await front.interruptible((signal) => {
+    const run: ChatRun = {
+      shell: large.shell,
+      verify: config.verify,
+      format: config.format,
+      maxTurns: config.limits.chatTurns,
+      // Not asked: the person stops it with Esc.
+      retry: async ({ command, output }) => {
+        print(`\nFailed: ${clean(command)}\n${outputTail(output ?? '')}\nTrying to fix it. Esc stops.`)
+        return true
       },
-      signal,
-    ),
-  )
+      verifier,
+      correct,
+      newCommand,
+      onBaseline,
+      onStep,
+      offerPlan: createPlanOffer(front.prompts, print, front.say),
+      large: (input, signal) => startLarge({ ...large, signal }, input),
+    }
+    return text === undefined ? chat.report(run, signal) : chat.say(text, run, signal)
+  })
+  if (!reply) return
 
   if (reply.large) print(`\n${formatLarge(reply.large, true)}`)
   else if (reply.left) print('\nLeft as it is. Nothing was changed.')
@@ -453,6 +474,18 @@ async function converse({ chat, conversation, jobs, packages, answering }: Open,
   print(formatContext(conversation.context()))
 }
 
+/** How long the explorers of the background have to end as the screen closes, so their models are closed. */
+const BACKGROUND_END_MS = 1_000
+
+/** Stops them. A model that does not heed the stop is not waited for, and the program is ended. */
+async function stopBackground(background: Open['background']): Promise<void> {
+  if (background.running().length > 0) leftRunning = true
+  let timer: Timer | undefined
+  const late = new Promise<void>((done) => (timer = setTimeout(done, BACKGROUND_END_MS)))
+  await Promise.race([background.reset(), late])
+  clearTimeout(timer)
+}
+
 /** Stays open for one message after another. */
 async function screen(flags: ModelFlags) {
   // Before the screen opens: outside a repository, or with a broken configuration, there is nothing to do in it.
@@ -461,7 +494,11 @@ async function screen(flags: ModelFlags) {
   const opened = createScreen()
   const spending = createSpending()
   // Every agent passes through here, so what the session spends is added up in one place.
-  const front: Screen = { ...opened, watch: countRuns(opened.watch, spending.add) }
+  const front: Screen = {
+    ...opened,
+    watch: countRuns(opened.watch, spending.add),
+    watchAside: (stop) => countRuns(opened.watchAside(stop), spending.add),
+  }
   logWarningsTo(front.print)
   const restoreConsole = consoleTo(front.print)
   let close = async () => {}
@@ -477,8 +514,11 @@ async function screen(flags: ModelFlags) {
     front.print(await projectNotes(project).then(formatNotes, formatError))
     said.forEach((text) => front.print(text))
     const open = openConversation(project, config, flags, front, packages)
-    const { chat, conversation, jobs } = open
+    const { chat, conversation, jobs, background } = open
     close = async () => {
+      // As it closes, what they end with is not said.
+      front.forgetAgents()
+      await stopBackground(background)
       await jobs.close()
       await conversation.close()
     }
@@ -486,11 +526,29 @@ async function screen(flags: ModelFlags) {
     front.complete(completions)
     front.listJobs(shownJobs(jobs))
     front.status(() =>
-      formatStatus({ context: conversation.context(), spent: spending.total(), model: resolveModel(config, flags, 'chat').model, jobs: jobs.running().length }),
+      formatStatus({
+        context: conversation.context(),
+        spent: spending.total(),
+        model: resolveModel(config, flags, 'chat').model,
+        agents: background.running().length,
+        jobs: jobs.running().length,
+      }),
     )
 
     await runSession(front, {
       say: (text) => converse(open, text, flags, front),
+      reports: {
+        due: background.due,
+        go: async () => {
+          const waiting = background.waiting()
+          // Also when it fails before the chat is reached, or it would start again at once, and so on.
+          try {
+            await converse(open, undefined, flags, front)
+          } finally {
+            background.hold(waiting)
+          }
+        },
+      },
       commit: async () => {
         const committed = await chat.commit({ offer: createOffer(true, prompts), confirm: createConfirm(true, prompts) })
         print(`\n${formatCommit(committed)}`)

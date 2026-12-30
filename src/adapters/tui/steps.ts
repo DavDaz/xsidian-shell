@@ -5,7 +5,7 @@ import { Text, truncateToWidth, type Component } from '@earendil-works/pi-tui'
 import type { RunEnd, RunWatch, Summarized, ToolCall } from '../../core/agent-runner.ts'
 import type { Phase } from '../config.ts'
 import { estimateCost } from '../pricing.ts'
-import { clean, cleanLines, formatCall, formatElapsed, thousands } from '../report.ts'
+import { clean, cleanLines, formatCall, formatElapsed, gist, thousands } from '../report.ts'
 import { card, inside } from './card.ts'
 import { markdown } from './markdown.ts'
 import { dim, green, magenta, red, yellow } from './paint.ts'
@@ -178,10 +178,15 @@ export interface ShownRun {
   spent(): string
   /** Everything it said and did, with what each tool gave. */
   whole(width: number): string[]
+  /** Stops it alone, for one that works apart from any message. */
+  stop?(): void
 }
 
 /** The window of one run of an agent. */
-export function agentWindow({ phase, model, about }: AgentRun, { open, changed, crowded }: Seen): { part: Component; watch: RunWatch; run: ShownRun } {
+export function agentWindow(
+  { phase, model, about }: AgentRun,
+  { open, changed, crowded }: Seen,
+): { part: Component; watch: RunWatch; run: ShownRun; line(): Component } {
   const since = performance.now()
   const name = [agentName(phase), about && clean(about)].filter(Boolean).join(' · ')
   const title = `${name} · ${shortModel(model)}`
@@ -237,7 +242,17 @@ export function agentWindow({ phase, model, about }: AgentRun, { open, changed, 
     return card({ title: `${ended ? mark(ended) : '◐'} Delegating ${title}`, rows: body, color: magenta }, width)
   }
 
+  /** All there is to say of one that was shown nowhere while it worked, once it ended. */
+  function line(): Component {
+    const end = ended!
+    const said = [`${mark(end)} ${magenta(agentName(phase))}`, about && clean(about), summary(end)].filter(Boolean).join(' · ')
+    const why = end.error && !end.stopped ? `: ${gist(end.error)}` : ''
+    const text = new Text(said + why, 0, 0)
+    return { render: (width) => ['', ...text.render(width).map((one) => one.trimEnd())], invalidate: () => text.invalidate() }
+  }
+
   return {
+    line,
     run: {
       name,
       title,

@@ -51,14 +51,14 @@ None justifies complexity ahead of need: the over-engineering limit above decide
 - `src/core/` holds the rules. It may import only its own files and `zod`; everything else arrives as a parameter. `test/architecture.test.ts` enforces it, and also rejects the text `process.`, `Bun.` or `console.` anywhere in core, comments included.
 - `src/adapters/` touches the outside world: Git, disk, shell, terminal, Strands.
 - `src/cli.ts` only wires the adapters into core and sets the exit code.
-- `src/adapters/tui/` is the screen `xsidian-shell` opens without a request. Its messages are one conversation (`core/chat.ts`). It asks through the same functions of `adapters/terminal.ts` as the command line: they receive a `Front` (printer, prompts and `watch`, which shows one run of an agent as it goes; on the screen `tui/steps.ts` draws it, in the cards of `tui/card.ts`). While the screen is open nothing may write to the console.
+- `src/adapters/tui/` is the screen `xsidian-shell` opens without a request. Its messages are one conversation (`core/chat.ts`). It asks through the same functions of `adapters/terminal.ts` as the command line: they receive a `Front` (printer, prompts and `watch`, which shows a run of an agent; `tui/steps.ts` draws it). While the screen is open nothing may write to the console.
 
 ### Flow
 
 - `core/flow.ts` loops: triage, then `route()` (`core/route.ts`, a pure function where the first rule that applies wins), then that step, until a route is final. Clarifying, exploring and asking happen at most once each, and triage runs again after each one.
 - `core/large.ts` plans, gets the document approved, then does one task and one commit at a time. `resume` enters here directly. When no task is left, a feature with a risk is reviewed whole (`phases/final.ts`).
 - A message of the screen does not go through the flow: `core/chat.ts` gives it to the agent that remembers, as the `author` of `work()`, and commits only on `/commit`. When that agent finds the task large and changed nothing, the person is asked and `core/large.ts` can plan it; its result is told to the agent with the next message.
-- That agent delegates (`phases/delegate.ts`): explorers at once, or one worker, whose work counts as of the message.
+- That agent delegates (`phases/delegate.ts`): explorers at once, or one worker, whose work counts as of the message. Explorers may run in the background (`core/background.ts`): each report is handed over once, and may start a turn that is not of the person.
 - A `signal` stops everything it reaches (`core/stoppable.ts`): agents, commands and the reviewer. A large change then ends `paused`, and writes and commits nothing more.
 - Both writing routes and the screen go through `work()` in `core/phases/work.ts`: worker → format → checks → up to 3 attempts → review of risky changes (`phases/verify.ts`) → a correction, with a second one only if the same problem stays, or after an approval the reviewer's tests added. A change there affects all three.
 - A reviewer works in a temporary copy (`adapters/scratch.ts`), so nothing it runs or writes is in the project.

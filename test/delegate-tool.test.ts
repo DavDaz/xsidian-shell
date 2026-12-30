@@ -15,8 +15,10 @@ import { createStrandsConversation, createStrandsRunner } from '../src/adapters/
 import { createCodingTools } from '../src/adapters/strands/coding-tools/index.ts'
 import { createTodoList } from '../src/adapters/strands/coding-tools/todo.ts'
 import type { RunEnd } from '../src/core/agent-runner.ts'
+import { createBackground } from '../src/core/background.ts'
 import { createChat, type ChatRun } from '../src/core/chat.ts'
 import { fakeRunner } from './fake-runner.ts'
+import { until } from './processes.ts'
 import { ScriptedModel, type Call } from './scripted-model.ts'
 import { git, tempRepo } from './temp-repo.ts'
 
@@ -76,6 +78,9 @@ function setup({ calls, delegated = () => found('Found it.'), model }: Setup) {
   const models: Delegate[] = []
   const runs: { phase: string; about?: string; end?: RunEnd }[] = []
   const spent: [string, number][] = []
+  const background = createBackground()
+  /** What stops each agent of the background. */
+  const stops: (() => void)[] = []
   let project: GitProject
 
   const conversation = createStrandsConversation(
@@ -94,7 +99,9 @@ function setup({ calls, delegated = () => found('Found it.'), model }: Setup) {
             get project() {
               return project
             },
-            agent: (phase, writer, skills) => {
+            background,
+            agent: (phase, writer, skills, stop) => {
+              if (stop) stops.push(stop)
               const one = (model?.() as Delegate | undefined) ?? new Delegate((self) => delegated(taskOf(self.sent.at(-1)!)!, self.turns, root))
               models.push(one)
               return createStrandsRunner(
@@ -144,7 +151,7 @@ function setup({ calls, delegated = () => found('Found it.'), model }: Setup) {
     })
     return { reply, chat }
   }
-  return { root, chatting, models, runs, spent, blocked, say, message }
+  return { root, chatting, models, runs, spent, blocked, say, message, background, stops }
 }
 
 const names = (model: Delegate) => model.offered[0]!.map((one) => one.name).filter((name) => name !== 'strands_structured_output')
@@ -351,4 +358,113 @@ test('a high-risk item a worker named is reviewed, also when the answer leaves i
   reviewed.length = 0
   await silent.message({ verifier: verifier as never }).catch(() => {})
   expect(reviewed[0]).toContain('item 1 (touches auth)')
+})
+
+const apart = (...labels: string[]): Call => ({ name: 'delegate', input: { ...explorers(...labels).input, background: true } })
+
+/** A model that reports once the test lets it. */
+class Gated extends Delegate {
+  private readonly open = Promise.withResolvers<void>()
+  aborted = false
+  streaming = false
+  release = () => this.open.resolve()
+  override async *stream(messages: Message[], options?: StreamOptions) {
+    this.streaming = true
+    options?.cancelSignal?.addEventListener('abort', () => (this.aborted = true))
+    await Promise.race([this.open.promise, new Promise<void>((done) => options?.cancelSignal?.addEventListener('abort', () => done()))])
+    if (this.aborted) throw new Error('aborted')
+    yield* super.stream(messages, options)
+  }
+}
+
+function gates() {
+  const made: Gated[] = []
+  return { made, model: () => (made.push(new Gated(() => found('Found it apart.'))), made.at(-1)!) }
+}
+
+test('explorers in the background are answered at once, and their reports wait, charged to no message', async () => {
+  const { made, model } = gates()
+  const { say, chatting, runs, spent, background } = setup({ calls: [apart('the store', 'the routes')], model })
+
+  await say()
+
+  expect(chatting.results[0]).toStartWith('Started in the background: #1 the store, #2 the routes.\n')
+  for (const part of ['by itself', 'once', 'Do not wait', 'end your message']) expect(chatting.results[0]).toContain(part)
+  await until(() => runs.length === 2)
+  // They start in no fixed order.
+  runs.sort((a, b) => b.about!.localeCompare(a.about!))
+  expect(runs.map(({ phase, about, end }) => [phase, about, end])).toEqual([
+    ['explore', 'the store', undefined],
+    ['explore', 'the routes', undefined],
+  ])
+  expect(background.running().map((one) => one.label)).toEqual(['the store', 'the routes'])
+
+  for (const one of made) one.release()
+  await until(() => background.waiting().length === 2)
+
+  expect(background.waiting().map((one) => one.text).sort()).toEqual(['## explorer: the routes\nFound it apart.', '## explorer: the store\nFound it apart.'])
+  expect(spent).toEqual([])
+  expect(runs.map((run) => run.end?.tokens.total)).toEqual([110, 110])
+})
+
+test('one in the background runs as any explorer does', async () => {
+  const waited = setup({ calls: [explorers('the store')] })
+  await waited.say()
+  const left = setup({ calls: [apart('the store')] })
+  await left.say()
+  await until(() => left.background.waiting().length === 1)
+
+  const seen = ({ models }: typeof left) => [models[0]!.prompts[0], models[0]!.sent[0]![0]!.content, models[0]!.offered[0]!.map((one) => one.name)]
+  expect(seen(left)).toEqual(seen(waited))
+})
+
+test('stopping the message does not stop an explorer of the background, and its own stop does', async () => {
+  const { made, model } = gates()
+  const stop = new AbortController()
+  const { say, background, stops, runs } = setup({ calls: [apart('the store', 'the routes')], model })
+
+  await say(stop.signal)
+  await until(() => made.length === 2 && made.every((one) => one.streaming))
+  stop.abort()
+  await Bun.sleep(0)
+
+  expect(made.map((one) => one.aborted)).toEqual([false, false])
+  stops[0]!()
+  await until(() => background.waiting().length === 1)
+  expect(made.map((one) => one.aborted)).toEqual([true, false])
+  expect(background.waiting()[0]).toMatchObject({ label: 'the store', stopped: true })
+  expect(runs.find((run) => run.about === 'the store')!.end?.stopped).toBe(true)
+  await background.reset()
+})
+
+test('a worker cannot work in the background, and then nothing is run', async () => {
+  const { say, chatting, models, background } = setup({
+    calls: [{ name: 'delegate', input: { tasks: [{ agent: 'worker', label: 'change the number', task: 'Make a two' }], background: true } }],
+  })
+
+  await say()
+
+  expect(chatting.results[0]).toContain('Only explorers work in the background')
+  expect([models, background.running()]).toEqual([[], []])
+})
+
+test('a fourth explorer in the background, over several calls, is an error and starts nothing', async () => {
+  const { model } = gates()
+  const { say, chatting, models, background } = setup({ calls: [apart('one', 'two'), apart('three', 'four')], model })
+
+  await say()
+
+  expect(chatting.results[1]).toContain('Nothing was started')
+  expect(chatting.results[1]).toContain('at most 3')
+  expect(models).toHaveLength(2)
+  expect(background.running().map((one) => one.label)).toEqual(['one', 'two'])
+  await background.reset()
+})
+
+test('the description says when to leave explorers in the background', () => {
+  const tool = createCodingTools({ todo: createTodoList() } as never, { edits: 0, commands: [] }).find((one) => one.name === 'delegate')!
+
+  for (const part of ['background', 'something useful to do or tell meanwhile', 'otherwise wait', 'old']) expect(tool.description).toContain(part)
+  expect(tool.toolSpec.inputSchema).toMatchObject({ properties: { background: { type: 'boolean' } } })
+  expect((tool.toolSpec.inputSchema as { required: string[] }).required).toEqual(['tasks'])
 })

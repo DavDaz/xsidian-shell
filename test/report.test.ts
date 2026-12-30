@@ -751,3 +751,9 @@ test('a job that ended is told on one line, with how long it ran', () => {
   expect(formatJobEnded(job)).toBe('Job #1 ended with exit code 1 after 3m02s: npm run dev')
   expect(formatJobEnded({ ...job, command: 'a\nb\u001b[2J' })).toBe('Job #1 ended with exit code 1 after 3m02s: a b\\u{1b}[2J')
 })
+
+test('a call of delegate in the background says so', () => {
+  const call = { name: 'delegate', input: { background: true, tasks: [{ agent: 'explorer', label: 'map the store', task: 'LONG' }] } }
+
+  expect(formatCall(call)).toBe('  · delegate explorer: map the store (in the background)')
+})

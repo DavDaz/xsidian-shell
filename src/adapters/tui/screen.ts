@@ -31,14 +31,29 @@ import { dim, paint } from './paint.ts'
 import { createPrompts, type Hold, type Open, type ScreenPrompts } from './prompts.ts'
 import { agentName, agentWindow, speaking, type ShownRun } from './steps.ts'
 
+/** What `read` gives when a turn is to start by itself, with no message of the person. */
+export const WOKEN = Symbol('woken')
+
 export interface Screen extends Front {
   prompts: ScreenPrompts
+  /** Prints what comes at any moment: with a question open, once it is answered. */
+  later(text: string): void
   /** Shows what the agent answered, with its format. */
   say(text: string): void
   /** Runs something Esc can stop. */
   interruptible<T>(run: (signal: AbortSignal) => Promise<T>): Promise<T>
-  /** The next message of the person. Undefined when they leave. */
-  read(): Promise<string | undefined>
+  /**
+   * The next message of the person. Undefined when they leave. `due`: while nothing is written, asked or shown over it,
+   * WOKEN is given instead once it says so.
+   */
+  read(due?: () => boolean): Promise<string | undefined | typeof WOKEN>
+  /** What `due` says may have changed. */
+  rouse(): void
+  /**
+   * Shows the runs of an agent that works apart from any message: in the view of the agents, where `stop` stops it,
+   * and in one line once it ends.
+   */
+  watchAside(stop: () => void): Front['watch']
   /** The commands completed while a message is written. */
   complete(from: () => Completion[]): void
   /** The line kept under everything, asked for each time it is drawn. */
@@ -86,9 +101,12 @@ const THEME: EditorTheme = {
 /** Raw mode takes Ctrl-C from the terminal, so it is sent to the process, which stops the command that runs. */
 const interruptProcess = () => void process.kill(process.pid, 'SIGINT')
 
+/** How long after the last key a turn may start by itself: what was deleted may be about to be written again. */
+const QUIET_MS = 1000
+
 export function createScreen(
   terminal: Terminal = new ProcessTerminal(),
-  { interrupt = interruptProcess }: { interrupt?: () => unknown } = {},
+  { interrupt = interruptProcess, quietMs = QUIET_MS }: { interrupt?: () => unknown; quietMs?: number } = {},
 ): Screen {
   // Alt+Enter is what reaches every terminal, tmux included.
   setKeybindings(new KeybindingsManager(TUI_KEYBINDINGS, { 'tui.input.newLine': ['shift+enter', 'ctrl+j', 'alt+enter'] }))
@@ -122,6 +140,13 @@ export function createScreen(
   /** Moves the time on the spinner while any works. */
   let clock: ReturnType<typeof setInterval> | undefined
   const seen = { open: () => expanded, changed: () => tui.requestRender(), crowded: () => working.size > 1 }
+  /** Ends the read in course with WOKEN, when nothing is in the way. */
+  let wake: (() => void) | undefined
+  // Later, so the key being answered has done all it does.
+  const rouse = () => void setTimeout(() => wake?.())
+  let lastKey = -Infinity
+  /** What waits for the questions to be answered: over a tall one, a change of the history clears the scrollback. */
+  const held: Component[] = []
   editor.setAutocompleteProvider(createCompletion(() => commands()))
 
   /** Started only when it was not, so what changes around it does not hold it still. */
@@ -147,19 +172,25 @@ export function createScreen(
     view = undefined
     if (kind) {
       const listed =
-        kind === 'agents' ? { runs: () => runs } : { runs: () => jobs.runs(), stop: (run: ShownRun) => void jobs.stop(run).then(() => tui.requestRender()) }
+        kind === 'agents'
+          ? // Only those apart from the message: the others are stopped with it.
+            { runs: () => runs, stops: (run: ShownRun) => run.stop !== undefined && !run.ended(), stop: (run: ShownRun) => run.stop?.() }
+          : { runs: () => jobs.runs(), stop: (run: ShownRun) => void jobs.stop(run).then(() => tui.requestRender()) }
       // A question that comes stays under it: a key meant for the view must not answer it.
       const opened = createAgentsView({ ...VIEWS[kind], ...listed, asked: () => layers.length > 0, close: () => show(undefined) })
       // Its times move also when nothing else does.
       view = { ...opened, kind, clock: setInterval(() => tui.requestRender(), 1000) }
     }
     tui.cover(view?.render)
+    rouse()
   }
 
   /** Something was opened or closed, so the keys may go somewhere else. */
   function arrange(): void {
+    if (layers.length === 0) for (const part of held.splice(0)) history.addChild(part)
     draw()
     tui.setFocus(layers.at(-1)?.focus ?? (typeof base === 'object' ? editor : null))
+    rouse()
   }
 
   function remove(layer: Layer): boolean {
@@ -168,8 +199,17 @@ export function createScreen(
     return index >= 0
   }
 
+  const printed = (text: string) => (text.trim() ? new Text(paint(cleanLines(text)), 0, 0) : new Spacer(1))
+
   function print(text: string): void {
-    history.addChild(text.trim() ? new Text(paint(cleanLines(text)), 0, 0) : new Spacer(1))
+    history.addChild(printed(text))
+    tui.requestRender()
+  }
+
+  /** Adds to the history what comes at any moment, once no question is open. */
+  function add(part: Component): void {
+    if (layers.length > 0) held.push(part)
+    else history.addChild(part)
     tui.requestRender()
   }
 
@@ -223,6 +263,23 @@ export function createScreen(
     }
   }
 
+  function watchAside(stop: () => void): Front['watch'] {
+    return (phase, model, about) => {
+      const { watch, run, line } = agentWindow({ phase, model, about }, seen)
+      const shown = { ...run, stop }
+      runs.push(shown)
+      tui.requestRender()
+      return {
+        ...watch,
+        end: (end) => {
+          watch.end(end)
+          // One that /new forgot says nothing.
+          if (runs.includes(shown)) add(line())
+        },
+      }
+    }
+  }
+
   const hold: Hold = <T>(message: string, open: (answer: (value: T, shown: string) => void) => Open) =>
     new Promise<T | typeof CANCEL_SYMBOL>((resolve) => {
       const finish = (value: T | typeof CANCEL_SYMBOL, shown: string) => {
@@ -255,6 +312,9 @@ export function createScreen(
   tui.addInputListener((data) => {
     // A key being let go is not a second press.
     if (isKeyRelease(data)) return undefined
+    lastKey = performance.now()
+    // What was written may be gone once the key is answered.
+    rouse()
     const asks = VIEW_KEYS.find(([key]) => matchesKey(data, key))?.[1]
     if (asks) {
       show(view?.kind === asks ? undefined : asks)
@@ -299,13 +359,15 @@ export function createScreen(
   return {
     interactive: true,
     print,
+    later: (text) => add(printed(text)),
     say,
     watch,
     windowed: true,
     prompts: createPrompts(tui, THEME, hold),
-    read: () =>
+    read: (due) =>
       new Promise((resolve) => {
-        const done = (message: string | undefined) => {
+        const done = (message: string | undefined | typeof WOKEN) => {
+          wake = undefined
           base = message === undefined ? 'idle' : 'working'
           arrange()
           resolve(message)
@@ -315,8 +377,19 @@ export function createScreen(
           done(message)
         }
         base = { leave: () => done(undefined) }
+        wake =
+          due &&
+          (() => {
+            // Nothing of the person is moved: not what they write, a question they have not answered or a view they read.
+            if (stopped || layers.length > 0 || view || editor.getText() !== '' || !due()) return
+            const left = lastKey + quietMs - performance.now()
+            if (left > 0) setTimeout(() => wake?.(), left)
+            else done(WOKEN)
+          })
         arrange()
       }),
+    rouse,
+    watchAside,
     async interruptible<T>(run: (signal: AbortSignal) => Promise<T>): Promise<T> {
       const controller = new AbortController()
       running = controller

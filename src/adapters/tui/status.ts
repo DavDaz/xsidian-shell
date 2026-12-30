@@ -15,11 +15,14 @@ export function formatStatus({
   context: { used, window, summaryAt },
   spent: { tokens, cost },
   model,
+  agents = 0,
   jobs = 0,
 }: {
   context: ContextUse
   spent: Spent
   model: string
+  /** How many explorers work in the background. */
+  agents?: number
   /** How many run in the background. */
   jobs?: number
 }): string {
@@ -27,7 +30,8 @@ export function formatStatus({
   const full = Math.min(CELLS, Math.round(share * CELLS))
   const gauge = `${'▰'.repeat(full)}${'▱'.repeat(CELLS - full)} ${Math.round(share * 100)}%`
   const spent = `${tokens < 1000 ? tokens : thousands(tokens)} tokens${cost === undefined ? '' : `, ~$${cost.toFixed(3)}`}`
-  const running = jobs > 0 ? ` · ${jobs} job${jobs === 1 ? '' : 's'}` : ''
+  const many = (count: number, one: string) => (count > 0 ? ` · ${count} ${one}${count === 1 ? '' : 's'}` : '')
+  const running = many(agents, 'agent') + many(jobs, 'job')
   return `${dim('Context ')}${(share >= WARNING ? yellow : dim)(gauge)}${dim(` (${thousands(Math.max(0, summaryAt - used))} to compact) · Spent ${spent}${running} · ${shortModel(model)}`)}`
 }
 

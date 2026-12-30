@@ -240,7 +240,7 @@ async function screen(source = SERVING, prepare: (project: string, home: string)
   await sees('0% (83k to compact) · Spent 0 tokens')
   /** The last line of an answer, after which the next message is read: what is typed before is discarded. */
   const answered = () => sees('Context: 40k of 100k (40%)')
-  return { child, project, send, press, sees, answered }
+  return { child, project, send, press, sees, answered, plain }
 }
 
 test('on the screen a message adds to what was spent, /new empties the context only, and /exit leaves no job', async () => {
@@ -379,4 +379,87 @@ test('on the screen the agent delegates to two explorers and then to a worker, a
   await sees('STORE REPORT a.ts:1')
   await sees('routes broke')
   await send('/exit')
+}, 30_000)
+
+/**
+ * A model for the screen that leaves two explorers in the background. The first reports once the file `release` is
+ * there. The second never answers, whatever it is told.
+ */
+const leaving = (release: string) => `import { existsSync } from 'node:fs'
+export default (xsidian) => {
+  class Leaving extends xsidian.Model {
+    config = { modelId: 'leaving' }
+    updateConfig(config) { Object.assign(this.config, config) }
+    getConfig() { return this.config }
+    async *stream(messages) {
+      const text = (message) => message.content.map((block) => block.text ?? '').join(' ')
+      const task = /Your task:\\n(.*)/.exec(text(messages[0]))?.[1]
+      const results = messages.filter((message) => message.content.some((block) => block.type === 'toolResultBlock')).length
+      const answer = (summary) => ['strands_structured_output', { done: true, summary, checks: [], commit: '', risks: [] }]
+      let call
+      if (task === 'Find the routes') await new Promise(() => {})
+      else if (task === 'Find the store') {
+        while (!existsSync(${JSON.stringify(release)})) await new Promise((done) => setTimeout(done, 20))
+        call = results === 0 ? ['list_files', {}] : ['strands_structured_output', { report: 'STORE REPORT a.ts:1' }]
+      } else if (text(messages.at(-1)).includes('Reports of explorers')) {
+        call = answer(text(messages.at(-1)).includes('STORE REPORT') ? 'Read the report of the store.' : 'No report.')
+      } else if (results === 0) {
+        const task = (label, task) => ({ agent: 'explorer', label, task })
+        call = ['delegate', { background: true, tasks: [task('map the store', 'Find the store'), task('map the routes', 'Find the routes')] }]
+      } else call = answer('Left them working.')
+      const [name, input] = call
+      yield { type: 'modelMessageStartEvent', role: 'assistant' }
+      yield { type: 'modelContentBlockStartEvent', start: { type: 'toolUseStart', name, toolUseId: 'call-' + messages.length } }
+      yield { type: 'modelContentBlockDeltaEvent', delta: { type: 'toolUseInputDelta', input: JSON.stringify(input) } }
+      yield { type: 'modelContentBlockStopEvent' }
+      yield { type: 'modelMessageStopEvent', stopReason: 'toolUse' }
+      yield { type: 'modelMetadataEvent', usage: { inputTokens: 1000, outputTokens: 10, totalTokens: 1010 } }
+    }
+  }
+  xsidian.provider({ id: 'demo', models: [${JSON.stringify(modelEntry('one'))}], create: () => new Leaving() })
+}
+`
+
+test('on the screen an explorer left in the background starts a turn as it reports, and /exit does not wait for another', async () => {
+  const release = join(tempDirectory(), 'release')
+  const { child, send, press, sees } = await screen(leaving(release))
+
+  await send('look around')
+  await sees('✓ delegate explorer: map the store, map the routes (in the background)')
+  await sees('Left them working.')
+  await sees('Context: 1k of 100k')
+  await sees('2 agents · one')
+  // Half written, so the report has to wait.
+  await press('not yet')
+  writeFileSync(release, '')
+
+  await sees('✓ explorer · map the store · 1 step · ')
+  await sees('1 agent · one')
+  await press('\x03')
+  await sees('Going on with the report of: map the store')
+  await sees('Read the report of the store.')
+  await sees('Context: 1k of 100k')
+
+  const left = performance.now()
+  await send('/exit')
+
+  expect(await child.exited).toBe(0)
+  expect(performance.now() - left).toBeLessThan(5_000)
+}, 30_000)
+
+test('on the screen a turn of reports that breaks before it starts is not tried again', async () => {
+  const release = join(tempDirectory(), 'release')
+  const { child, project, send, sees, plain } = await screen(leaving(release))
+  await send('look around')
+  await sees('Context: 1k of 100k')
+
+  write(project, 'xsidian-shell.config.json', '{')
+  writeFileSync(release, '')
+  await sees('Going on with the report of: map the store')
+  await sees('xsidian-shell.config.json')
+  await Bun.sleep(1_000)
+
+  expect(plain().split('Going on with the report of')).toHaveLength(2)
+  await send('/exit')
+  expect(await child.exited).toBe(0)
 }, 30_000)

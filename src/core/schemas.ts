@@ -107,6 +107,10 @@ export const Delegation = z.object({
     .min(1)
     .max(3)
     .describe('Up to 3 explorers, or one worker alone'),
+  background: z
+    .boolean()
+    .optional()
+    .describe('Only for explorers: answer at once, and their reports arrive later by themselves. Without it you wait for them'),
 })
 
 export type Delegation = z.infer<typeof Delegation>

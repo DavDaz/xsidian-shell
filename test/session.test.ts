@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { WOKEN } from '../src/adapters/tui/screen.ts'
 import { completions, runSession, type Actions } from '../src/adapters/tui/session.ts'
 import { XsidianError } from '../src/core/errors.ts'
 
@@ -143,4 +144,25 @@ test('completes the commands of /help, which speaks of no extension', async () =
   for (const { name } of offered) expect(help).toContain(`\n/${name}`)
   expect(offered.find((command) => command.name === 'model')?.description).toBe('[text] chooses the model of every agent, from a list to search')
   expect(help).not.toContain('extension')
+})
+
+test('a read that a report woke starts the turn of the reports, and one that fails does not end the session', async () => {
+  const reads: (string | symbol)[] = [WOKEN, WOKEN, '/exit']
+  const printed: string[] = []
+  const asked: unknown[] = []
+  let turns = 0
+  const due = () => true
+  const { done, actions } = fakeActions({
+    reports: {
+      due,
+      go: async () => {
+        if (turns++ === 0) throw new XsidianError('No model.')
+      },
+    },
+  })
+
+  await runSession({ print: (text) => void printed.push(text), read: async (wakes) => (asked.push(wakes), reads.shift() as string) }, actions)
+
+  expect([turns, done, printed]).toEqual([2, [], ['\nNo model.']])
+  expect(asked).toEqual([due, due, due])
 })

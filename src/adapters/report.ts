@@ -64,6 +64,9 @@ export function jobState({ end, elapsed }: Job): string {
 
 export const jobLine = (job: Job) => `#${job.id} ${jobState(job)}: ${oneLine(job.command)}`
 
+/** Said as a turn starts by itself. */
+export const formatGoingOn = (labels: string[]) => `Going on with the report of: ${labels.map(clean).join(', ')}`
+
 /** Said when a job ends by itself. */
 export const formatJobEnded = (job: Job) => `Job ${jobLine(job)}`
 
@@ -152,13 +155,14 @@ export function formatCall({ name, input, refused }: Pick<ToolCall, 'name' | 'in
   const start = from ?? offset
   const line = typeof start === 'number' ? ` from ${start}` : ''
   const target = [what, where].filter(Boolean).join(' in ') || edited(edits)
-  const later = background === true && typeof command === 'string' ? ' (in the background)' : ''
+  const later = background === true && (typeof command === 'string' || name === 'delegate') ? ' (in the background)' : ''
   return `  · ${clean(name)}${target ? ` ${target}` : ''}${line}${later}${refused ? ' (refused)' : ''}`
 }
 
 const MAX_SUMMARY = 300
 
-function gist(text: string): string {
+/** The start of a long text, on one line. */
+export function gist(text: string): string {
   const line = clean(text)
   return line.length <= MAX_SUMMARY ? line : `${line.slice(0, MAX_SUMMARY - 1)}…`
 }

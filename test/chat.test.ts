@@ -7,10 +7,12 @@ import { GitProject } from '../src/adapters/git-project.ts'
 import { GitWorkspace } from '../src/adapters/git-workspace.ts'
 import { createShell } from '../src/adapters/shell.ts'
 import type { AgentRequest, Conversation } from '../src/core/agent-runner.ts'
+import { createBackground } from '../src/core/background.ts'
 import { createChat, type ChatRun, type PlanChoice } from '../src/core/chat.ts'
 import type { LargeInput, LargeResult } from '../src/core/large.ts'
 import type { Offer } from '../src/core/commit.ts'
 import { ChatTurn } from '../src/core/schemas.ts'
+import { snapshot } from '../src/core/phases/verify.ts'
 import { AgentError } from '../src/core/errors.ts'
 import type { Step } from '../src/core/flow.ts'
 import type { z } from 'zod'
@@ -82,8 +84,10 @@ async function setup({
     verifier: { runner: reviewer.runner, maxTurns: 12 },
     correct: async () => corrects,
   }
+  const background = createBackground()
   const chat = createChat({
     conversation,
+    reports: background,
     project: await GitProject.open(root, exclude),
     workspace: new GitWorkspace(root, exclude),
     history: new GitHistory(root),
@@ -99,8 +103,14 @@ async function setup({
       confirm: async (question) => (asked.push(question), confirms),
     })
   const say = (message: string, signal?: AbortSignal) => chat.say(message, run, signal)
+  const report = (signal?: AbortSignal) => chat.report(run, signal)
+  /** An explorer of the background that ended. */
+  async function ended(label: string, text = `## explorer: ${label}\nreport of ${label}`) {
+    background.start([{ label, since: await snapshot(new GitWorkspace(root, exclude)), run: async () => text }])
+    await Bun.sleep(0)
+  }
 
-  return { root, chat, run, say, commit, offered, inputs, requests, reviews: reviewer.requests, commands, baselines, steps, offers, asked, log, resets: () => resets }
+  return { root, chat, run, say, report, ended, background, commit, offered, inputs, requests, reviews: reviewer.requests, commands, baselines, steps, offers, asked, log, resets: () => resets }
 }
 
 const planned = (): LargeResult => ({
@@ -651,4 +661,231 @@ test('a resume that fails is not forgotten either', async () => {
 
   expect(requests[1]?.prompt).toContain('read them again')
   expect(baselines).toEqual([1, 1])
+})
+
+test('with no report there is no turn that starts by itself', async () => {
+  const { say, report, requests, ended, background } = await setup({ turns: [talking] })
+  await say('look at the store')
+
+  expect(await report()).toBeUndefined()
+  expect(requests).toHaveLength(1)
+
+  await ended('the store')
+  await report()
+
+  expect(await report()).toBeUndefined()
+  expect(requests).toHaveLength(2)
+  expect(background.waiting()).toEqual([])
+})
+
+test('a turn of reports has them all, marked as not of the person, and the review still has their message as R1', async () => {
+  const { say, report, ended, requests, reviews, commit } = await setup({ turns: [talking, changing('a.ts', '2\n', risk)] })
+  await say('make the store a two')
+  await ended('the store')
+  await ended('the routes')
+
+  const outcome = await report()
+
+  const prompt = requests[1]!.prompt
+  for (const part of ['not words of the person', 'report of the store', 'report of the routes']) expect(prompt).toContain(part)
+  expect(prompt).toContain('The person wrote nothing since your last message')
+  expect(outcome).toMatchObject({ files: ['a.ts'], review: { status: 'approved' } })
+  expect(reviews[0]!.prompt).toContain('R1')
+  expect(reviews[0]!.prompt).toContain('make the store a two')
+  for (const part of ['report of the store', 'wrote nothing']) expect(reviews[0]!.prompt).not.toContain(part)
+  expect((await commit()).status).toBe('committed')
+})
+
+test('a turn of reports is not part of the request of a plan', async () => {
+  const { say, report, ended, inputs } = await setup({ turns: [talking, talking, big], choice: 'plan' })
+  await say('look at the store')
+  await ended('the store')
+  await report()
+
+  await say('now add budgets')
+
+  expect(inputs[0]!.request).toBe('look at the store\n\nnow add budgets')
+})
+
+test('a task found large in a turn of reports is offered as a plan of what the person asked', async () => {
+  const { say, report, commit, ended, inputs, requests } = await setup({ turns: [changing('a.ts', '2\n'), big], choice: 'plan' })
+  await say('add budgets')
+  await commit()
+  await ended('the store')
+
+  await report()
+
+  expect(inputs[0]!.request).toBe('add budgets')
+
+  const here = await setup({ turns: [talking, big, talking], choice: 'here' })
+  await here.say('add budgets')
+  await here.ended('the store')
+  await here.report()
+
+  expect(here.requests[2]!.prompt).toContain('without a plan')
+  expect(here.requests[2]!.prompt).not.toContain('report of the store')
+  expect(requests).toHaveLength(2)
+})
+
+test('the reports go with the message of the person, before it, and only once', async () => {
+  const { say, ended, requests, report } = await setup({ turns: [talking] })
+  await ended('the store')
+
+  await say('and what now?')
+  await say('and then?')
+
+  const [first, second] = requests.map((one) => one.prompt)
+  expect(first!.indexOf('report of the store')).toBeGreaterThanOrEqual(0)
+  expect(first!.indexOf('report of the store')).toBeLessThan(first!.indexOf('and what now?'))
+  expect(second).not.toContain('report of the store')
+  expect(await report()).toBeUndefined()
+})
+
+test('a report is told which files changed since it started', async () => {
+  const { root, say, ended, requests } = await setup({ turns: [talking] })
+  await ended('the store')
+  write(root, 'b.ts', '2\n')
+  await say('one')
+  await ended('the routes')
+  await say('two')
+
+  expect(requests[0]!.prompt).toContain('Files that changed since it started: b.ts.')
+  expect(requests[1]!.prompt).toContain('Files may have changed since it started')
+})
+
+test('the agent is told once that the person stopped one, with the next message and in no turn of its own', async () => {
+  const { say, background, requests } = await setup({ turns: [talking] })
+  background.start([{ label: 'the store', since: new Map(), run: (signal) => new Promise((done) => signal.addEventListener('abort', () => done(''))) }])
+  background.stop(1)
+  await Bun.sleep(0)
+  expect(background.due()).toBe(false)
+
+  await say('one')
+  await say('two')
+
+  expect(requests[0]!.prompt).toContain('## explorer: the store\nThe person stopped it')
+  expect(requests[1]!.prompt).not.toContain('stopped it')
+})
+
+test('a turn stopped before the agent had the reports keeps them for the next message, and starts no other', async () => {
+  const { report, say, ended, requests, background } = await setup({ turns: [talking], verify: ['true'] })
+  await say('look')
+  await ended('the store')
+  const stop = new AbortController()
+  stop.abort()
+
+  await report(stop.signal)
+
+  expect(requests.map((one) => one.prompt).join()).not.toContain('report of the store')
+  expect([background.waiting().length, background.due()]).toEqual([1, false])
+  await say('go on')
+  expect(requests.at(-1)!.prompt).toContain('report of the store')
+})
+
+test('a turn that breaks before the agent had the reports keeps them, and one that breaks after does not give them again', async () => {
+  let broken = false
+  const early = await setup({ turns: [talking], verify: ['false'], another: async () => { if (broken) throw new Error('no terminal'); return undefined } })
+  await early.ended('the store')
+  broken = true
+
+  await expect(early.report()).rejects.toThrow('no terminal')
+
+  expect([early.background.waiting().length, early.background.due()]).toEqual([1, false])
+
+  const failing: Turn = () => {
+    throw new AgentError('Throttled', FAKE_TOKENS)
+  }
+  const late = await setup({ turns: [failing, talking] })
+  await late.ended('the store')
+  await late.say('go').catch(() => {})
+
+  expect(late.requests[0]!.prompt).toContain('report of the store')
+  expect(late.background.waiting()).toEqual([])
+})
+
+test('reset stops the explorers of the background and forgets their reports', async () => {
+  const { chat, say, ended, background, requests } = await setup({ turns: [talking] })
+  await ended('the store')
+  let stopped = false
+  background.start([
+    { label: 'the routes', since: new Map(), run: (signal) => new Promise((done) => signal.addEventListener('abort', () => ((stopped = true), done('late')))) },
+  ])
+
+  chat.reset()
+  await Bun.sleep(0)
+
+  expect([stopped, background.running(), background.waiting()]).toEqual([true, [], []])
+  await say('hello')
+  expect(requests[0]!.prompt).not.toContain('report of')
+})
+
+test('a reset the conversation refuses keeps the reports', async () => {
+  const { chat, ended, background } = await setup({
+    turns: [talking],
+    resetting: () => {
+      throw new Error('no model')
+    },
+  })
+  await ended('the store')
+
+  expect(() => chat.reset()).toThrow('no model')
+
+  expect(background.waiting()).toHaveLength(1)
+})
+
+test('what a turn of reports changes is left out of nothing: a failed check goes back to it, and a risk not judged stays', async () => {
+  const unsure = { requirements: [{ id: 'R1', verdict: 'not_checked', reason: 'cannot' }], findings: [] }
+  const { say, report, ended, reviews } = await setup({
+    turns: [talking, changing('a.ts', '2\n', risk), changing('b.ts', '2\n')],
+    reviews: [unsure, approval],
+  })
+  await say('change both')
+  await ended('the store')
+  await report()
+
+  await say('and b')
+
+  expect(reviews).toHaveLength(2)
+  expect(reviews[1]!.prompt).toContain('a.ts')
+  expect(reviews[1]!.prompt).toContain('item 2 (permissions)')
+})
+
+test('a report that ends while its message is worked on goes in no attempt of it, but in the turn after', async () => {
+  let late: (() => void) | undefined
+  const { say, report, requests } = await setup({
+    turns: [
+      (root) => {
+        late?.()
+        write(root, 'a.ts', '2\n')
+        return answer('Changed a.ts')
+      },
+      changing('b.ts', '2\n'),
+      talking,
+    ],
+    // Fails only between the two edits, so the message takes a second attempt.
+    verify: ['test "$(cat a.ts)$(cat b.ts)" != 21'],
+  }).then((made) => {
+    late = () => void (made.background.start([{ label: 'the store', since: new Map(), run: async () => 'STORE REPORT' }]), (late = undefined))
+    return made
+  })
+
+  await say('make them two')
+
+  expect(requests).toHaveLength(2)
+  expect(requests.map((one) => one.prompt).join()).not.toContain('STORE REPORT')
+  await report()
+  expect(requests[2]!.prompt).toContain('STORE REPORT')
+})
+
+test.each([
+  ['blocks', [refusal], /blocks/],
+  ['breaks', [], /broke/],
+])('a risky change in a turn of reports is not committed when its review %s', async (_, reviews, why) => {
+  const { say, ended, report, commit } = await setup({ turns: [talking, changing('a.ts', '2\n', risk)], reviews })
+  await say('look around')
+  await ended('one')
+  await report().catch(() => {})
+
+  expect(await commit()).toMatchObject({ status: 'unavailable', reason: expect.stringMatching(why) })
+  expect(await report()).toBeUndefined()
 })

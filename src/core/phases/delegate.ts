@@ -2,6 +2,7 @@
 // a fresh agent, given a task written for it, and answers with a report.
 import { addTokens, toolTurns, type Actions, type AgentResponse, type AgentRunner, type Tokens } from '../agent-runner.ts'
 import { projectContext } from '../context.ts'
+import type { Background } from '../background.ts'
 import { AgentError, XsidianError } from '../errors.ts'
 import type { Project, Workspace } from '../project.ts'
 import { DelegatedWork, DOUBTFUL_RISK, ExplorerReport, HIGH_RISKS, type Delegation } from '../schemas.ts'
@@ -13,8 +14,8 @@ export type DelegatedTask = Delegation['tasks'][number]
 
 export interface Delegates {
   project: Project
-  /** A fresh explorer. */
-  explorer(): AgentRunner
+  /** A fresh explorer. `stop`: given for one of the background, which the person stops with it. */
+  explorer(stop?: () => void): AgentRunner
   /** A fresh worker, whose writing tools fill `actions` and whose commands `signal` stops. */
   worker(actions: Actions, signal?: AbortSignal): AgentRunner
   /** The one the worker writes through. */
@@ -159,4 +160,32 @@ export async function delegate(delegates: Delegates, tasks: DelegatedTask[], act
     throw new XsidianError('A worker goes alone in its call, so nothing was run. Call delegate with the worker only, and with the others in another call.')
   }
   return change(delegates, worker, actions, signal)
+}
+
+/**
+ * Starts explorers that work apart from the message, each with a signal of its own, and gives their numbers. What one
+ * spends is of no message. `shown` makes its report of its section.
+ */
+export async function delegateApart(
+  delegates: Delegates,
+  tasks: DelegatedTask[],
+  background: Background,
+  shown: (section: string) => string = (section) => section,
+): Promise<number[]> {
+  if (tasks.some((task) => task.agent === 'worker')) {
+    throw new XsidianError('Only explorers work in the background, so nothing was run. Call delegate with the worker without background.')
+  }
+  const since = await snapshot(delegates.workspace)
+  return background.start(
+    tasks.map((task) => ({
+      label: task.label,
+      since,
+      async run(signal, stop) {
+        // Made before anything is awaited, so it is configured as the message that started it.
+        const explorer = delegates.explorer(stop)
+        const { sections } = await explore({ ...delegates, explorer: () => explorer, spent: () => {} }, [task], signal)
+        return shown(sections[0]!)
+      },
+    })),
+  )
 }

@@ -2,7 +2,7 @@
 import { parseInput, SCREEN_COMMANDS, type Input } from '../arguments.ts'
 import { formatError } from '../report.ts'
 import type { Completion } from './complete.ts'
-import type { Screen } from './screen.ts'
+import { WOKEN, type Screen } from './screen.ts'
 
 /** What a message can set off. Each one shows its own result. */
 export interface Actions {
@@ -22,6 +22,8 @@ export interface Actions {
   jobs(): void
   resume(feature: string | undefined): Promise<unknown>
   doctor(): Promise<unknown>
+  /** What starts a turn by itself: whether there is a report to go on with, and the turn that does. */
+  reports?: { due(): boolean; go(): Promise<unknown> }
 }
 
 /** Each command of the screen, in the order it is listed. */
@@ -57,7 +59,11 @@ Alt+A opens /agents and Alt+J /jobs, also while one works.
 Anything else is a message: it calls Bedrock and spends tokens. It is remembered until
 /new or leaving. A large task is offered as a plan in tasks before anything is changed.
 Esc stops it, or cancels a question. Ctrl-C clears the text, leaves when there
-is none, and quits while xsidian-shell works.`
+is none, and quits while xsidian-shell works.
+Explorers it leaves in the background go on while you converse. Each report starts a
+turn by itself, which spends tokens, once nothing is written or asked. Esc stops
+your message and not them: in /agents, s stops the one pointed at. /new or leaving
+stops them all.`
 
 /** One word that names a command is more likely a forgotten slash than a message. */
 async function oneWord(word: string, print: Screen['print'], actions: Actions): Promise<void> {
@@ -86,8 +92,12 @@ async function answer(input: Input, print: Screen['print'], actions: Actions): P
 /** Ends when the person leaves. A message that fails does not end it. */
 export async function runSession({ read, print }: Pick<Screen, 'read' | 'print'>, actions: Actions): Promise<void> {
   for (;;) {
-    const message = await read()
+    const message = await read(actions.reports?.due)
     if (message === undefined) return
+    if (message === WOKEN) {
+      await actions.reports!.go().catch((error: unknown) => print(`\n${formatError(error)}`))
+      continue
+    }
     const input = parseInput(message)
     if (input.name === 'exit') return
     if (input.name === 'empty') continue

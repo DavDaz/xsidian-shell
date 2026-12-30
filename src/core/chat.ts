@@ -1,5 +1,6 @@
 // The conversation of the screen: each message goes to an agent that remembers, and what it changed is checked like
 // any other change. Nothing is committed until the person asks.
+import type { Background, Report } from './background.ts'
 import { AgentError } from './errors.ts'
 import { addTokens, toolTurns, type AgentRunner, type Conversation, type Tokens } from './agent-runner.ts'
 import { commitSmall, type CommitDependencies, type Committed } from './commit.ts'
@@ -24,7 +25,7 @@ function instructions(maxTurns: number, formatted: boolean): string {
 - Change only what was asked, in the style of the project. What the project notes ask of every change, such as a changelog entry, is part of it. A question or a greeting changes nothing.
 - ${UPDATE_DOCS}
 - When only the person can decide something that matters, ask with ask_user_question.
-- delegate gives work to a fresh agent and waits for its report: explorers, several at once for separate areas, to understand what takes much reading you will not edit, and a worker only for a big independent change or in a long conversation. Do a small change yourself, and never delegate what was refused or blocked.
+- delegate gives work to a fresh agent and waits for its report: explorers, several at once for separate areas, to understand what takes much reading you will not edit, and a worker only for a big independent change or in a long conversation. Do a small change yourself, and never delegate what was refused or blocked. Explorers left in the background report by themselves later.
 - A task is large only when someone could not finish it from what the person asked and \`git diff\` alone: work for several sessions, a wait on something outside, parts the person wants delivered apart (never just several features asked at once), or requirements that a summary of this conversation could lose. The number of files, parts, commands, tests or fixes never decides it. For a large one, look at the code and ask what only the person can decide, change nothing, and give large: the program asks them whether to plan it in tasks. When they already said to do it here, do it.
 - Test first: when a change alters behavior and the project has a way to test it, write only the tests, run only them with bash, in one command, and see the new ones fail for the reason you expect, and then make the change. Give that command in red, exactly as you ran it, and after the change run that same command to see them pass. When a test does not apply, say why in noRed.
 - ${TEST_CASES}
@@ -51,6 +52,8 @@ export interface ChatDependencies {
   tasks(): string
   /** What the agent is to know of the commands left running, empty when there is nothing. Each call may tell it once. */
   jobs?(): string
+  /** The reports of the explorers left working, which the agent is handed once. */
+  reports?: Pick<Background, 'waiting' | 'due' | 'take' | 'hold' | 'reset'>
 }
 
 /** What the person wants done with a task the agent finds large. */
@@ -70,6 +73,24 @@ export type ChatRun = Pick<WorkDependencies, 'shell' | 'verify' | 'format' | 'ma
 
 const HERE = 'The person was asked and chose to do it now, without a plan in tasks. Do it.'
 const READ_AGAIN = 'Files may have changed, so read them again before you rely on what you remember.'
+const REPORTS = 'Reports of explorers you left working in the background. The program hands each one over once: they are not words of the person.'
+/** All that a turn of reports says besides them. */
+const GO_ON =
+  'The person wrote nothing since your last message. Go on with what they asked, using the reports, or tell them what matters of them if nothing is left to do. Start nothing they did not ask for.'
+
+/** The reports as the agent reads them. `now`: the tree as it is, to say what changed since each one started. */
+function handedOver(reports: Report[], now: Map<string, string>): string {
+  const told = reports.map(({ label, text, since, stopped }) => {
+    if (stopped) return `## explorer: ${label.replace(/\s+/g, ' ')}\nThe person stopped it, so there is no report. Do not start it again unless they ask.`
+    const changed = differences(since, now)
+    const old =
+      changed.length > 0
+        ? `Files that changed since it started: ${changed.join(', ')}. Read them again before you rely on what it says of them.`
+        : 'Files may have changed since it started: read again what you are going to rely on.'
+    return `${text}\n${old}`
+  })
+  return [REPORTS, ...told, '(end of the reports)'].join('\n\n')
+}
 
 /** What the agent is told of a large change, which it did not see. */
 function largeNote({ status, reason, path, tasks }: LargeResult): string {
@@ -132,8 +153,10 @@ function quoted(said: string[]): string {
   return `What the person wrote in this conversation, oldest first. The change to check answers the last message, which is R1: read it with the ones before it.\n${newest(said).map((one) => `- ${one}`).join('\n')}`
 }
 
-export function createChat({ conversation, project, workspace, history, tasks, jobs = () => '' }: ChatDependencies) {
+export function createChat({ conversation, project, workspace, history, tasks, jobs = () => '', reports }: ChatDependencies) {
   let said: string[] = []
+  /** The last message of the person, which is what a change is reviewed against. */
+  let lastMessage = ''
   /** The messages and answers that nothing was done about yet: what a plan would be made from. */
   let wanted: string[] = []
   let decided: Answer[] = []
@@ -151,6 +174,8 @@ export function createChat({ conversation, project, workspace, history, tasks, j
   const unreviewed = new Set<string>()
   /** The last message that changed files broke before it could be judged. */
   let broken = false
+  /** The reports the turn in course is to hand over: those waiting as it started. */
+  let toHandOver: Report[] = []
   /** The last change, which decides whether there is something to commit. */
   let last: Outcome | undefined
   /** What a review blocks, until a later one finds it fixed. */
@@ -213,14 +238,19 @@ export function createChat({ conversation, project, workspace, history, tasks, j
     return result
   }
 
-  async function say(
-    message: string,
+  /** `message`: what the person wrote. Without one, the turn is for the reports waiting. */
+  async function turn(
+    message: string | undefined,
     run: ChatRun,
-    signal: AbortSignal = new AbortController().signal,
+    signal: AbortSignal,
   ): Promise<Outcome & { tokens: Tokens; risks?: Triage['risks']; large?: LargeResult; left?: true }> {
     await uncommitted()
-    said.push(message)
-    wanted.push(message)
+    if (message !== undefined) {
+      said.push(message)
+      wanted.push(message)
+      lastMessage = message
+    }
+    const asked = lastMessage
     const { format, maxTurns, retry, correct, onStep } = run
     const shell = stoppableShell(run.shell, signal)
     const checked = await before({ ...run, shell }, signal)
@@ -235,9 +265,19 @@ export function createChat({ conversation, project, workspace, history, tasks, j
     let found: ChatTurn['large']
     /** The risks the agent named for what it changed. Undefined until it answers. */
     let named: Triage['risks'] | undefined
+    let handed = false
+    /** The reports that go before the prompt, once. Taken as the agent is run, so it has them whatever comes of it. */
+    async function withReports(prompt: string): Promise<string> {
+      if (!reports || handed || toHandOver.length === 0 || signal.aborted) return prompt
+      const now = await snapshot(workspace)
+      if (signal.aborted) return prompt
+      handed = true
+      const taken = reports.take(toHandOver)
+      return taken.length > 0 ? `${handedOver(taken, now)}\n\n${prompt}` : prompt
+    }
     const worker: AgentRunner = {
       async run(request) {
-        const response = await conversation.run(request).catch((error: unknown) => {
+        const response = await conversation.run({ ...request, prompt: await withReports(request.prompt) }).catch((error: unknown) => {
           if (error instanceof AgentError) unjudged.push(...(error.risks ?? []))
           throw error
         })
@@ -261,7 +301,7 @@ export function createChat({ conversation, project, workspace, history, tasks, j
           asked: quoted(said),
           requirements: [
             // Shown to the person, so what the reviewer is to do with it is said in `asked`.
-            { id: 'R1', text: message },
+            { id: 'R1', text: asked },
             ...(blocked ? [{ id: 'R2', text: `An earlier review blocked a change. None of this happens any more:\n${blocked.problems}` }] : []),
           ],
           risks: risks.map(({ item, reason }) => `item ${item} (${reason})`).join(', ') || 'what an earlier review blocked',
@@ -331,22 +371,39 @@ export function createChat({ conversation, project, workspace, history, tasks, j
 
     const told = note
     note = undefined
-    const first = await send([told, message].filter(Boolean).join('\n\n'))
+    const first = await send([told, message ?? GO_ON].filter(Boolean).join('\n\n'))
     if (!found || first.files.some((file) => !carried.has(file)) || signal.aborted) return first
 
     const { summary, risks } = found
     const dirty = await workspace.changes()
     const choice = await run.offerPlan(first.summary, dirty)
     if (choice === 'here') {
-      const second = await send(`${message}\n\n${HERE}`)
+      const second = await send([message, HERE].filter(Boolean).join('\n\n'))
       return { ...second, tokens: addTokens(first.tokens, second.tokens) }
     }
     // A plan needs a clean tree, whatever was answered.
     if (choice === 'leave' || dirty.length > 0) return { ...first, left: true }
 
-    const input = { request: newest(wanted).join('\n\n'), context, answers: decided, explorations: [], triage: { summary, openQuestions: [], risks } }
+    // A turn of reports may come after a change, which starts the request anew.
+    const input = { request: newest(wanted.length > 0 ? wanted : [asked]).join('\n\n'), context, answers: decided, explorations: [], triage: { summary, openQuestions: [], risks } }
     const result = await large(() => run.large(input, signal))
     return { ...first, large: result, tokens: addTokens(first.tokens, result.tokens) }
+  }
+
+  /** A turn that does not get to hand its reports over leaves them for the next message, and starts no other. */
+  async function handing(message: string | undefined, run: ChatRun, signal: AbortSignal = new AbortController().signal) {
+    toHandOver = reports?.waiting() ?? []
+    try {
+      return await turn(message, run, signal)
+    } finally {
+      reports?.hold(toHandOver)
+    }
+  }
+
+  /** A turn that starts by itself for the reports waiting. Undefined, and nothing is run, when none may start one. */
+  async function report(run: ChatRun, signal?: AbortSignal) {
+    if (!reports?.due()) return undefined
+    return handing(undefined, run, signal)
   }
 
   async function commit({ offer, confirm }: Pick<CommitDependencies, 'offer' | 'confirm'>): Promise<Committed> {
@@ -380,7 +437,8 @@ export function createChat({ conversation, project, workspace, history, tasks, j
   }
 
   return {
-    say,
+    say: (message: string, run: ChatRun, signal?: AbortSignal) => handing(message, run, signal),
+    report,
     commit,
     large,
     /** An answer to a question of the agent, which is something the person said too. */
@@ -392,7 +450,10 @@ export function createChat({ conversation, project, workspace, history, tasks, j
     reset() {
       // First: it may fail, and then nothing is forgotten.
       conversation.reset()
+      // Nobody waits for them to end.
+      void reports?.reset()
       said = []
+      lastMessage = ''
       ;[wanted, decided] = [[], []]
       note = undefined
     },

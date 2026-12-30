@@ -71,3 +71,12 @@ test('says how many jobs run, before the model, and nothing when none does', () 
   expect(at(0)).toEndWith('Spent 0 tokens, ~$0.000 · ergo-1.0')
   expect(at()).toBe(at(0))
 })
+
+test('says how many explorers work in the background, before the jobs', () => {
+  const said = (agents: number, jobs: number) =>
+    plain(formatStatus({ context: { used: 0, window: 200_000, summaryAt: 183_616 }, spent: { tokens: 0, cost: 0 }, model: ERGO, agents, jobs }))
+
+  expect(said(0, 0)).not.toContain('agent')
+  expect(said(1, 0)).toEndWith('· Spent 0 tokens, ~$0.000 · 1 agent · ergo-1.0')
+  expect(said(2, 1)).toEndWith('· 2 agents · 1 job · ergo-1.0')
+})
