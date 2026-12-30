@@ -2,10 +2,10 @@
 // Every other agent has a window of its own: its last steps while it works, one line once it ends well. Ctrl+O opens
 // everything, with what each tool gave.
 import { Text, truncateToWidth, type Component } from '@earendil-works/pi-tui'
-import type { RunEnd, RunWatch, ToolCall } from '../../core/agent-runner.ts'
+import type { RunEnd, RunWatch, Summarized, ToolCall } from '../../core/agent-runner.ts'
 import type { Phase } from '../config.ts'
 import { estimateCost } from '../pricing.ts'
-import { clean, cleanLines, formatCall, formatElapsed } from '../report.ts'
+import { clean, cleanLines, formatCall, formatElapsed, thousands } from '../report.ts'
 import { card, inside } from './card.ts'
 import { markdown } from './markdown.ts'
 import { dim, green, magenta, red, yellow } from './paint.ts'
@@ -105,6 +105,19 @@ export interface Seen {
   changed(): void
 }
 
+/** What is said of a summary: the messages it took the place of are no longer sent. */
+const summaryTitle = ({ before, after }: Summarized) => `Compacted · ${thousands(before)} → ${thousands(after)} tokens`
+
+/** A summary in the history. Its text is what the agent remembers from now on. */
+function summaryCard(summary: Summarized, open: () => boolean): Component {
+  const text = new Text(dim(cleanLines(summary.text)), 0, 0)
+  return {
+    render: (width) =>
+      card({ title: summaryTitle(summary), hint: `ctrl+o to ${open() ? 'collapse' : 'expand'}`, rows: open() ? text.render(inside(width)) : [], color: dim }, width),
+    invalidate: () => text.invalidate(),
+  }
+}
+
 /** The run of the agent of the screen. What it does goes to the history as it happens, between what else is printed. */
 export function speaking(add: (part: Component) => void, { open, changed }: Seen): RunWatch {
   const steps: Step[] = []
@@ -127,6 +140,7 @@ export function speaking(add: (part: Component) => void, { open, changed }: Seen
       finish(steps, result, 0)
       changed()
     },
+    summarized: (summary) => say(summaryCard(summary, open)),
     end: () => {
       leave(steps)
       changed()
@@ -232,6 +246,10 @@ export function agentWindow({ phase, model, about }: AgentRun, { open, changed }
       },
       result: (result) => {
         finish(steps, result, 2)
+        changed()
+      },
+      summarized: (summary) => {
+        told.push({ said: new Text(`${summaryTitle(summary)}\n${dim(cleanLines(summary.text))}`, 0, 0) })
         changed()
       },
       end: (end) => {

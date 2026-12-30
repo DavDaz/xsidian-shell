@@ -602,8 +602,8 @@ test('a stopped message says so', () => {
 })
 
 test('says how much of the window the conversation takes', () => {
-  expect(formatContext({ used: 45_300, window: 1_048_568 })).toBe('Context: 45k of 1,048k (4%)')
-  expect(formatContext({ used: 0, window: 200_000 })).toBe('Context: 0k of 200k (0%)')
+  expect(formatContext({ used: 45_300, window: 1_048_568, summaryAt: 1_032_184 })).toBe('Context: 45k of 1,048k (4%)')
+  expect(formatContext({ used: 0, window: 200_000, summaryAt: 183_616 })).toBe('Context: 0k of 200k (0%)')
 })
 
 test('on the screen a feature is continued with its command', () => {

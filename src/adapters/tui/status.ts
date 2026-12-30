@@ -12,7 +12,7 @@ const WARNING = 0.8
 
 /** The model goes last, as a narrow terminal cuts the end. */
 export function formatStatus({
-  context: { used, window },
+  context: { used, window, summaryAt },
   spent: { tokens, cost },
   model,
   jobs = 0,
@@ -28,7 +28,7 @@ export function formatStatus({
   const gauge = `${'▰'.repeat(full)}${'▱'.repeat(CELLS - full)} ${Math.round(share * 100)}%`
   const spent = `${tokens < 1000 ? tokens : thousands(tokens)} tokens${cost === undefined ? '' : `, ~$${cost.toFixed(3)}`}`
   const running = jobs > 0 ? ` · ${jobs} job${jobs === 1 ? '' : 's'}` : ''
-  return `${dim('Context ')}${(share >= WARNING ? yellow : dim)(gauge)}${dim(` of ${thousands(window)} · Spent ${spent}${running} · ${shortModel(model)}`)}`
+  return `${dim('Context ')}${(share >= WARNING ? yellow : dim)(gauge)}${dim(` (${thousands(Math.max(0, summaryAt - used))} to compact) · Spent ${spent}${running} · ${shortModel(model)}`)}`
 }
 
 /** Tells what each run took as it ends, whether it ends well or not. */

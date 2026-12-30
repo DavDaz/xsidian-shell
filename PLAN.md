@@ -1131,6 +1131,17 @@ David asked whether commands in the background could be seen. They could not: on
 - An independent check before the commit found that a job stopped in its first second was told as failed, and that a group already gone could be signalled again if its number was reused. Both fixed.
 - A test that failed once in many runs was a real gap: a signal that came just after a command was launched, and before it was listened to, ended the program and left the command running. The signals are now listened to from before the launch, for a job and for a command in the foreground, which had it too. In the same way, the configuration is put back before a command that ended stops listening, and closing the terminal also removes the copy of a review.
 
+### Compaction in sight (2026-12-30)
+
+David asked how gentle-shell treats the context and to have the same. Compared: both summarize the older messages at the same point (16,384 tokens before the end of the window) and keep the same (20,000), as the numbers here were taken from it. What it had and we did not was to say it.
+
+- **A card says when it happened,** with the size of the messages before and after, and Ctrl+O shows the summary: the agent could forget a detail and nobody knew. A summary asked for with `/compact` has its own answer.
+- **The status line says what is left** until then (`133k to compact`) in the place of the size of the window, as gentle-shell.
+- The sizes of the card are an estimate of the messages alone, without the instructions and the tools, so they are lower than the status line.
+- Kept as gentle-shell: it does not summarize earlier in a large window. With Ergo that is about a million tokens, some 0.03 USD a call from the cache and 1 USD without it. `contextWindow` makes it earlier. Neither project has measured whether answers get worse with so much context.
+- Tried with Bedrock (Ergo, about 0.08 USD in two runs, `contextWindow` 30000 and 20000): with the smaller one it summarized twice in three messages, each with its card, and the agent still knew what the first file was for.
+- Left out: its notice to delegate from 150,000 tokens, as the agent of the screen has nobody to delegate to.
+
 ## Resume a document in gentle-shell
 
 `gentle-shell` runs apart from Pi, in `~/.gentle-shell`, and uses the AWS credentials of the terminal.

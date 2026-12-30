@@ -236,7 +236,7 @@ async function screen() {
     await press(message)
     await press('\r')
   }
-  await sees('of 100k · Spent 0 tokens')
+  await sees('0% (83k to compact) · Spent 0 tokens')
   /** The last line of an answer, after which the next message is read: what is typed before is discarded. */
   const answered = () => sees('Context: 40k of 100k (40%)')
   return { child, project, send, press, sees, answered }
@@ -244,11 +244,11 @@ async function screen() {
 
 test('on the screen a message adds to what was spent, /new empties the context only, and /exit leaves no job', async () => {
   const { child, project, send, press, sees, answered } = await screen()
-  const EMPTY = '▱▱▱▱▱▱▱▱ 0% of 100k'
+  const EMPTY = '▱▱▱▱▱▱▱▱ 0% (83k to compact)'
 
   await send('hello there')
   await answered()
-  await sees('40% of 100k · Spent 40k tokens · one')
+  await sees('40% (43k to compact) · Spent 40k tokens · one')
   await send('/new')
   await sees('The conversation is forgotten.')
   await sees(`${EMPTY} · Spent 40k tokens · one`)

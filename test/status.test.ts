@@ -9,28 +9,28 @@ const million = { input: 1_000_000, output: 0, total: 1_000_000, cached: 0, cach
 const plain = (text: string) => text.replace(/\x1b\[\d+m/g, '')
 
 test('says how full the window is, what the session spent and the model', () => {
-  const status = formatStatus({ context: { used: 50_000, window: 200_000 }, spent: { tokens: 45_300, cost: 0.1234 }, model: ERGO })
+  const status = formatStatus({ context: { used: 50_000, window: 200_000, summaryAt: 183_616 }, spent: { tokens: 45_300, cost: 0.1234 }, model: ERGO })
 
-  expect(plain(status)).toBe('Context ▰▰▱▱▱▱▱▱ 25% of 200k · Spent 45k tokens, ~$0.123 · ergo-1.0')
+  expect(plain(status)).toBe('Context ▰▰▱▱▱▱▱▱ 25% (133k to compact) · Spent 45k tokens, ~$0.123 · ergo-1.0')
 })
 
 test('starts empty, and leaves out a cost it does not know', () => {
-  const context = { used: 0, window: 200_000 }
+  const context = { used: 0, window: 200_000, summaryAt: 183_616 }
 
-  expect(plain(formatStatus({ context, spent: { tokens: 0, cost: 0 }, model: ERGO }))).toBe('Context ▱▱▱▱▱▱▱▱ 0% of 200k · Spent 0 tokens, ~$0.000 · ergo-1.0')
-  expect(plain(formatStatus({ context, spent: { tokens: 900, cost: undefined }, model: 'demo/one' }))).toBe('Context ▱▱▱▱▱▱▱▱ 0% of 200k · Spent 900 tokens · one')
+  expect(plain(formatStatus({ context, spent: { tokens: 0, cost: 0 }, model: ERGO }))).toBe('Context ▱▱▱▱▱▱▱▱ 0% (183k to compact) · Spent 0 tokens, ~$0.000 · ergo-1.0')
+  expect(plain(formatStatus({ context, spent: { tokens: 900, cost: undefined }, model: 'demo/one' }))).toBe('Context ▱▱▱▱▱▱▱▱ 0% (183k to compact) · Spent 900 tokens · one')
 })
 
 test('the gauge is yellow from 80%, and does not grow past its end', () => {
-  const at = (used: number) => formatStatus({ context: { used, window: 100_000 }, spent: { tokens: 0, cost: 0 }, model: ERGO })
+  const at = (used: number) => formatStatus({ context: { used, window: 100_000, summaryAt: 83_616 }, spent: { tokens: 0, cost: 0 }, model: ERGO })
 
   expect(at(79_000)).not.toContain('\x1b[33m')
   expect(at(80_000)).toContain('\x1b[33m')
-  expect(plain(at(130_000))).toContain('▰▰▰▰▰▰▰▰ 130% of 100k')
+  expect(plain(at(130_000))).toContain('▰▰▰▰▰▰▰▰ 130% (0k to compact)')
 })
 
 test('the name of a model cannot steer the terminal', () => {
-  const status = formatStatus({ context: { used: 0, window: 1000 }, spent: { tokens: 0, cost: 0 }, model: 'demo/a\x1b[2J\nb' })
+  const status = formatStatus({ context: { used: 0, window: 1000, summaryAt: 500 }, spent: { tokens: 0, cost: 0 }, model: 'demo/a\x1b[2J\nb' })
 
   expect(status).toBe(colorsOnly(status))
   expect(status).not.toContain('\n')
@@ -64,7 +64,7 @@ test('counts every run as it ends, also one that failed, and still shows it', ()
 })
 
 test('says how many jobs run, before the model, and nothing when none does', () => {
-  const at = (jobs?: number) => plain(formatStatus({ context: { used: 0, window: 200_000 }, spent: { tokens: 0, cost: 0 }, model: ERGO, jobs }))
+  const at = (jobs?: number) => plain(formatStatus({ context: { used: 0, window: 200_000, summaryAt: 183_616 }, spent: { tokens: 0, cost: 0 }, model: ERGO, jobs }))
 
   expect(at(1)).toEndWith('Spent 0 tokens, ~$0.000 · 1 job · ergo-1.0')
   expect(at(2)).toEndWith('Spent 0 tokens, ~$0.000 · 2 jobs · ergo-1.0')

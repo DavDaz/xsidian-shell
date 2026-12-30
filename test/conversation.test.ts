@@ -142,6 +142,34 @@ test('the older messages are summarized when the window fills, and the summary i
   expect(tokens.total).toBe(220)
 })
 
+test('a summary made by itself is told, with its text and what was left', async () => {
+  let size = 100
+  const told: { before: number; after: number; text: string }[] = []
+  const model = answering(2_000, () => ({ ...report, inputTokens: size }))
+  const quiet = { text: () => {}, call: () => {}, result: () => {}, end: () => {} }
+  const conversation = createStrandsConversation({ model: 'unused' }, () => [], model, () => ({ ...quiet, summarized: (summary) => void told.push(summary) }))
+  const say = (prompt: string) => conversation.run({ instructions: 'You converse.', prompt, schema, maxTurns: 10 })
+  for (let number = 1; number <= 5; number++) {
+    if (number === 5) size = 2_000
+    await say(long(`message ${number}.`, 200))
+  }
+  expect(told).toEqual([])
+  size = 100
+
+  await say('message 6.')
+
+  expect(told).toHaveLength(1)
+  expect(told[0]!.text).toContain('SUMMARY OF THE EARLIER WORK')
+  expect(told[0]!.after).toBeLessThan(told[0]!.before)
+
+  // One the person asks for has its own answer.
+  await say(long('message 7.', 600))
+  await say(long('message 8.', 600))
+  const before = told.length
+  expect(await conversation.compact()).toBeDefined()
+  expect(told).toHaveLength(before)
+})
+
 test('the older messages can be summarized on demand', async () => {
   const { conversation, say, model } = await filled(1_000_000, false, 8_000)
   const before = conversation.context().used
@@ -166,10 +194,10 @@ test('with little to remember there is nothing to summarize', async () => {
 test('says how much of the window is used', async () => {
   const { conversation, say } = converse(answering(50_000, () => ({ ...report, inputTokens: 1_000 })))
 
-  expect(conversation.context()).toEqual({ used: 0, window: 50_000 })
+  expect(conversation.context()).toEqual({ used: 0, window: 50_000, summaryAt: 33_616 })
   await say('hello there')
 
-  expect(conversation.context()).toEqual({ used: 1_010, window: 50_000 })
+  expect(conversation.context()).toEqual({ used: 1_010, window: 50_000, summaryAt: 33_616 })
 })
 
 test('reset forgets the earlier messages', async () => {

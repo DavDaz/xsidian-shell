@@ -3,7 +3,7 @@
 // files are those of gentle-shell.
 import { Message, OffloadedBlock, SummaryBlock, TextBlock, ToolResultBlock, type Agent, type Model } from '@strands-agents/sdk'
 import { ContextManager, Offload, type ContextStrategy } from '@strands-agents/sdk/context-manager'
-import type { Tokens } from '../../core/agent-runner.ts'
+import type { Summarized, Tokens } from '../../core/agent-runner.ts'
 import { countTokens } from './tokens.ts'
 
 /** The most a model answers in one call. Room to make every edit of a change at once: a real run was cut at 16,384. */
@@ -141,24 +141,34 @@ export function summariesOf(model: Model): Tokens[] {
   return spent
 }
 
-/** One for each agent: a context manager of Strands serves only one. */
-export function createWindow(model: Model) {
+/** One for each agent: a context manager of Strands serves only one. `onSummary`: told of each one it makes by itself. */
+export function createWindow(model: Model, onSummary: (summary: Summarized) => void = () => {}) {
   const size = windowOf(model)
   const share = compactAt(size) / size
 
   // Strands keeps a count of messages, so the count that holds the recent tokens is found each time.
   const apply = async (state: Parameters<ContextStrategy['apply']>[0], focus?: string) => {
-    if (!state.overflow && state.utilization < share) return false
     const preserveRecent = await recent(model, state.messages, recentTokens(size))
     // With nothing to keep there is nothing at all, and Strands refuses to be asked.
     if (preserveRecent === 0) return false
     const systemPrompt = focus ? `${SUMMARY}\n\nAdditional focus: ${focus}` : SUMMARY
     return Offload.summarize('*', { systemPrompt }).when({ preserveRecent }).apply(state)
   }
-  const summarize: ContextStrategy = { name: 'xsidian-shell:summarize', apply: (state) => apply(state) }
+  const summarize: ContextStrategy = {
+    name: 'xsidian-shell:summarize',
+    async apply(state) {
+      if (!state.overflow && state.utilization < share) return false
+      const before = await model.countTokens(state.messages)
+      if (!(await apply(state))) return false
+      const made = state.messages.flatMap((message) => message.content).findLast((block) => block instanceof OffloadedBlock && block.method === 'summarize')
+      onSummary({ before, after: await model.countTokens(state.messages), text: made instanceof OffloadedBlock ? made.text : '' })
+      return true
+    },
+  }
 
   return {
     size,
+    summaryAt: compactAt(size),
     // No archive: it would add a tool that reads back what was summarized.
     manager: new ContextManager({ strategies: [summarize], archive: false }),
     /** Summarizes now, whatever the size. False when no message is old enough. */

@@ -75,12 +75,21 @@ export interface RunEnd {
   stopped?: boolean
 }
 
+/** The older messages of a run, or of a conversation, made into a summary because the window was filling up. */
+export interface Summarized {
+  /** What the messages took, in tokens, and what they take now. */
+  before: number
+  after: number
+  text: string
+}
+
 /** What is told of one run as it goes on. */
 export interface RunWatch {
   /** What the model said before asking for a tool. */
   text(text: string): void
   call(call: ToolCall): void
   result(result: ToolResult): void
+  summarized?(summary: Summarized): void
   end(end: RunEnd): void
 }
 
@@ -148,6 +157,8 @@ export interface AgentRunner {
 export interface ContextUse {
   used: number
   window: number
+  /** Where the older messages are summarized. */
+  summaryAt: number
 }
 
 /**

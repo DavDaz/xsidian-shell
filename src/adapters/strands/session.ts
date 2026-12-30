@@ -126,7 +126,7 @@ const UNFINISHED = '(that did not finish)'
 const STOPPED = 'Stopped.'
 
 export function openSession(model: Model, tools: InvokableTool<never, unknown>[], { sequential, history }: SessionOptions = {}): Session {
-  const window = createWindow(model)
+  const window = createWindow(model, (summary) => run?.watch?.summarized?.(summary))
   const summarized = summariesOf(model)
   const agent = new Agent({
     model,
@@ -177,7 +177,7 @@ export function openSession(model: Model, tools: InvokableTool<never, unknown>[]
   }
 
   return {
-    context: () => ({ used, window: window.size }),
+    context: () => ({ used, window: window.size, summaryAt: window.summaryAt }),
     history: () => agent.messages,
 
     async compact(focus) {

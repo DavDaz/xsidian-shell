@@ -1022,3 +1022,26 @@ test('a long status is cut to the terminal, and leaving takes it off', async () 
   await screen.close()
   expect(terminal.onScreen()).not.toContain('xxx')
 })
+
+test('a summary of the older messages is told, and Ctrl+O shows it', async () => {
+  const { terminal, screen } = open()
+  const summary = { before: 184_200, after: 22_900, text: '## Goal\nTags\u001b[2J for notes' }
+
+  screen.watch('chat', 'one').summarized!(summary)
+  await terminal.press()
+  expect(terminal.onScreen()).toContain('╭─ Compacted · 184k → 22k tokens ─')
+  expect(terminal.onScreen()).not.toContain('for notes')
+
+  await terminal.press('\x0f')
+  expect(terminal.onScreen()).toContain('Tags[2J for notes')
+})
+
+test('the window of an agent tells its summary too', async () => {
+  const { terminal, screen } = open()
+  screen.watch('work', 'one', 'T1').summarized!({ before: 184_200, after: 22_900, text: 'the goal' })
+
+  await terminal.press('\x0f')
+
+  expect(terminal.onScreen()).toContain('│ Compacted · 184k → 22k tokens')
+  expect(terminal.onScreen()).toContain('the goal')
+})

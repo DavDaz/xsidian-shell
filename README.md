@@ -98,10 +98,10 @@ A slash lists the commands, and what you write narrows the list to the ones that
 **The status line.** Under everything, while you write, answer or wait:
 
 ```
-Context ▰▰▱▱▱▱▱▱ 25% of 200k · Spent 45k tokens, ~$0.123 · ergo-1.0
+Context ▰▰▱▱▱▱▱▱ 25% (133k to compact) · Spent 45k tokens, ~$0.123 · ergo-1.0
 ```
 
-It says how much of the model's window the conversation takes, in yellow from 80%, and what every agent spent since the screen opened, with those that failed and `/compact`. Both change as a run ends, not during it. `/new` empties the context and not what was spent. When a run used a model without a known price only the tokens are shown. While commands run in the background it says how many, such as `1 job`.
+It says how much of the model's window the conversation takes, in yellow from 80%, how many tokens are left before the older messages are summarized by themselves, and what every agent spent since the screen opened, with those that failed and `/compact`. Both change as a run ends, not during it. `/new` empties the context and not what was spent. When a run used a model without a known price only the tokens are shown. While commands run in the background it says how many, such as `1 job`.
 
 **What it shows while it works.** What the agent says between tools appears with its format, and each tool it uses has a card: a glyph for the tool (`$` for a command, `≡` read, `✎` edit, `+` write, `⌕` grep, `⌖` find, `☷` ls), what it was asked, and a mark with the color of the frame: `·` yellow while it runs, `✓` green once it ends well, `✗` red when it fails and `–` dim when it was left without a result. A card shows only the call, and one that failed also the last 3 lines of what the tool gave. A command in a card is always whole, going on over more rows when it is long, and one left running says `(in the background)` after it. The planner, the worker and the reviewer have a purple card of their own that says who the work is delegated to (`Delegating worker`), with what they work on, their model and their last 3 steps. Once one ends well its card is one line, with the name in purple, its steps, tokens, cost and time; one that failed keeps why and its last steps, and one you stopped is marked `–`. **Ctrl+O** opens all of it, what ended included, with everything each tool gave, and closes it again. The terminal may jump to the end when you do. Expanding shows what the model was given, which may include private content of your files.
 
@@ -143,7 +143,7 @@ After a plan, or `/resume`, the agent is told what was done and reads the files 
 - Ctrl-C cancels a question, clears the message, or leaves when there is none. While xsidian-shell works it closes xsidian-shell and stops the command that runs, and those in the background.
 - What you type while it works is discarded, except Ctrl+O, Alt+A and Alt+J, so it cannot answer a question you have not seen.
 - Ctrl+O shows or hides what the agents did, also while one works or over a question, and keeps what you are writing.
-- After each answer you see its tokens and how much of the model's window the conversation takes. Near the end of the window the older messages are summarized. Nothing is saved when you leave.
+- After each answer you see its tokens and how much of the model's window the conversation takes. Near the end of the window the older messages are summarized by themselves: a card says so, `Compacted · 184k → 22k tokens`, and Ctrl+O shows the summary, which is what the agent remembers from then on. `/compact` does it before. Nothing is saved when you leave.
 - Without a terminal, `xsidian-shell` shows the help.
 
 ### Choosing the model

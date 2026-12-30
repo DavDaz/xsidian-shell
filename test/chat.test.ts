@@ -51,7 +51,7 @@ async function setup({
       const turn = turns[Math.min(requests.length, turns.length) - 1]!
       return { data: request.schema.parse(turn(root, request)) as never, tokens: FAKE_TOKENS, turns: 2 }
     },
-    context: () => ({ used: 0, window: 1 }),
+    context: () => ({ used: 0, window: 1, summaryAt: 1 }),
     compact: async () => undefined,
     reset: () => {
       resetting()
