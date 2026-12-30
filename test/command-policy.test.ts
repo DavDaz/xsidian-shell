@@ -271,6 +271,8 @@ describe('the file of the saved key', () => {
     'cat ../.xsidian-shell/credentials.json',
     'cat .xsidian-shell/credentials.json',
     'cp ~/.xsidian-shell/credentials.json /tmp/copy',
+    'cp -rt /tmp/copy ~',
+    'cp -r -t /tmp/copy ~',
     'ln -s ~/.xsidian-shell/credentials.json here',
     'base64 < ~/.xsidian-shell/credentials.json',
     'echo x > ~/.xsidian-shell/credentials.json',

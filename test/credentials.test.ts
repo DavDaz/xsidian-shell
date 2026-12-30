@@ -186,3 +186,12 @@ test('two that save at once do not take from each other what they are writing', 
   expect((await loadKey(home))?.key).toStartWith(KEY)
   expect(readdirSync(folder(home))).toEqual(['credentials.json'])
 })
+
+test('a linked folder with no key in it is no trouble for who never logged in', async () => {
+  const home = tempDirectory()
+  symlinkSync(tempDirectory(), folder(home))
+
+  expect(await loadKey(home)).toBeUndefined()
+  expect(await removeKey(home)).toBe(false)
+  await expect(saveKey(home, KEY, '2026-12-30')).rejects.toThrow('is not a folder')
+})

@@ -43,9 +43,10 @@ export const withoutKey = (text: string, apiKey: string) => text.replaceAll(apiK
 function hideKey(error: Error, apiKey: string, seen = new Set<unknown>()): void {
   if (seen.has(error)) return
   seen.add(error)
-  error.name = withoutKey(error.name, apiKey)
-  error.message = withoutKey(error.message, apiKey)
-  if (error.stack) error.stack = withoutKey(error.stack, apiKey)
+  // Only what holds it: those of a stop or a timeout cannot be changed.
+  for (const part of ['name', 'message', 'stack'] as const) {
+    if (error[part]?.includes(apiKey)) error[part] = withoutKey(error[part], apiKey)
+  }
   if (error.cause instanceof Error) hideKey(error.cause, apiKey, seen)
 }
 

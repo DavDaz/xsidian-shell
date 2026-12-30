@@ -203,3 +203,10 @@ test('the key is taken from what caused an error too, and a cause that goes roun
   expect(cause.message).toBe('fetch [API key]')
   expect(cause.stack).not.toContain(KEY)
 })
+
+test('an error whose texts cannot be changed is given as it is', () => {
+  const error = new Error('failed', { cause: new DOMException('timed out', 'TimeoutError') })
+
+  expect(bedrockError(error, KEY)).toBe(error)
+  expect(bedrockError(new DOMException('stopped', 'AbortError'), KEY)).toMatchObject({ name: 'AbortError', message: 'stopped' })
+})

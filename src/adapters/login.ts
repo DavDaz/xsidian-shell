@@ -72,6 +72,7 @@ export async function login(to: string | undefined, { print, prompts }: Asked, d
   if (!key) return nothing('No key was given. ')
   if (!KEY_TEXT.test(key)) return nothing('That is not an API key: it has spaces or characters a key cannot have. ')
 
+  print('\nChecking it with Amazon Bedrock…')
   const result = await deps.check({ ...resolveModel(config, flags, 'chat'), apiKey: key })
   if (result.kind === 'refused') return nothing(`Amazon Bedrock refused the key: ${result.reason}\n`)
   if (result.kind === 'unchecked') {

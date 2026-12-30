@@ -25,13 +25,14 @@ export interface SavedKey {
 
 const AGAIN = '/login (xsidian-shell login outside the screen) saves a new one, and /logout removes the file'
 
-/** The folder is not followed when it is a link. Gives whether it is there. */
+/** The folder is not followed when it is a link, though one with no key in it is as good as none. Gives whether it is there. */
 async function there(home: string): Promise<boolean> {
   const path = join(home, DATA_FOLDER)
   const found = await lstat(path).catch((error: NodeJS.ErrnoException) => {
     if (error.code === 'ENOENT') return undefined
     throw new XsidianError(`Cannot read ${path}: ${error.message}`)
   })
+  if (found?.isSymbolicLink() && !(await lstat(join(path, KEY_FILE)).catch(() => undefined))) return false
   if (found && !found.isDirectory()) throw new XsidianError(`${path} is not a folder, so no key is read or written there`)
   return found !== undefined
 }

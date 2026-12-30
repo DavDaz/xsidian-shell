@@ -153,8 +153,10 @@ export function takesKey(name: string, args: string[], place: Place, piped: bool
   if (name === 'tar') return tar(args, place)
 
   if (name === 'cp' && (short(args, 'rRa') || long(args, '--recursive', '--archive'))) {
-    const given = operands(args, ['-t', '-S', '--target-directory', '--suffix'])
-    return holder(values(args, '-t', '--target-directory').length > 0 ? given : allButLast(given), place)
+    // `-t` may close a group, as in `-rt folder`.
+    const apart = args.flatMap((arg) => (/^-[A-Za-z]+t$/.test(arg) ? [arg.slice(0, -1), '-t'] : [arg]))
+    const given = operands(apart, ['-t', '-S', '--target-directory', '--suffix'])
+    return holder(values(apart, '-t', '--target-directory').length > 0 ? given : allButLast(given), place)
   }
   if (name === 'rsync' && (short(args, 'ra') || long(args, '--recursive', '--archive'))) {
     return filtered(exclusions) ? undefined : holder(allButLast(operands(args, ['-e', '--rsh', '-f', '--filter', '-B', '-T', '--exclude'])), place)

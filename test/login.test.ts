@@ -137,6 +137,8 @@ test.each([
 
   expect(await login('bedrock', screen, deps)).toBe(saved)
 
+  // It may take a while.
+  expect(said()).toContain('Checking it with Amazon Bedrock…')
   expect(said()).toContain('The key could not be checked: Error: connect ECONNREFUSED')
   expect(asked[1]).toMatchObject({ kind: 'confirm', message: 'Save it anyway?', initialValue: false })
   expect((await loadKey(deps.home)) !== undefined).toBe(saved)
