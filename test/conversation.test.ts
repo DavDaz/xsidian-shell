@@ -170,6 +170,24 @@ test('a summary made by itself is told, with its text and what was left', async 
   expect(told).toHaveLength(before)
 })
 
+test('the older messages can be summarized earlier than the window asks, which stays as it was', async () => {
+  const model = answering(1_000_000, () => ({ ...report, inputTokens: 25_000 }))
+  const conversation = createStrandsConversation({ model: 'unused', compactAt: 20_000 }, () => [], model)
+  const say = (prompt: string) => conversation.run({ instructions: 'You converse.', prompt, schema, maxTurns: 10 })
+  expect(conversation.context()).toEqual({ used: 0, window: 1_000_000, summaryAt: 20_000 })
+
+  for (let number = 1; number <= 4; number++) await say(long(`message ${number}.`, 3_000))
+
+  expect(history(model.sent.at(-1)!)).toContain('SUMMARY OF THE EARLIER WORK')
+
+  // Another model is given its own, and one with little room is summarized where it needs.
+  await conversation.use({ model: 'unused', compactAt: 40_000 }, answering(50_000))
+  expect(conversation.context()).toMatchObject({ window: 50_000, summaryAt: 33_616 })
+  conversation.reset()
+  await conversation.use({ model: 'unused' }, answering(1_000_000))
+  expect(conversation.context().summaryAt).toBe(983_616)
+})
+
 test('the older messages can be summarized on demand', async () => {
   const { conversation, say, model } = await filled(1_000_000, false, 8_000)
   const before = conversation.context().used

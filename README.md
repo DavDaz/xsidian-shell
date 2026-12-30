@@ -356,6 +356,7 @@ xsidian-shell does not run the extensions of Pi (`pi.extensions`), which are wri
   "format": "npx prettier --write --ignore-unknown",
   "exclude": [".agents", ".claude", ".engram", ".codegraph"],
   "contextWindow": 200000,
+  "compactAt": 150000,
   "limits": { "triageTurns": 4, "exploreTurns": 15, "planTurns": 8, "workTurns": 40, "verifyTurns": 12, "probeTurns": 20, "chatTurns": 100 }
 }
 ```
@@ -368,6 +369,7 @@ xsidian-shell does not run the extensions of Pi (`pi.extensions`), which are wri
 | `format` | A command that takes file names, run on the changed files before the checks | None: nothing is formatted |
 | `exclude` | Folders or files xsidian-shell never reads. A name matches at any depth; a value with `/` is a path from the root. It replaces the default list | `.agents`, `.claude`, `.engram`, `.codegraph` |
 | `contextWindow` | Tokens an agent keeps in mind. Near that size its older messages are summarized. Each call sends all of it again, so a smaller one costs less | The window of the model, about a million for Ergo |
+| `compactAt` | Tokens at which the conversation of the screen is summarized, from 20,000. Its window, and so the room for an answer, stays as it is, and the other agents are not touched. Each later call costs less, and detail of the older messages is lost sooner | Near the end of the window |
 | `limits` | Maximum model turns per agent | `triageTurns` 4, `exploreTurns` 15, `planTurns` 8, `workTurns` 40, `verifyTurns` 12 (a review that only reads), `probeTurns` 20 (a review that runs things in its copy), `chatTurns` 100 (each message of the screen) |
 
 A terminal option wins over this file, which wins over what was chosen with `/model`, which wins over the default. In the session where you choose, `/model` wins over all. Never put credentials here.

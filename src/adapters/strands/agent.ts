@@ -22,6 +22,8 @@ export interface ModelOptions {
   profile?: string
   /** A smaller window than the model has. For a model Strands does not know, its window. */
   contextWindow?: number
+  /** The tokens at which a conversation is summarized, when it is before the end of the window. */
+  compactAt?: number
   /** Gives a new model of a package, which is used instead of one of Bedrock. */
   create?: () => Model
 }
@@ -142,7 +144,7 @@ export function createStrandsConversation(
   }
   let own = tools(actions)
   // Edits and approvals must not overlap.
-  const open = (history?: { messages: Message[]; used: number }) => openSession(current, own, { sequential: true, history })
+  const open = (history?: { messages: Message[]; used: number }) => openSession(current, own, { sequential: true, history, compactAt: chosen.compactAt })
   let session = open()
 
   return {

@@ -1138,7 +1138,7 @@ David asked how gentle-shell treats the context and to have the same. Compared: 
 - **A card says when it happened,** with the size of the messages before and after, and Ctrl+O shows the summary: the agent could forget a detail and nobody knew. A summary asked for with `/compact` has its own answer.
 - **The status line says what is left** until then (`133k to compact`) in the place of the size of the window, as gentle-shell.
 - The sizes of the card are an estimate of the messages alone, without the instructions and the tools, so they are lower than the status line.
-- Kept as gentle-shell: it does not summarize earlier in a large window. With Ergo that is about a million tokens, some 0.03 USD a call from the cache and 1 USD without it. `contextWindow` makes it earlier. Neither project has measured whether answers get worse with so much context.
+- Kept as gentle-shell: it does not summarize earlier in a large window, unless `compactAt` says so (2026-12-30, David: off by default). It is only for the conversation of the screen, and the window stays whole. With Ergo that is about a million tokens, some 0.03 USD a call from the cache and 1 USD without it. `contextWindow` makes it earlier. Neither project has measured whether answers get worse with so much context.
 - Tried with Bedrock (Ergo, about 0.08 USD in two runs, `contextWindow` 30000 and 20000): with the smaller one it summarized twice in three messages, each with its card, and the agent still knew what the first file was for.
 - Left out: its notice to delegate from 150,000 tokens, as it is not measured here. The agent of the screen can delegate since the next section.
 
@@ -1276,6 +1276,7 @@ Not used for now: Abstract Factory, Builder, Prototype and Singleton.
   "format": "npx prettier --write --ignore-unknown",
   "exclude": [".agents", ".claude", ".engram", ".codegraph"],
   "contextWindow": 200000,
+  "compactAt": 150000,
   "limits": { "triageTurns": 4, "exploreTurns": 15, "planTurns": 8, "workTurns": 40, "verifyTurns": 12, "probeTurns": 20, "chatTurns": 100 }
 }
 ```

@@ -28,6 +28,8 @@ const Config = z.strictObject({
   exclude: z.array(text).default(['.agents', '.claude', '.engram', '.codegraph']),
   /** A smaller window than the models have, in tokens. */
   contextWindow: z.number().int().positive().optional(),
+  /** The tokens at which the conversation of the screen is summarized, when it is before the end of the window. */
+  compactAt: z.number().int().min(20_000).optional(),
   limits: z
     .strictObject({
       triageTurns: turns(4),
@@ -101,5 +103,6 @@ export function resolveModel(config: Config, flags: ModelFlags, phase: Phase = '
     region: flags.region ?? config.aws.region,
     profile: flags.profile ?? config.aws.profile,
     ...(config.contextWindow ? { contextWindow: config.contextWindow } : {}),
+    ...(config.compactAt && phase === 'chat' ? { compactAt: config.compactAt } : {}),
   }
 }

@@ -101,6 +101,15 @@ test('the context window is optional, and reaches the model', async () => {
   expect(loadConfig(directoryWith('{"contextWindow":0}'))).rejects.toThrow('contextWindow')
 })
 
+test('where the conversation is summarized is optional, and is only for it', async () => {
+  const early = (await loadConfig(directoryWith('{"compactAt":200000}'))).config
+
+  expect((await loadConfig(tempDirectory())).config.compactAt).toBeUndefined()
+  expect(resolveModel(early, {}, 'chat').compactAt).toBe(200_000)
+  expect(resolveModel(early, {}, 'work')).not.toHaveProperty('compactAt')
+  expect(loadConfig(directoryWith('{"compactAt":19999}'))).rejects.toThrow('compactAt')
+})
+
 test('tells the model of a package from one of Bedrock', () => {
   expect(namesProvider('claude-bridge/claude-opus-5-6')).toBe(true)
   expect(namesProvider(DEFAULT_MODEL)).toBe(false)

@@ -40,6 +40,8 @@ export interface SessionOptions {
   sequential?: boolean
   /** What another session had said, and the room it took. */
   history?: { messages: Message[]; used: number }
+  /** The tokens at which it is summarized, when it is before the end of the window. */
+  compactAt?: number
 }
 
 /** What the hooks of an agent know about the run in course. */
@@ -125,8 +127,8 @@ const ANSWERED = '(end of that answer)'
 const UNFINISHED = '(that did not finish)'
 const STOPPED = 'Stopped.'
 
-export function openSession(model: Model, tools: InvokableTool<never, unknown>[], { sequential, history }: SessionOptions = {}): Session {
-  const window = createWindow(model, (summary) => run?.watch?.summarized?.(summary))
+export function openSession(model: Model, tools: InvokableTool<never, unknown>[], { sequential, history, compactAt }: SessionOptions = {}): Session {
+  const window = createWindow(model, (summary) => run?.watch?.summarized?.(summary), compactAt)
   const summarized = summariesOf(model)
   const agent = new Agent({
     model,

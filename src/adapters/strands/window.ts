@@ -57,7 +57,7 @@ export const windowOf = (model: Model): number => model.modelInfo.limits?.contex
 export const compactAt = (window: number): number => Math.max(window - RESERVE, Math.floor(window / 2))
 
 /** In a small window the recent messages have to be fewer, or nothing would be summarized. */
-const recentTokens = (window: number) => Math.min(KEEP_RECENT, Math.floor(compactAt(window) / 4))
+const recentTokens = (summaryAt: number) => Math.min(KEEP_RECENT, Math.floor(summaryAt / 4))
 
 /** As gentle-shell: the answer asked for is the one that fits beside the input, with room for a wrong estimate. */
 export function answerRoom(window: number, input: number): number {
@@ -141,14 +141,18 @@ export function summariesOf(model: Model): Tokens[] {
   return spent
 }
 
-/** One for each agent: a context manager of Strands serves only one. `onSummary`: told of each one it makes by itself. */
-export function createWindow(model: Model, onSummary: (summary: Summarized) => void = () => {}) {
+/**
+ * One for each agent: a context manager of Strands serves only one. `onSummary`: told of each one it makes by itself.
+ * `earlier`: where to summarize, when it is before the end of the window.
+ */
+export function createWindow(model: Model, onSummary: (summary: Summarized) => void = () => {}, earlier = Infinity) {
   const size = windowOf(model)
-  const share = compactAt(size) / size
+  const summaryAt = Math.min(compactAt(size), earlier)
+  const share = summaryAt / size
 
   // Strands keeps a count of messages, so the count that holds the recent tokens is found each time.
   const apply = async (state: Parameters<ContextStrategy['apply']>[0], focus?: string) => {
-    const preserveRecent = await recent(model, state.messages, recentTokens(size))
+    const preserveRecent = await recent(model, state.messages, recentTokens(summaryAt))
     // With nothing to keep there is nothing at all, and Strands refuses to be asked.
     if (preserveRecent === 0) return false
     const systemPrompt = focus ? `${SUMMARY}\n\nAdditional focus: ${focus}` : SUMMARY
@@ -168,7 +172,7 @@ export function createWindow(model: Model, onSummary: (summary: Summarized) => v
 
   return {
     size,
-    summaryAt: compactAt(size),
+    summaryAt,
     // No archive: it would add a tool that reads back what was summarized.
     manager: new ContextManager({ strategies: [summarize], archive: false }),
     /** Summarizes now, whatever the size. False when no message is old enough. */
