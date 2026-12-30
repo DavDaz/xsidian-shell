@@ -284,7 +284,7 @@ The file can also be written by hand:
 - A name has letters, numbers, `.`, `_` and `-`, starts with a letter or a number and has up to 64. A file that is broken is an error that names it, and is left as it is.
 - **Which model**, the first that names one: what `/model` picked in this session (the conversation only), the profile used in this session, `--model`, the `models` of the project's configuration, the default profile, `global.amazon.ergo-1.0`. A profile used in a session takes the place of the default one.
 - **Effort** is how much a model is asked to think: `off`, `low`, `medium`, `high`, `xhigh` or `max`, each model taking only some. A row with a model gives its effort only to that model; a row without one, to whichever is used. It is sent only when the model takes that level, and the line under the screen then says it after the model. **The default model, Ergo, takes none.** More effort spends more tokens.
-- How an effort does on a turn that forces the model to answer has not been tried on Bedrock yet.
+- Tried on Bedrock with Kimi K3.1 and the gpt-oss models. Not tried yet with Claude, GPT-5 and later, or GLM-5.3. With `high`, the small gpt-oss models wrote many times more tokens for the same answer.
 
 ## Small changes
 
