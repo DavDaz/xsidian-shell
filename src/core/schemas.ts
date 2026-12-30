@@ -90,6 +90,36 @@ export const ChatTurn = Work.extend({
 
 export type ChatTurn = z.infer<typeof ChatTurn>
 
+/** What the agent of the screen delegates in one call. */
+export const Delegation = z.object({
+  tasks: z
+    .array(
+      z.object({
+        agent: z.enum(['explorer', 'worker']),
+        label: z.string().min(1).describe('Three to six words that say what it is for'),
+        task: z.string().min(1).describe('The whole task, to stand alone: who gets it does not see this conversation'),
+      }),
+    )
+    .min(1)
+    .max(3)
+    .describe('Up to 3 explorers, or one worker alone'),
+})
+
+export type Delegation = z.infer<typeof Delegation>
+
+/** What a delegated explorer answers. */
+export const ExplorerReport = z.object({
+  report: z.string().describe('What you found, with path:line for each claim, and what you could not confirm'),
+})
+
+/** What a delegated worker answers. */
+export const DelegatedWork = Work.omit({ commit: true }).extend({
+  summary: z.string().describe('What you did and what you could not do'),
+  risks: Triage.shape.risks.describe('High-risk items that apply to what you changed'),
+})
+
+export type DelegatedWork = z.infer<typeof DelegatedWork>
+
 /** What the planner says of one task. */
 const PlannedTask = z.object({
   title: z.string().min(1).describe('What this task does'),

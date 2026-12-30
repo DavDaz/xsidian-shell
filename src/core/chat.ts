@@ -23,6 +23,7 @@ function instructions(maxTurns: number, formatted: boolean): string {
 - Change only what was asked, in the style of the project. What the project notes ask of every change, such as a changelog entry, is part of it. A question or a greeting changes nothing.
 - ${UPDATE_DOCS}
 - When only the person can decide something that matters, ask with ask_user_question.
+- delegate gives work to a fresh agent and waits for its report: explorers, several at once for separate areas, to understand what takes much reading you will not edit, and a worker only for a big independent change or in a long conversation. Do a small change yourself, and never delegate what was refused or blocked.
 - A task is large only when someone could not finish it from what the person asked and \`git diff\` alone: work for several sessions, a wait on something outside, parts the person wants delivered apart (never just several features asked at once), or requirements that a summary of this conversation could lose. The number of files, parts, commands, tests or fixes never decides it. For a large one, look at the code and ask what only the person can decide, change nothing, and give large: the program asks them whether to plan it in tasks. When they already said to do it here, do it.
 - Test first: when a change alters behavior and the project has a way to test it, write only the tests, run only them with bash, in one command, and see the new ones fail for the reason you expect, and then make the change. Give that command in red, exactly as you ran it, and after the change run that same command to see them pass. When a test does not apply, say why in noRed.
 - ${TEST_CASES}
@@ -223,11 +224,17 @@ export function createChat({ conversation, project, workspace, history, tasks, j
     let found: ChatTurn['large']
     /** The risks the agent named for what it changed. Undefined until it answers. */
     let named: Triage['risks'] | undefined
+    /** The ones named by whom it delegated to, in any attempt of this message. */
+    const delegated: Triage['risks'] = []
     const worker: AgentRunner = {
       async run(request) {
         const response = await conversation.run(request)
-        found = (response.data as ChatTurn).large
-        return response
+        const said = response.data as ChatTurn
+        found = said.large
+        delegated.push(...(response.risks ?? []))
+        if (delegated.length === 0) return response
+        const risks = [...said.risks, ...delegated].filter(({ item }, index, all) => all.findIndex((one) => one.item === item) === index)
+        return { ...response, data: { ...said, risks } as typeof response.data }
       },
     }
 

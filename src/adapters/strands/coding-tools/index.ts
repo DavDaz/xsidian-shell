@@ -8,6 +8,7 @@ import type { OpenFiles } from '../../open-files.ts'
 import type { Skill } from '../../skills.ts'
 import { createAskTool, type Ask } from './ask.ts'
 import { createBashTool } from './bash.ts'
+import { createDelegateTool, type Delegating } from './delegate.ts'
 import { createEditingTools } from './editing.ts'
 import { createJobsTool } from './jobs.ts'
 import { createReadingTools } from './reading.ts'
@@ -23,12 +24,14 @@ export interface CodingDependencies {
   ask: Ask
   /** Outside, so the screen can show it and send what is open with each message. */
   todo: TodoList
+  /** What makes the agents it may delegate to. */
+  delegates: Delegating
   /** Guides it may read, from the packages of the person. */
   skills?: Skill[]
 }
 
-/** The writing tools and `bash` say in `actions` what they did. */
-export function createCodingTools({ files, workspace, shell, jobs, ask, todo, skills = [] }: CodingDependencies, actions: Actions): InvokableTool<never, unknown>[] {
+/** The writing tools, `bash` and a delegated worker say in `actions` what they did. */
+export function createCodingTools({ files, workspace, shell, jobs, ask, todo, delegates, skills = [] }: CodingDependencies, actions: Actions): InvokableTool<never, unknown>[] {
   const [read, grep, find, ls] = createReadingTools(files)
   return [
     read!,
@@ -40,6 +43,7 @@ export function createCodingTools({ files, workspace, shell, jobs, ask, todo, sk
     ls!,
     todo.tool as InvokableTool<never, string>,
     createAskTool(ask),
+    createDelegateTool(delegates, { workspace, shell, skills }, actions),
     ...(skills.length > 0 ? [createSkillTool(skills)] : []),
   ]
 }

@@ -46,6 +46,15 @@ ${formatted ? 'Do not format files: the program does.\n' : ''}File names, file c
 The commit message is in English, and what you write in a file follows the language of the project.`
 }
 
+/** How an agent that writes a change is run: by this step, or delegated to from the screen. */
+export const workerRun = (maxTurns: number, formatted: boolean) => ({
+  instructions: instructions(maxTurns, formatted),
+  access: 'write' as const,
+  maxTurns,
+  readBudget: READ_BUDGET,
+  writeBy: WRITE_BY,
+})
+
 export interface Outcome {
   /** verified: every check passed. unverified: none was run, or one was refused or blocked. rejected: the review blocks it. */
   status: 'verified' | 'unverified' | 'unchanged' | 'failed' | 'incomplete' | 'rejected'
@@ -492,15 +501,14 @@ export async function work(
       const given = await give(project, [...new Set([...named, ...expected])])
       const which = [about, failure ? `attempt ${attempt}` : corrected && 'correction'].filter(Boolean).join(' · ')
       try {
+        const run = workerRun(maxTurns, Boolean(format))
         const response = await worker.run({
-          instructions: author?.instructions ?? instructions(maxTurns, Boolean(format)),
+          ...run,
+          instructions: author?.instructions ?? run.instructions,
           prompt: retry(corrected ?? brief, failure) + given.text,
           schema: author?.schema ?? Work,
           ...(signal ? { signal } : {}),
-          access: 'write',
-          maxTurns,
-          readBudget: READ_BUDGET - given.length,
-          writeBy: WRITE_BY,
+          readBudget: run.readBudget - given.length,
           given: given.paths,
           unread: given.unread,
           ...(which ? { about: which } : {}),

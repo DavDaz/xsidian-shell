@@ -30,6 +30,8 @@ function fit(lines: string[], room: number): { text: string; count: number } {
 export interface Writer {
   shell: Shell
   workspace?: Workspace
+  /** Filled with what its tools do, so it is known also when the run fails. */
+  actions?: Actions
 }
 
 const RUN = 'Runs a shell command in the project root, without input.'

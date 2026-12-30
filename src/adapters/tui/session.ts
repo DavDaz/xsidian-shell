@@ -30,7 +30,7 @@ const COMMANDS: Record<(typeof SCREEN_COMMANDS)[number], { argument?: string; de
   new: { description: 'forgets the conversation' },
   compact: { argument: '[focus]', description: 'summarizes the older messages now, so each one sends less' },
   model: { argument: '[text]', description: 'chooses the model of every agent, from a list to search' },
-  agents: { description: 'shows the planners, workers and reviewers, and what each one did' },
+  agents: { description: 'shows the other agents, and what each one did' },
   jobs: { description: 'shows the commands left running in the background, and stops them' },
   commit: { description: 'commits what xsidian-shell changed' },
   doctor: { description: 'checks Git, the configuration and the visible files; calls no model' },

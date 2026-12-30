@@ -138,6 +138,8 @@ test('a question is answered and nothing is checked or reviewed', async () => {
   expect(requests[0]?.instructions).toContain('Add no other cases')
   expect(requests[0]?.instructions).toContain('update the help text and the documents of the project that describe it')
   expect(requests[0]?.instructions).not.toContain('do not run it again')
+  expect(requests[0]?.instructions).toContain('delegate gives work to a fresh agent and waits')
+  expect(requests[0]?.instructions).toContain('never delegate what was refused or blocked')
   // Before the first message only.
   expect(commands).toEqual(['test -f a.ts'])
   expect(reviews).toEqual([])

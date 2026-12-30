@@ -10,13 +10,13 @@ import { card, inside } from './card.ts'
 import { markdown } from './markdown.ts'
 import { dim, green, magenta, red, yellow } from './paint.ts'
 
-/** The steps a closed window shows. */
+/** The steps a closed window shows when it works alone. */
 const LAST = 3
 
 /** The lines a card that failed shows of what its tool gave. */
 const WHY = 3
 
-const NAMES: Partial<Record<Phase, string>> = { work: 'worker', verify: 'reviewer', plan: 'planner' }
+const NAMES: Partial<Record<Phase, string>> = { explore: 'explorer', work: 'worker', verify: 'reviewer', plan: 'planner' }
 
 export const agentName = (phase: Phase) => NAMES[phase] ?? phase
 
@@ -62,11 +62,13 @@ function given(output: string, indent: number): Step['output'] {
   return { whole: new Text(dim(text), indent, 0), last: text.split('\n').filter((line) => line.trim()).slice(-WHY).map(dim) }
 }
 
-function finish(steps: Step[], { id, ok, output }: { id: string; ok: boolean; output: string }, indent: number): void {
+/** The step the result is of. */
+function finish(steps: Step[], { id, ok, output }: { id: string; ok: boolean; output: string }, indent: number): Step | undefined {
   const found = steps.findLast((one) => one.id === id && one.look === 'running')
-  if (!found) return
+  if (!found) return undefined
   found.look = ok ? 'ok' : 'failed'
   found.output = given(output, indent)
+  return found
 }
 
 /** A call that never gave anything back. */
@@ -103,6 +105,8 @@ export interface Seen {
   open(): boolean
   /** Something changed, so the screen has to be drawn. */
   changed(): void
+  /** Several agents are at work, so each window shows less to fit them all. */
+  crowded?(): boolean
 }
 
 /** What is said of a summary: the messages it took the place of are no longer sent. */
@@ -128,21 +132,28 @@ export function speaking(add: (part: Component) => void, { open, changed }: Seen
     add(part)
     changed()
   }
+  /** Calls of delegate, whose card waits for the result: above the windows of its agents it would change under them. */
+  const held = new Set<Step>()
+  const show = (one: Step) => say(spoken(one, open))
 
   return {
     text: (text) => say(markdown(text)),
     call: (call) => {
       const one = step(call)
       steps.push(one)
-      say(spoken(one, open))
+      if (call.name === 'delegate') held.add(one)
+      else show(one)
     },
     result: (result) => {
-      finish(steps, result, 0)
-      changed()
+      const one = finish(steps, result, 0)
+      if (one && held.delete(one)) show(one)
+      else changed()
     },
     summarized: (summary) => say(summaryCard(summary, open)),
     end: () => {
       leave(steps)
+      held.forEach(show)
+      held.clear()
       changed()
     },
   }
@@ -170,7 +181,7 @@ export interface ShownRun {
 }
 
 /** The window of one run of an agent. */
-export function agentWindow({ phase, model, about }: AgentRun, { open, changed }: Seen): { part: Component; watch: RunWatch; run: ShownRun } {
+export function agentWindow({ phase, model, about }: AgentRun, { open, changed, crowded }: Seen): { part: Component; watch: RunWatch; run: ShownRun } {
   const since = performance.now()
   const name = [agentName(phase), about && clean(about)].filter(Boolean).join(' · ')
   const title = `${name} · ${shortModel(model)}`
@@ -178,6 +189,9 @@ export function agentWindow({ phase, model, about }: AgentRun, { open, changed }
   /** What it said and did, in order. */
   const told: ({ said: Component } | Step)[] = []
   let ended: RunEnd | undefined
+  const room = () => (crowded?.() ? 1 : LAST)
+  /** The steps it showed as it ended: one that ended does not change again. */
+  let kept = LAST
 
   const count = () => `${steps.length} step${steps.length === 1 ? '' : 's'}`
 
@@ -191,6 +205,8 @@ export function agentWindow({ phase, model, about }: AgentRun, { open, changed }
 
   const mark = (end: RunEnd) => GLYPHS[end.stopped ? 'left' : end.error ? 'failed' : 'ok']
   const why = (end: RunEnd) => (end.error ? [new Text(cleanLines(end.error), 2, 0)] : [])
+  /** One that ended beside others takes no more room than it had, or what is above the screen would be drawn again. */
+  const shortWhy = (end: RunEnd) => (end.error && kept < LAST ? [cut(() => `  ${clean(end.error!)}`)] : why(end))
 
   /** All it said and did, and why it failed. */
   const everything = () => [
@@ -214,9 +230,10 @@ export function agentWindow({ phase, model, about }: AgentRun, { open, changed }
       return new Text(`${mark(ended)} ${named} · ${summary(ended)}`, 0, 0).render(width).map((line) => line.trimEnd())
     }
 
-    const hidden = steps.length - LAST
+    const shown = ended ? kept : room()
+    const hidden = steps.length - shown
     const earlier = hidden > 0 ? [cut(() => dim(`… ${hidden} earlier step${hidden === 1 ? '' : 's'}`))] : []
-    const body = renderInside([...earlier, ...steps.slice(-LAST).map(row), ...(ended ? why(ended) : [])], width)
+    const body = renderInside([...earlier, ...steps.slice(-shown).map(row), ...(ended ? shortWhy(ended) : [])], width)
     return card({ title: `${ended ? mark(ended) : '◐'} Delegating ${title}`, rows: body, color: magenta }, width)
   }
 
@@ -254,6 +271,7 @@ export function agentWindow({ phase, model, about }: AgentRun, { open, changed }
       },
       end: (end) => {
         leave(steps)
+        kept = room()
         ended = end
         changed()
       },

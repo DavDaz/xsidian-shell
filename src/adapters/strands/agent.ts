@@ -61,7 +61,7 @@ export function createStrandsRunner(
 ): AgentRunner {
   return {
     run: async (request) => {
-      const actions: Actions = { edits: 0, commands: [] }
+      const actions: Actions = writer?.actions ?? { edits: 0, commands: [] }
       const access = request.access ?? 'none'
       const tools = createTools(access, project, request.readBudget, writer, request.given, actions, skills)
       const instructions = access === 'none' ? request.instructions : withSkills(request.instructions, skills)
@@ -151,6 +151,7 @@ export function createStrandsConversation(
       const { instructions, prompt, schema, maxTurns, signal } = request
       actions.edits = 0
       actions.commands = []
+      actions.risks = []
       const seen = watch?.(request)
       const response = await watched(seen, signal, () => session.send({ instructions: withSkills(instructions, skills), prompt, schema, maxTurns, signal, watch: seen }))
       return { ...response, ...actions }

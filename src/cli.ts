@@ -16,6 +16,7 @@ import { clean, cleanLines, formatBaseline, formatChange, formatCodeWarning, for
 import { openProbe } from './adapters/probe.ts'
 import { createStrandsConversation, createStrandsRunner, logWarningsTo } from './adapters/strands/agent.ts'
 import type { Writer } from './adapters/strands/tools.ts'
+import type { Delegating } from './adapters/strands/coding-tools/delegate.ts'
 import { createCodingTools } from './adapters/strands/coding-tools/index.ts'
 import { createTodoList } from './adapters/strands/coding-tools/todo.ts'
 import { createShell } from './adapters/shell.ts'
@@ -33,7 +34,7 @@ import { commitSmall } from './core/commit.ts'
 import { projectNotes } from './core/context.ts'
 import { runDoctor } from './core/doctor.ts'
 import { runFlow } from './core/flow.ts'
-import type { Actions } from './core/agent-runner.ts'
+import { addTokens, type Actions, type Tokens } from './core/agent-runner.ts'
 import type { Project, Shell } from './core/project.ts'
 import { resumeLarge, startLarge, type LargeResult } from './core/large.ts'
 import pkg from '../package.json'
@@ -54,7 +55,8 @@ With no request it opens a screen with an agent that remembers the conversation:
 reads any file that holds no secrets, edits the project and runs commands. What it
 changes is checked, and committed only when you write /commit. A task it could not
 finish from your message and the diff alone is offered as a plan in tasks, as a
-large change below. Esc stops it.
+large change below. It may delegate to explorers, which only read, or to one worker.
+Esc stops it.
 doctor checks Git, the configuration and the visible files. It does not call a model.
 A request calls Bedrock: xsidian-shell sizes it, asks what only you can decide,
 explores the code when needed and answers questions. Changes need a clean Git tree:
@@ -334,10 +336,22 @@ function openConversation(project: GitProject, config: Config, flags: ModelFlags
   // Outside the conversation: /new forgets it and not them.
   const jobs = createJobs(shell, { onEnd: (job) => print(`\n${formatJobEnded(job)}`) })
   let todo = createTodoList()
+  // What the message being answered is run with, and who is told of what its delegates spend.
+  let message: { config: Config; spent: (phase: 'explore' | 'work', tokens: Tokens) => void } = { config, spent: () => {} }
+  const delegates: Delegating = {
+    project,
+    agent: (phase, writer, skills) => {
+      const resolved = resolveModel(message.config, flags, phase)
+      const watch = (request: { about?: string }) => front.watch(phase, resolved.model, request.about)
+      return createStrandsRunner(modelOptions(loaded, resolved), project, undefined, writer, watch, skills)
+    },
+    settings: () => ({ limits: message.config.limits, format: message.config.format }),
+    spent: (phase, tokens) => message.spent(phase, tokens),
+  }
   // Called again when the conversation is forgotten, so the list of tasks goes with it.
   const tools = (actions: Actions) => {
     todo = createTodoList((list) => print(`\nTasks:\n${cleanLines(list)}`))
-    return createCodingTools({ files, workspace, shell, jobs, ask, todo, skills }, actions)
+    return createCodingTools({ files, workspace, shell, jobs, ask, todo, skills, delegates }, actions)
   }
   // The model is looked up each time, as /model changes it.
   const watch = () => front.watch('chat', resolveModel(config, flags, 'chat').model)
@@ -355,7 +369,7 @@ function openConversation(project: GitProject, config: Config, flags: ModelFlags
   }
   const chat = createChat({ conversation, project, workspace, history: new GitHistory(project.root), tasks: () => todo.open(), jobs: jobs.news })
 
-  return { chat, conversation, jobs, packages }
+  return { chat, conversation, jobs, packages, answering: (next: typeof message) => void (message = next) }
 }
 
 type Open = ReturnType<typeof openConversation>
@@ -390,9 +404,18 @@ function consoleTo(print: Front['print']): () => void {
 }
 
 /** One message of the conversation, checked with the configuration as it is now. */
-async function converse({ chat, conversation, jobs, packages }: Open, text: string, flags: ModelFlags, front: Screen) {
+async function converse({ chat, conversation, jobs, packages, answering }: Open, text: string, flags: ModelFlags, front: Screen) {
   const { print } = front
   const { config, large, verifier, correct, newCommand, onBaseline, onStep, meter } = await openRun(flags, front, packages)
+  /** Apart from the tokens of the reply, and each at the price of its own model. */
+  let delegated = addTokens()
+  answering({
+    config,
+    spent: (phase, tokens) => {
+      meter.add(phase, tokens)
+      delegated = addTokens(delegated, tokens)
+    },
+  })
 
   const reply = await front.interruptible((signal) =>
     chat.say(
@@ -426,7 +449,7 @@ async function converse({ chat, conversation, jobs, packages }: Open, text: stri
     const checked = formatReply(reply, jobs.running())
     if (checked) print(`\n${checked}`)
   }
-  print(`\nTokens:   ${formatTokens(reply.tokens, meter.total())}`)
+  print(`\nTokens:   ${formatTokens(addTokens(reply.tokens, delegated), meter.total())}`)
   print(formatContext(conversation.context()))
 }
 

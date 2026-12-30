@@ -1,4 +1,5 @@
 import type { z } from 'zod'
+import type { Triage } from './schemas.ts'
 
 /** What the agent may do in the project. `probe` reads and runs commands, for a copy of it. */
 export type Access = 'none' | 'read' | 'probe' | 'write'
@@ -104,6 +105,8 @@ export interface CommandRun {
 export interface Actions {
   edits: number
   commands: CommandRun[]
+  /** The high-risk items named by an agent it delegated to. */
+  risks?: Triage['risks']
 }
 
 export interface AgentResponse<T> extends Partial<Actions> {

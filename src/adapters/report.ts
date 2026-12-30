@@ -130,14 +130,23 @@ function headers(questions: unknown): string | undefined {
   return Array.isArray(questions) ? questions.map((question) => String(question?.header ?? '')).join(', ') : undefined
 }
 
+/** Who a call of delegate gives work to, and for what, without the tasks. */
+function delegatees(tasks: unknown): string | undefined {
+  if (!Array.isArray(tasks)) return undefined
+  const labels = new Map<string, string[]>()
+  for (const { agent, label } of tasks.filter(Boolean)) labels.set(String(agent), [...(labels.get(String(agent)) ?? []), String(label)])
+  return [...labels].map(([agent, of]) => `${agent}: ${of.join(', ')}`).join('; ')
+}
+
 /** What a tool was asked for, without the text it writes. */
 export function formatCall({ name, input, refused }: Pick<ToolCall, 'name' | 'input' | 'refused'>): string {
-  const { skill, path, directory, text, pattern, action, questions, command, background, from, offset, edits } = (input ?? {}) as Record<string, unknown>
+  const { skill, path, directory, text, pattern, action, questions, command, background, from, offset, edits, tasks } = (input ?? {}) as Record<string, unknown>
   // A command is shown in full, hidden characters included, as it may run without a question.
   const what =
     typeof command === 'string'
       ? visible(command).replace(/\s+/g, ' ')
-      : clean([text, pattern, action, headers(questions)].find((value) => typeof value === 'string') ?? '')
+      : // Only delegate: the tasks of `todo` are its list.
+        clean([text, pattern, action, headers(questions), name === 'delegate' ? delegatees(tasks) : undefined].find((value) => typeof value === 'string') ?? '')
   const value = path ?? directory
   const where = [skill, value].filter((part) => typeof part === 'string').map((part) => clean(part as string)).join(' ')
   const start = from ?? offset

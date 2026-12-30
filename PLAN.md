@@ -110,7 +110,7 @@ A doubtful case counts only when a short look cannot tell whether one of 1 to 5 
 
 ### Delegation
 
-Agents are delegated only to explore (in parallel) and to verify. There is never more than one writer at a time.
+Agents are delegated to explore (in parallel), to verify and, from the screen, to one worker at a time. There is never more than one writer at a time.
 
 ## Project context
 
@@ -1140,7 +1140,22 @@ David asked how gentle-shell treats the context and to have the same. Compared: 
 - The sizes of the card are an estimate of the messages alone, without the instructions and the tools, so they are lower than the status line.
 - Kept as gentle-shell: it does not summarize earlier in a large window. With Ergo that is about a million tokens, some 0.03 USD a call from the cache and 1 USD without it. `contextWindow` makes it earlier. Neither project has measured whether answers get worse with so much context.
 - Tried with Bedrock (Ergo, about 0.08 USD in two runs, `contextWindow` 30000 and 20000): with the smaller one it summarized twice in three messages, each with its card, and the agent still knew what the first file was for.
-- Left out: its notice to delegate from 150,000 tokens, as the agent of the screen has nobody to delegate to.
+- Left out: its notice to delegate from 150,000 tokens, as it is not measured here. The agent of the screen can delegate since the next section.
+
+### The agent of the screen delegates (2026-12-30)
+
+David asked why the agent could not delegate to other agents, and for it to do so as Gentle Shell does. Until now only the program chose when another agent worked, so what the agent of the screen read to understand stayed in its conversation and was sent again with every later message.
+
+- **A tool, `delegate`,** with 1 to 3 tasks, each for an explorer or a worker, with a label and a task written to stand alone. It waits for the reports. A list, not one task, as the conversation runs its tools one after another so that edits and approvals do not overlap.
+- **Explorers run at once and a worker goes alone in its call,** so there is still never more than one writer. A worker with anything else runs nothing.
+- **The rules are in `core/phases/delegate.ts`,** with the agents as parameters; `coding-tools/delegate.ts` only wires. An explorer reads through `Project`, as the one of the flow, and answers free text with `path:line`, not a `Finding` of three sentences. A worker is run as the others are (`workerRun`): same instructions, test first, `writeBy` and reading budget, with the workspace, shell, questions and skills of the conversation.
+- **What a worker does is of the message.** Its edits and commands are added, in order, to those of the conversation, also when it fails or is stopped half way, so `work()` checks them, the test it saw fail counts and `/commit` takes its files. Nothing is checked inside the tool. It is also told which files changed. The high-risk items the worker named are joined to those of the answer by the code (`actions.risks`), so the message is reviewed for them: at first the agent was only asked to repeat them, and an independent check showed that a risk it left out was never reviewed.
+- **Depth is one.** A delegate has no `delegate`, no `jobs` and no background.
+- **Taken from gentle-shell:** an agent that decides by itself when to delegate, a task with a label of a few words, explorers in parallel, waiting for the report, and the purple window.
+- **Left out:** delegates in the background that wake the conversation by themselves (they would spend with nobody asking, and collide with what is being written), parallel writers (one tree), messages to one that works and continuing one that ended (each is one run, and nothing of it is kept).
+- Several windows at work show one step each, so 3 of them fit a terminal of 80 columns and 24 rows, also when they fail, and the spinner counts them. In a much narrower one their lines wrap, and the scrollback can be cleared. The card of the call is drawn once, when its result comes, below the windows: one above them that changed would clear the scrollback.
+- **Known limits.** A worker that fails half way names no risk, so only the agent of the screen can. When to delegate is asked for in words, and nothing enforces it: whether the model does it well, and whether it saves or costs tokens, is not measured. Esc stops all of them, not one. A worker's report is the only thing the agent knows of its work besides the files. The agent of the screen can read ignored files and ones outside the project, an explorer cannot. A card left without a result is drawn as the run ends.
+- Tried without tokens: scripted models in the real loop, and the real program on a pseudo-terminal with a package model that delegates to two explorers and then to a worker (`test/cli.test.ts`). Not tried with Bedrock.
 
 ## Resume a document in gentle-shell
 
@@ -1185,7 +1200,7 @@ src/
     task-document.ts  writes and reads odd/tasks/<feature>.md
     route.ts          triage data to route
     context.ts        project notes and file outline for the prompts
-    phases/           one function per step: triage, explore, plan, work, verify, final
+    phases/           one function per step: triage, explore, plan, work, verify, final, delegate
   adapters/           everything that touches the outside world
     strands/          agent.ts, session.ts, window.ts, tools.ts
       coding-tools/   the tools of the screen's agent

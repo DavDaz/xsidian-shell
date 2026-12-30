@@ -315,6 +315,18 @@ test.each([
   expect(formatCall({ name, input })).toBe(line)
 })
 
+const delegated = (...tasks: [string, string][]) => ({ tasks: tasks.map(([agent, label]) => ({ agent, label, task: 'LONG TASK' })) })
+
+test.each([
+  [delegated(['explorer', 'map the store'], ['explorer', 'map the routes']), '  · delegate explorer: map the store, map the routes'],
+  [delegated(['worker', 'add \u001b[2Jthe\nstore']), '  · delegate worker: add [2Jthe store'],
+  [delegated(['explorer', 'map'], ['worker', 'add'], ['explorer', 'find']), '  · delegate explorer: map, find; worker: add'],
+  [{ tasks: 'nonsense' }, '  · delegate'],
+  [{ tasks: [null] }, '  · delegate'],
+])('shows who a call delegates to, and for what: %o', (input, line) => {
+  expect(formatCall({ name: 'delegate', input })).toBe(line)
+})
+
 test('shows how long a step took and what it cost', () => {
   expect(formatStep({ name: 'work', turns: [20], tokens: FAKE_TOKENS, ms: 95_400 }, 0.2501)).toBe(
     'work      10 input (4 cached), 5 output, 15 total, turns: 20, 95s, ~$0.250',

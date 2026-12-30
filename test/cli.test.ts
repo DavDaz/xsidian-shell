@@ -1,10 +1,10 @@
 // The program itself, with a home of its own and no way to reach AWS.
 import { afterEach, expect, test } from 'bun:test'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { modelEntry, modelSource } from './package-source.ts'
 import { alive, gone, pidIn, until } from './processes.ts'
-import { tempDirectory, tempRepo, write } from './temp-repo.ts'
+import { git, tempDirectory, tempRepo, write } from './temp-repo.ts'
 import { triageData } from './triage-data.ts'
 
 const CLI = resolve(import.meta.dirname, '../src/cli.ts')
@@ -205,16 +205,17 @@ afterEach(() => {
   for (const child of screens.splice(0)) child.kill('SIGKILL')
 })
 
-/** The program on a pseudo-terminal, as a person has it. */
-async function screen() {
+/** The program on a pseudo-terminal, as a person has it. `source`: the code of its model. */
+async function screen(source = SERVING, prepare: (project: string, home: string) => void = () => {}, args = ['--model', 'demo/one']) {
   const home = tempDirectory()
   const folder = '.xsidian-shell/packages/demo'
-  write(home, `${folder}/index.js`, SERVING)
+  write(home, `${folder}/index.js`, source)
   write(home, `${folder}/xsidian-shell.json`, JSON.stringify({ name: 'demo', version: '1.0.0', skills: [], extensions: ['index.js'] }))
-  const project = tempRepo({ 'a.ts': 'a\n' })
+  const project = tempRepo({ 'a.ts': source === SERVING ? 'a\n' : '1\n' })
+  prepare(project, home)
   let written = ''
   const decoder = new TextDecoder()
-  const child = Bun.spawn([process.execPath, CLI, '--model', 'demo/one'], {
+  const child = Bun.spawn([process.execPath, CLI, ...args], {
     cwd: project,
     env: { ...environment(home), TERM: 'xterm-256color' },
     terminal: { cols: 160, rows: 50, data: (_, data) => void (written += decoder.decode(data, { stream: true })) },
@@ -300,4 +301,82 @@ test('on the screen a job that ends by itself is told in one line', async () => 
   await sees('Job #1 ended with exit code 1 after ')
   await send('/exit')
   expect(await child.exited).toBe(0)
+}, 30_000)
+
+/**
+ * A model for the screen that delegates: two explorers, one of which fails, and then a worker. Each turn says it read
+ * 1,000 tokens. The explorers answer once the file `release` is there.
+ */
+const delegating = (release: string) => `import { existsSync } from 'node:fs'
+export default (xsidian) => {
+  class Delegating extends xsidian.Model {
+    config = { modelId: 'delegating' }
+    updateConfig(config) { Object.assign(this.config, config) }
+    getConfig() { return this.config }
+    async *stream(messages) {
+      const first = messages[0].content.map((block) => block.text ?? '').join(' ')
+      const results = messages.filter((message) => message.content.some((block) => block.type === 'toolResultBlock')).length
+      const task = /Your task:\\n(.*)/.exec(first)?.[1]
+      const report = (input) => ['strands_structured_output', input]
+      let call
+      if (task === 'Find the store' || task === 'Find the routes') {
+        while (!existsSync(${JSON.stringify(release)})) await new Promise((done) => setTimeout(done, 20))
+        if (task === 'Find the store') call = report({ report: 'STORE REPORT a.ts:1' })
+        else if (results === 0) call = ['list_files', {}]
+        else throw new Error('routes broke')
+      } else if (task === 'Make a two') {
+        call = results === 0 ? ['edit_files', { edits: [{ path: 'a.ts', old_text: '1', new_text: '2' }] }] : report({ done: true, summary: 'Made it two.', checks: [], risks: [] })
+      } else {
+        const task = (agent, label, task) => ({ agent, label, task })
+        if (results === 0) call = ['delegate', { tasks: [task('explorer', 'map the store', 'Find the store'), task('explorer', 'map the routes', 'Find the routes')] }]
+        else if (results === 1) call = ['delegate', { tasks: [task('worker', 'change the number', 'Make a two')] }]
+        else call = report({ done: true, summary: 'All delegated.', checks: [], risks: [] })
+      }
+      const [name, input] = call
+      yield { type: 'modelMessageStartEvent', role: 'assistant' }
+      yield { type: 'modelContentBlockStartEvent', start: { type: 'toolUseStart', name, toolUseId: 'call-' + messages.length } }
+      yield { type: 'modelContentBlockDeltaEvent', delta: { type: 'toolUseInputDelta', input: JSON.stringify(input) } }
+      yield { type: 'modelContentBlockStopEvent' }
+      yield { type: 'modelMessageStopEvent', stopReason: 'toolUse' }
+      yield { type: 'modelMetadataEvent', usage: { inputTokens: 1000, outputTokens: 10, totalTokens: 1010 } }
+    }
+  }
+  const models = ${JSON.stringify([modelEntry('one'), modelEntry('two'), modelEntry('three')])}
+  xsidian.provider({ id: 'demo', models, create: () => new Delegating() })
+}
+`
+
+test('on the screen the agent delegates to two explorers and then to a worker, and all they spent is counted once', async () => {
+  const release = join(tempDirectory(), 'release')
+  // Saved, not --model, which would be the model of every phase.
+  const prepare = (project: string, home: string) => {
+    write(home, '.xsidian-shell/settings.json', '{"model":"demo/one"}')
+    write(project, 'xsidian-shell.config.json', JSON.stringify({ models: { explore: 'demo/two', work: 'demo/three' } }))
+    git(project, 'config', 'user.name', 't')
+    git(project, 'config', 'user.email', 't@t')
+    git(project, 'add', '--all')
+    git(project, 'commit', '--quiet', '-m', 'init')
+  }
+  const { project, send, press, sees } = await screen(delegating(release), prepare, [])
+
+  await send('split this')
+  await sees('Delegating explorer · map the store · two')
+  await sees('Delegating explorer · map the routes · two')
+  await sees('2 agents · ')
+  writeFileSync(release, '')
+
+  await sees('✓ delegate explorer: map the store, map the routes')
+  await sees('✓ worker · change the number · three · 1 step')
+  await sees('✓ delegate worker: change the number')
+  await sees('All delegated.')
+  await sees('/commit commits it.')
+  // 3 turns of the conversation, 1 of the explorer that answered, 1 of the one that failed and 2 of the worker.
+  await sees('Tokens:   7000 input (0 cached), 70 output, 7070 total')
+  await sees('Spent 7k tokens')
+  expect(readFileSync(join(project, 'a.ts'), 'utf8')).toBe('2\n')
+
+  await press('\x0f')
+  await sees('STORE REPORT a.ts:1')
+  await sees('routes broke')
+  await send('/exit')
 }, 30_000)

@@ -71,7 +71,7 @@ type Kind = 'agents' | 'jobs'
 
 /** What the view of each says of itself. */
 const VIEWS = {
-  agents: { title: 'Agents', noun: 'agent', none: 'No agent has worked yet. Planners, workers and reviewers are listed here, and the conversation is not.' },
+  agents: { title: 'Agents', noun: 'agent', none: 'No agent has worked yet. Explorers, planners, workers and reviewers are listed here, and the conversation is not.' },
   jobs: { title: 'Jobs', noun: 'job', none: 'No background jobs. The commands the agent leaves running are listed here.' },
 }
 
@@ -117,7 +117,11 @@ export function createScreen(
   let jobs: ShownJobs = { runs: () => [], stop: async () => {} }
   /** The view of one of the two, while it is open. It takes every key. */
   let view: (AgentsView & { kind: Kind; clock: ReturnType<typeof setInterval> }) | undefined
-  const seen = { open: () => expanded, changed: () => tui.requestRender() }
+  /** The agents with a window that are at work, in the order they started: several may at once. */
+  const working = new Set<{ name: string; since: number }>()
+  /** Moves the time on the spinner while any works. */
+  let clock: ReturnType<typeof setInterval> | undefined
+  const seen = { open: () => expanded, changed: () => tui.requestRender(), crowded: () => working.size > 1 }
   editor.setAutocompleteProvider(createCompletion(() => commands()))
 
   /** Started only when it was not, so what changes around it does not hold it still. */
@@ -176,19 +180,24 @@ export function createScreen(
   }
 
   /** What the spinner says: who works and for how long, when it is an agent with a window. */
-  let working: { name: string; since: number; clock: ReturnType<typeof setInterval> } | undefined
-
   function status(): void {
     // Said once Esc is pressed, and it stays until what runs ends.
     if (running?.signal.aborted) return
-    if (!working) return spinner.setMessage(running ? STOPPABLE : WORKING)
+    const [first] = working
+    if (!first) return spinner.setMessage(running ? STOPPABLE : WORKING)
+    const who = working.size > 1 ? `${working.size} agents` : first.name
     const keys = `Ctrl+O expands, ${running ? 'Esc stops, ' : ''}Alt+A agents, Alt+J jobs, Ctrl-C quits`
-    spinner.setMessage(`${working.name} · ${formatElapsed(performance.now() - working.since)} (${keys})`)
+    spinner.setMessage(`${who} · ${formatElapsed(performance.now() - first.since)} (${keys})`)
   }
 
-  function idle(): void {
-    clearInterval(working?.clock)
-    working = undefined
+  /** One is no longer at work, or none is. */
+  function left(one?: { name: string; since: number }): void {
+    if (one) working.delete(one)
+    else working.clear()
+    if (working.size === 0) {
+      clearInterval(clock)
+      clock = undefined
+    }
     status()
   }
 
@@ -199,16 +208,17 @@ export function createScreen(
     const { part, watch, run } = agentWindow({ phase, model, about }, seen)
     add(part)
     runs.push(run)
-    idle()
     // The time is on the spinner: a line that has scrolled away cannot change without everything being drawn again.
-    working = { name: agentName(phase), since: performance.now(), clock: setInterval(status, 1000) }
+    const one = { name: agentName(phase), since: performance.now() }
+    working.add(one)
+    clock ??= setInterval(status, 1000)
     status()
     tui.requestRender()
     return {
       ...watch,
       end: (end) => {
         watch.end(end)
-        idle()
+        left(one)
       },
     }
   }
@@ -230,7 +240,7 @@ export function createScreen(
   function stop(): void {
     if (stopped) return
     stopped = true
-    idle()
+    left()
     show(undefined)
     // What is under the history, a spinner included, would stay in the terminal.
     layers.splice(0)
