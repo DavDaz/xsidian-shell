@@ -463,9 +463,16 @@ test('once no job runs, a signal does what it did before', async () => {
   expect(child.signalCode).toBe('SIGTERM')
 })
 
+/** Leaves a process outside the group, with its output, and its number in `escaped`. macOS has no `setsid` command. */
+const ESCAPE = `'${process.execPath}' -e '
+  const child = require("node:child_process").spawn("sleep", ["30"], { detached: true, stdio: "inherit" })
+  require("node:fs").writeFileSync("escaped", child.pid + "\\n")
+  child.unref()
+'`
+
 test('a process that left the group is not found, and does not keep the job running once stopped', async () => {
   const { start, job, jobs, root } = open()
-  await start('setsid sleep 30 & echo $! > escaped; wait')
+  await start(`${ESCAPE}; sleep 30`)
   const pid = await pidIn(join(root, 'escaped'))
 
   try {
@@ -511,7 +518,7 @@ test('one the person stops as it starts is told as stopped, not as failed', asyn
 
 test('a group that is gone is not signalled, though something outside it holds the output', async () => {
   const { start, job, root } = open({ graceMs: 100 })
-  await start('setsid sleep 30 & echo $! > escaped')
+  await start(ESCAPE)
   const pid = await pidIn(join(root, 'escaped'))
   await Bun.sleep(300)
   const kill = spyOn(process, 'kill')
