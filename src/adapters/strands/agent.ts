@@ -279,14 +279,17 @@ export async function bedrockRegion({ region, profile }: ModelOptions): Promise<
   return client.config.region().catch(() => DEFAULT_REGION)
 }
 
+/** What an answer keeps for itself above a budget of thought. */
+const LEAST_ANSWER = 8_192
+
 /** Near the end of the window a full answer would not fit, and the call would be refused. */
 function fitAnswers(model: BedrockModel, window: number, most: number, fields: EffortFields | undefined): void {
   const budget = fields?.thinking?.budget_tokens
   const stream = model.stream.bind(model)
   model.stream = async function* (messages, options) {
     const maxTokens = Math.min(most, answerRoom(window, await model.countTokens(messages, options)))
-    // A budget has to be under the answer, so one with no room above it asks for no thinking.
-    model.updateConfig({ maxTokens, ...(budget ? { additionalRequestFields: maxTokens > budget ? fields : undefined } : {}) })
+    // The budget is part of the answer, so with too little room above it no thinking is asked.
+    model.updateConfig({ maxTokens, ...(budget ? { additionalRequestFields: maxTokens >= budget + LEAST_ANSWER ? fields : undefined } : {}) })
     yield* stream(messages, options)
   }
 }

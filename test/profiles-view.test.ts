@@ -622,7 +622,7 @@ test('keys pressed while an action is under way do not run it again', async () =
   })
 
   await terminal.press('u', 'u', 'q', 's')
-  await terminal.press('u', CTRL_C, ESC)
+  await terminal.press('u', ESC)
 
   expect(uses).toBe(1)
   expect(seen()).toContain('Applying…')
@@ -930,6 +930,25 @@ test('with different efforts, e on the first line points at leaving them as they
 
   await terminal.press('e', DOWN, ENTER)
   expect(lineWith(seen(), 'orchestrator')).toContain('– *')
+})
+
+test('it points at leaving them also when no level is taken by all of them', async () => {
+  const { terminal, seen } = await open({ saved: { default: 'one', profiles: { one: { chat: { model: SONNET, effort: 'high' } } } } })
+
+  await terminal.press(...to('Agent ▾'), 'e')
+  expect(seen()).toContain('→ Leave them as they are')
+  await terminal.press(ENTER)
+
+  expect(lineWith(seen(), 'orchestrator')).toMatch(/high +│/)
+})
+
+test('Ctrl-C leaves an action that does not end', async () => {
+  const { terminal, closed } = await open({ overrides: { use: () => new Promise(() => {}) } })
+
+  await terminal.press('u')
+  await terminal.press(CTRL_C)
+
+  expect(closed()).toBe(true)
 })
 
 test('picking the model a row already has keeps its effort', async () => {

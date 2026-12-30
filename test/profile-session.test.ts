@@ -104,6 +104,16 @@ test('a file that cannot be written puts the session back', async () => {
   expect(readFileSync(join(home, FILE), 'utf8')).toBe('not json')
 })
 
+test('when the session cannot be put back either, both reasons are said', async () => {
+  const { actions, flags, home } = session({ fails: EVERYDAY.chat!.model })
+  write(home, FILE, 'not json')
+
+  const failed = actions.save('everyday', { chat: { model: 'demo/two' } })
+
+  await expect(failed).rejects.toThrow(/is not valid JSON[^]*this session goes on with what was not saved[^]*no demo/)
+  expect(flags.defaults!.rows.chat!.model).toBe('demo/two')
+})
+
 test('use applies the rows given, forgets what /model picked and writes nothing', async () => {
   const { actions, flags, home } = session({ flags: { picked: 'demo/two' } })
   const file = readFileSync(join(home, FILE), 'utf8')

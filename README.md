@@ -257,7 +257,7 @@ Enter and `e` open a small window over the table, titled with what it changes an
 | `d` | Asks, then saves it, makes it the default and uses it, as `u` does |
 | `n` | A new profile: a copy of the one shown, what each agent runs with now, or an empty one |
 | `m` | Renames, duplicates or deletes it. The default one is not deleted: make another one the default first |
-| Esc, `q` | Esc closes the window, or the view when none is open. `q` closes the view, unless you are writing in the window. Ctrl-C closes it always. Both ask about unsaved changes |
+| Esc, `q` | Esc closes the window, or the view when none is open. `q` closes the view, unless you are writing in the window. Ctrl-C closes it always. Both ask about unsaved changes, except Ctrl-C while something is being saved or applied, which does not wait for it |
 
 - **What you change is a draft.** Each model and effort that is not saved is yellow and has a `*`, and so does the tab, until you save it or put it back as it was. Leaving a changed profile, by a tab or by closing, asks `Save`, `Discard` or `Stay`.
 - **An effort that is not sent is dim and says `(not sent)`**, or `✗` in a narrow terminal: its model takes no such level, or `--model`, the project or `/model` put another model there. The line under the table says why for the row pointed at.

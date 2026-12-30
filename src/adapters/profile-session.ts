@@ -5,6 +5,7 @@ import { catalogModel, type ModelEntry } from './catalog.ts'
 import { listedModels, listModels, type Offered } from './models.ts'
 import { createProfile, deleteProfile, renameProfile, saveProfile, setDefaultProfile } from './profiles.ts'
 import { visible } from './report.ts'
+import { XsidianError } from '../core/errors.ts'
 import type { ProfileActions } from './tui/profiles.ts'
 
 type Models = Pick<ModelFlags, 'picked' | 'used' | 'defaults'>
@@ -48,7 +49,9 @@ export function profileActions({ home, config, flags, loaded, apply, offered }: 
     try {
       return await write()
     } catch (error) {
-      await apply(before)
+      await apply(before).catch((kept: unknown) => {
+        throw new XsidianError(`${(error as Error).message}\nNothing was saved, and this session goes on with what was not saved: ${(kept as Error).message}`)
+      })
       throw error
     }
   }

@@ -176,6 +176,11 @@ test('asks for no thinking when the answer has no room above the budget', async 
   expect(sent.at(-2)).not.toHaveProperty('additionalModelRequestFields')
   expect(fields(sent)[0]).toEqual(budget(16_384))
 
+  // Some room above the budget is not enough for an answer.
+  const tight = await sentFor('us.anthropic.claude-haiku-4-5-20251001-v1:0', 'high', ['go', 'y'.repeat(712_000)])
+  expect(tight.at(-2)!.inferenceConfig!.maxTokens).toBeGreaterThan(16_384)
+  expect(tight.at(-2)).not.toHaveProperty('additionalModelRequestFields')
+
   // A smaller budget still has room.
   const low = await sentFor('us.anthropic.claude-haiku-4-5-20251001-v1:0', 'low', ['go', 'y'.repeat(728_000)])
   expect(fields(low).at(-2)).toEqual(budget(2048))

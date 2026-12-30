@@ -361,7 +361,7 @@ export function createProfilesView({ saved: given, actions, close, redraw }: Pro
 
     const current = shared(agent.phases.map((phase) => draft[phase]?.effort))
     // They differ, or it is none of the list: Enter must not take any out.
-    const other = levels.length > 0 && (!current || (current.value !== undefined && !levels.includes(current.value)))
+    const other = !current || (levels.length > 0 && current.value !== undefined && !levels.includes(current.value))
     const items = [
       ...(other ? [{ label: ofAll(agent) ? 'Leave them as they are' : 'Leave it as it is' }] : []),
       { label: 'Inherit', effort: undefined },
@@ -653,7 +653,11 @@ export function createProfilesView({ saved: given, actions, close, redraw }: Pro
       return screen.map((line, row) => (window[row - top] === undefined ? line : over(line, window[row - top]!, left, wide, width)))
     },
     press(key) {
-      if (busy) return
+      if (busy) {
+        // It goes on, and what it comes to is not seen. Any other key could do it twice.
+        if (any(key, 'ctrl+c')) close()
+        return
+      }
       // No question can be read, so none is asked.
       if (tiny) {
         if (!changed() && any(key, 'q', 'escape', 'ctrl+c')) close()
