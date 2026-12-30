@@ -15,7 +15,7 @@ import { checkKey, chooseModel, listModels } from './adapters/models.ts'
 import { createOpenFiles } from './adapters/open-files.ts'
 import { installDependencies, installPackage, listPackages, removePackage, type Code } from './adapters/packages.ts'
 import { createMeter, createSpending, estimateCost } from './adapters/pricing.ts'
-import { withoutGone } from './adapters/profile-session.ts'
+import { profileActions, withoutGone } from './adapters/profile-session.ts'
 import { loadProfiles } from './adapters/profiles.ts'
 import { clean, cleanLines, formatBaseline, formatChange, formatCodeWarning, formatCommit, formatCompactAt, formatContext, formatError, formatExtensions, formatFinal, formatGoingOn, formatHeader, formatInstalled, formatJobEnded, formatNotes, formatLarge, formatOffered, formatPackages, formatReply, formatReport, formatStep, formatTask, formatTokens, outputTail, visible } from './adapters/report.ts'
 import { openProbe } from './adapters/probe.ts'
@@ -31,6 +31,7 @@ import { TaskDocuments } from './adapters/task-documents.ts'
 import { saveFindings } from './adapters/task-store.ts'
 import { consoleFront, createApprove, createAsk, createBlocked, createConfirm, createCorrect, createLeftovers, createNewCommand, createNext, createOffer, createPlanOffer, createQuestions, createRetry, createReview, type Front } from './adapters/terminal.ts'
 import { shownJobs } from './adapters/tui/jobs.ts'
+import { createProfilesView } from './adapters/tui/profiles.ts'
 import { createScreen, type Screen } from './adapters/tui/screen.ts'
 import { completions, runSession } from './adapters/tui/session.ts'
 import { countRuns, formatStatus } from './adapters/tui/status.ts'
@@ -113,9 +114,13 @@ screen already open does not see what is added.
 those of Bedrock your account offers and those of your packages, named
 <provider>/<model>. What was said stays, the other agents keep theirs and nothing is
 saved. /model default goes back.
-The model and effort of each agent are kept as profiles in
-~/.xsidian-shell/profiles.json, for every project. The default profile counts for
-requests and resume too. --model and the configuration of a project come before it.
+/commands on the screen opens a menu with Models and profiles: the model and the effort
+of each agent, kept as profiles in ~/.xsidian-shell/profiles.json for every project. s
+saves a profile, u uses it in this session without saving, d makes it the default.
+The default profile counts for requests and resume too. What /model picked, a profile
+used in the session, --model and the configuration of a project come before it, in this
+order. Effort is how much a model is asked to think: more of it spends more tokens, and
+the default model, Ergo, takes none.
 /autocompact 150k on the screen summarizes the conversation from that size, and saves
 it in ~/.xsidian-shell/settings.json. off goes back to near the end of the window of
 the model. From the next time you open it, compactAt in the configuration of a project
@@ -500,6 +505,26 @@ async function changeModel(query: string | undefined, open: Open, config: Config
   print(`\nModel: ${clean(chosen)}, for the conversation, until you leave. Nothing was saved.`)
 }
 
+/** The view of the profiles, over the profiles of the file as they are now, until the person closes it. */
+async function showProfiles(open: Open, config: Config, flags: ModelFlags, front: Screen): Promise<void> {
+  const saved = await loadProfiles(homedir())
+  const actions = profileActions({
+    home: homedir(),
+    config,
+    flags,
+    loaded: open.packages.loaded,
+    apply: (changes) => applyModels(open, config, flags, changes, front.print),
+  })
+  await front.cover(({ close, redraw }) => createProfilesView({ saved, actions, close, redraw }))
+}
+
+/** `/commands`: a menu of commands of xsidian-shell. Cancelled, nothing is done. */
+async function commandMenu(open: Open, config: Config, flags: ModelFlags, front: Screen): Promise<void> {
+  const commands = [{ value: 'profiles', label: 'Models and profiles', run: showProfiles }]
+  const picked = await front.prompts.select({ message: 'Commands', options: commands.map(({ value, label }) => ({ value, label })) })
+  await commands.find((command) => command.value === picked)?.run(open, config, flags, front)
+}
+
 /** `/autocompact`: where the conversation is summarized, from now on and for next time. */
 async function changeCompactAt(text: string | undefined, { conversation }: Open, config: Config, flags: ModelFlags, print: Front['print']) {
   const say = () => print(`\n${formatCompactAt(conversation.context(), compactAtOf(config, flags))}`)
@@ -684,6 +709,7 @@ async function screen(flags: ModelFlags, warnings: string[]) {
         front.forgetAgents()
       },
       agents: () => front.agents(),
+      commands: () => commandMenu(open, config, flags, front),
       jobs: () => front.jobs(),
       model: (query) => changeModel(query, open, config, flags, front),
       login: async (to) => {

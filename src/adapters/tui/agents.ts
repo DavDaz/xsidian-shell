@@ -39,7 +39,7 @@ export interface AgentsViewOptions {
 const any = (key: string, ...names: Parameters<typeof matchesKey>[1][]) => names.some((name) => matchesKey(key, name))
 
 /** Cut or filled to a width. */
-function pad(line: string, width: number): string {
+export function pad(line: string, width: number): string {
   const shown = truncateToWidth(line, width, '…')
   return shown + ' '.repeat(Math.max(0, width - visibleWidth(shown)))
 }

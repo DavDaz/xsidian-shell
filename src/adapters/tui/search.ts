@@ -10,8 +10,8 @@ const INDENT = '  '
 const bold = (text: string) => `\x1b[1m${text}\x1b[22m`
 const dim = (text: string) => `\x1b[2m${text}\x1b[22m`
 
-/** `initial`: the one pointed at before anything is typed. `onPick` gets its place in `items`. */
-export function createSearch(items: Item[], initial: number, query: string, onPick: (index: number) => void): Component & Focusable {
+/** `initial`: the one pointed at before anything is typed. `onPick` gets its place in `items`. `shown`: how many fit. */
+export function createSearch(items: Item[], initial: number, query: string, onPick: (index: number) => void, shown = () => SHOWN): Component & Focusable {
   const input = new Input()
   input.setValue(clean(query))
   const found = () => fuzzyFilter(items.map((item, index) => ({ ...item, index })), input.getValue(), ({ label, hint }) => `${label} ${hint ?? ''}`)
@@ -27,8 +27,9 @@ export function createSearch(items: Item[], initial: number, query: string, onPi
     render(width) {
       const matches = found()
       // The window follows the one pointed at, which stays in the middle of it.
-      const from = Math.max(0, Math.min(selected - Math.floor(SHOWN / 2), matches.length - SHOWN))
-      const rows = matches.slice(from, from + SHOWN).map(({ label, hint }, at) => {
+      const size = shown()
+      const from = Math.max(0, Math.min(selected - Math.floor(size / 2), matches.length - size))
+      const rows = matches.slice(from, from + size).map(({ label, hint }, at) => {
         const chosen = from + at === selected
         const row = `${chosen ? MARK : INDENT}${clean(label)}${hint ? dim(`  ${clean(hint)}`) : ''}`
         return truncateToWidth(chosen ? bold(row) : row, width)

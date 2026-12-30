@@ -52,6 +52,7 @@ None justifies complexity ahead of need: the over-engineering limit above decide
 - `src/adapters/` touches the outside world: Git, disk, shell, terminal, Strands.
 - `src/cli.ts` only wires the adapters into core and sets the exit code.
 - `src/adapters/tui/` is the screen opened without a request. Its messages are one conversation (`core/chat.ts`). It asks through the same functions of `adapters/terminal.ts` as the command line: they receive a `Front` (printer, prompts and `watch`, which shows a run of an agent; `tui/steps.ts` draws it). While the screen is open nothing may write to the console.
+- A view over the whole terminal takes every key: those of `/agents` and `/jobs`, and any a caller opens with `screen.cover`. That of `/commands`, Models and profiles (`tui/profiles.ts`), knows nothing of files or AWS: `adapters/profile-session.ts` does what it asks, on the file and on the models of the session.
 
 ### Flow
 
@@ -70,7 +71,7 @@ Each step calls `AgentRunner.run()` (`core/agent-runner.ts`) with a fresh agent,
 
 The engine enforces what asking did not achieve: the last 2 turns are reserved for the answer, and a worker that has not tried to edit after `writeBy` turns loses its reading tools (`writingRule` in `core/agent-runner.ts`).
 
-The model of each step comes from `resolveModel` (`adapters/config.ts`): the `/model` of this session, `--model`, the project file, the saved choice, the default. A `provider/model` is one of a package: `modelOptions` (`adapters/extensions.ts`) adds how to create it, and `openModel` creates one. Whoever opens one closes it: each run its own, and the conversation on reset, on changing model and as the screen closes. `adapters/catalog.ts` knows the limits of the Bedrock models, from `bedrock-models.json` (PLAN.md, "One engine", says how to update it); a new call to Bedrock must respect them.
+The model of each step comes from `resolveModel` (`adapters/config.ts`): the `/model` of this session (conversation only), the profile used in this session, `--model`, the project file, the default profile, the default. A row of a profile (`adapters/profiles.ts`) may also give an effort: for the model it names, or for whichever is used when it names none, and sent only when that model takes it (`sentEffort`). A `provider/model` is one of a package: `modelOptions` (`adapters/extensions.ts`) adds how to create it, and `openModel` creates one. Whoever opens one closes it: each run its own, and the conversation on reset, on changing model and as the screen closes. `adapters/catalog.ts` knows the limits of the Bedrock models, from `bedrock-models.json` (PLAN.md, "One engine", says how to update it); a new call to Bedrock must respect them.
 
 A failed run throws `AgentError`, which carries the tokens spent: catch it where the flow can go on, and still count them. `XsidianError` is for messages meant for the person.
 
@@ -95,6 +96,7 @@ The interfaces in `core/project.ts` are split by permission, each with one adapt
 - The agent of the screen has its own tools (`adapters/strands/coding-tools/`) and reads through `adapters/open-files.ts`, not `Project`: any file, ignored or outside the project, but no secrets and nothing in `exclude`. It never writes there, and `bash` goes through `Shell`.
 - Only `adapters/packages.ts` downloads packages, to `~/.xsidian-shell/packages/`. It saves only the documents of their skills, unless the person accepts the code one declares in `xsidian.extensions`; no installation script runs. Their skills (`adapters/skills.ts`) are third-party text: only the agent of the screen, the planner and the worker get them, never a reviewer, and nothing in them grants a permission. With skills installed, the shell also asks before a command downloads a program and runs it.
 - Listen to the signals before a command is launched, and put the configuration back before that stops: the other order left commands running (PLAN.md, "Background commands").
+- Only `adapters/profiles.ts` reads or writes `~/.xsidian-shell/profiles.json`. Every change reads it again, a broken one is never overwritten, and what the session cannot open is not written by applying it.
 - Only `adapters/credentials.ts` touches the key of `/login`, never put in the environment, a log or a prompt.
 - Run Git only through `runGit()`: no shell, with hooks and `core.fsmonitor` disabled. The one exception is `GitProject.open`, which finds the root with `rev-parse`.
 - Text from a model or a command goes through `clean`, `cleanLines` or `visible` before it is printed. A command shown to the person uses `visible`, which escapes hidden characters instead of removing them.

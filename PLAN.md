@@ -911,6 +911,8 @@ Trial (2026-12-29, Ergo, about 2 USD in all; `resume` on copies of `shared-code-
 
 **The models of extensions, and the catalog of Pi, were taken out on 2026-12-29: see "One engine".**
 
+**Since 2026-12-30 `/model` changes the conversation alone, for the session, and saves nothing. The model of each agent is kept in profiles: see "Models and profiles".**
+
 The only way to change model was to write its id in the configuration. `/model` on the screen lists them to pick from. David decided that the one picked runs every agent, not only the conversation.
 
 - **Two sources:** what the account offers in the region (`ListInferenceProfiles`, `ListFoundationModels`), crossed with the catalog Pi ships, which keeps the ones that can use tools and gives name, window, longest answer and price. No list of our own to keep up to date.
@@ -1219,6 +1221,20 @@ David asked to write while it works. The editor stays on the screen, Enter queue
 - **Back to the editor, not sent,** after Esc and after a turn that ends on an error: they were written for one that was to go well. A run that fails is told in its reply and throws nothing (`core/phases/work.ts`), so `cli.ts` looks at both, and at a large change that did not finish. After Esc what is sent later is queued and sent. A message that may hold a key is shown as `…`, is not kept in the history of the editor and is never put back.
 - **Known limits.** The editor takes 3 rows under the history, and more with a long draft, so a window that changes while it is out of sight, which clears the scrollback, happens in taller terminals than before. While several agents work an empty editor is not shown, which keeps the 24 rows three explorers that fail needed. After checks that fail what was queued is sent. Keys pressed while a question waits are dropped, though the draft stays. Ctrl-C and `/exit` drop the queue. Tried without tokens: the real program on a pseudo-terminal, with a package model (`test/cli.test.ts`). Not tried with Bedrock.
 
+### Models and profiles (2026-12-30, branch `feat/profiles`)
+
+David asked for something like `/gentle:commands` with one entry for now, to give each agent a model and an effort and keep them as profiles (`/gentle:profiles` of gentle-shell is the reference). Phase 1 of three, approved alone. David's answers: profiles first; `/model` changes only the conversation, in this session; no agent is listed that does not run today.
+
+- **The agents, against gentle-shell.** We have its orchestrator (the agent of the screen), explore, worker and verify. Triage and plan are ours. The four review lenses, the refuter, the validator and judgment day are not there: phases 2 and 3, each to be approved. Decided for them: only the lenses the risk of a change touches, the refuter only with a blocker, and judgment day last, with a command of its own.
+- **Precedence:** `/model` (conversation), the profile used in the session, `--model`, the project, the default profile, the default model. A profile used in a session is chosen later and on purpose, so it goes over the flag and the project; the default one is a habit, so it goes under them. It counts for a request and `resume`, which say so.
+- **The effort follows the model of its row.** A level is chosen for a model: families take different ones and it changes what a call costs. When `--model` or the project replaces that model the effort is not sent. A row without a model gives it to whichever is used.
+- **Where `efforts` comes from:** `reasoning` and `thinkingLevelMap` of pi-ai 1.12.0, only where the shape of the request is known (Claude, OpenAI and the models with a map of their own). `off`, `xhigh` and `max` only when the map names them, none that it maps to `null`, and `minimal` is left out, as it is sent as `low`. Ergo, the default model, has none. To update the list, do the same and check the shape of a new family in `effortFields` (`adapters/strands/agent.ts`).
+- **A table and a window over it (David, after seeing the first view):** the line of the columns is a row that stands for every agent, the orchestrator included, in place of an `All agents` row. Enter and `e` open a small window over the table, the efforts one under another, and what is not saved has another color and a `*`.
+- **The window is composed by columns** with `sliceByColumn` of `pi-tui`. Its `compositeTuiLine` puts the column a cut wide character leaves at the end of the line, which moves what follows the window.
+- **The view** edits a draft. `s` writes it, and applies it if it is in use; `u` applies and writes nothing; `d` writes, makes it the default and uses it as `u` does. Applying goes first and writing after it, so a model that cannot be opened writes nothing, and a write that fails puts the session back. Only the model of the conversation is opened then.
+- **One thing per part:** `tui/profiles.ts` is the view, over functions it is given; `adapters/profile-session.ts` what they do; `screen.cover` opens any view of a caller.
+- **Not tried:** Strands takes `thinking` out of a call that forces a tool, which is how the last turns get their answer, so whether Bedrock takes the other fields then is not known. Nothing of this was tried with Bedrock: it needs a paid trial David approves. Tried without tokens: the view over fakes, and the real program on a pseudo-terminal with a package model (`test/cli.test.ts`).
+
 ## Resume a document in gentle-shell
 
 `gentle-shell` runs apart from Pi, in `~/.gentle-shell`, and uses the AWS credentials of the terminal.
@@ -1279,7 +1295,9 @@ src/
     scratch.ts        the temporary copy where a review runs things
     probe.ts          what a reviewer is given to work on that copy
     config.ts         reads and validates xsidian-shell.config.json
-    settings.ts       what was chosen with /model, in the home folder
+    settings.ts       what was chosen with /autocompact, in the home folder
+    profiles.ts       the only module that reads or writes the file of the profiles
+    profile-session.ts what the view of the profiles does to that file and to the session
     credentials.ts    the only module that reads or writes the key of /login
     bedrock-auth.ts   gives the key to the Bedrock clients, words their errors and knows the shape of a key
     key-reach.ts      which commands take the saved key without naming it
@@ -1295,7 +1313,7 @@ src/
     pricing.ts        estimates the cost of a run
     task-store.ts     writes .xsidian-shell/
     terminal.ts       questions and approvals
-    tui/              the screen: screen.ts, prompts.ts, choice.ts, search.ts, session.ts, status.ts, card.ts, agents.ts, jobs.ts, secret.ts
+    tui/              the screen: screen.ts, prompts.ts, choice.ts, search.ts, session.ts, status.ts, card.ts, agents.ts, jobs.ts, secret.ts, profiles.ts
 test/
 ```
 

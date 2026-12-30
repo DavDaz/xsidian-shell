@@ -23,7 +23,7 @@ import { mayHoldKey } from '../arguments.ts'
 import type { Phase } from '../config.ts'
 import { cleanLines, formatElapsed } from '../report.ts'
 import type { Front } from '../terminal.ts'
-import { createAgentsView, type AgentsView } from './agents.ts'
+import { createAgentsView } from './agents.ts'
 import { createCompletion, type Completion } from './complete.ts'
 import { CoveringScreen } from './covering.ts'
 import type { ShownJobs } from './jobs.ts'
@@ -69,8 +69,16 @@ export interface Screen extends Front {
   listJobs(from: ShownJobs): void
   /** Opens that view. The person closes it. */
   jobs(): void
+  /** Covers the terminal with a view of the caller, which takes every key. Ends once it closes itself. */
+  cover(create: (host: { close(): void; redraw(): void }) => Covering): Promise<void>
   /** Gives the terminal back. */
   close(): Promise<void>
+}
+
+/** A view over the whole terminal: the lines of a frame, and what a key does to it. */
+export interface Covering {
+  render(width: number, height: number): string[]
+  press(key: string): void
 }
 
 /** A question: what is open over the message being written, or over the spinner. */
@@ -149,8 +157,8 @@ export function createScreen(
   /** What the view of the agents lists, oldest first. */
   let runs: ShownRun[] = []
   let jobs: ShownJobs = { runs: () => [], stop: async () => {} }
-  /** The view of one of the two, while it is open. It takes every key. */
-  let view: (AgentsView & { kind: Kind; clock: ReturnType<typeof setInterval> }) | undefined
+  /** The view over the whole terminal, while one is open: of one of the two, or of a caller. It takes every key. */
+  let view: (Covering & { kind: Kind | 'own'; end(): void }) | undefined
   /** The agents with a window that are at work, in the order they started: several may at once. */
   const working = new Set<{ name: string; since: number }>()
   /** Moves the time on the spinner while any works. */
@@ -236,10 +244,16 @@ export function createScreen(
     tui.requestRender()
   }
 
+  /** Ends the view there is, if any. */
+  function dismiss(): void {
+    const old = view
+    view = undefined
+    old?.end()
+  }
+
   function show(kind: Kind | undefined): void {
     if (kind === view?.kind) return
-    clearInterval(view?.clock)
-    view = undefined
+    dismiss()
     if (kind) {
       const listed =
         kind === 'agents'
@@ -249,11 +263,20 @@ export function createScreen(
       // A question that comes stays under it: a key meant for the view must not answer it.
       const opened = createAgentsView({ ...VIEWS[kind], ...listed, asked: () => layers.length > 0, close: () => show(undefined) })
       // Its times move also when nothing else does.
-      view = { ...opened, kind, clock: setInterval(() => tui.requestRender(), 1000) }
+      const clock = setInterval(() => tui.requestRender(), 1000)
+      view = { ...opened, kind, end: () => clearInterval(clock) }
     }
     tui.cover(view?.render)
     rouse()
   }
+
+  const cover: Screen['cover'] = (create) =>
+    new Promise((end) => {
+      dismiss()
+      const own = { ...create({ close: () => void (view === own && show(undefined)), redraw: () => tui.requestRender() }), kind: 'own' as const, end }
+      view = own
+      tui.cover(own.render)
+    })
 
   /** Something was opened or closed, so the keys may go somewhere else. */
   function arrange(): void {
@@ -396,7 +419,8 @@ export function createScreen(
     rouse()
     const asks = VIEW_KEYS.find(([key]) => matchesKey(data, key))?.[1]
     if (asks) {
-      show(view?.kind === asks ? undefined : asks)
+      // While the view of a caller is open every key is its own, and these mean nothing to it.
+      if (view?.kind !== 'own') show(view?.kind === asks ? undefined : asks)
       return { consume: true }
     }
     if (view) {
@@ -511,6 +535,7 @@ export function createScreen(
     forgetAgents: () => void (runs = []),
     listJobs: (from) => void (jobs = from),
     jobs: () => show('jobs'),
+    cover,
     complete: (from) => void (commands = from),
     status: (from) => {
       footer = { render: (width) => [truncateToWidth(from(), width, '…')], invalidate: () => {} }

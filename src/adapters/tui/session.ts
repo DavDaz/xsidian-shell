@@ -22,6 +22,8 @@ export interface Actions {
   /** Saves a key, of what `to` names when it was said. */
   login(to: string | undefined): Promise<unknown>
   logout(): Promise<unknown>
+  /** Offers the commands of xsidian-shell in a menu. */
+  commands(): Promise<unknown>
   /** Shows what each agent did. */
   agents(): void
   /** Shows the commands left running. */
@@ -38,6 +40,7 @@ const COMMANDS: Record<(typeof SCREEN_COMMANDS)[number], { argument?: string; de
   new: { description: 'forgets the conversation' },
   compact: { argument: '[focus]', description: 'summarizes the older messages now, so each one sends less' },
   model: { argument: '[text]', description: 'chooses the model of the conversation, for this session' },
+  commands: { description: 'opens a menu of commands: the models and profiles of each agent' },
   login: { argument: '[bedrock]', description: 'saves an API key of Amazon Bedrock, pasted where it is not shown' },
   logout: { description: 'removes the saved key' },
   agents: { description: 'shows the other agents, and what each one did' },
@@ -99,6 +102,7 @@ async function answer(input: Input, print: Screen['print'], actions: Actions): P
     print('The conversation is forgotten.')
   } else if (input.name === 'resume') await actions.resume(input.feature)
   else if (input.name === 'agents') actions.agents()
+  else if (input.name === 'commands') await actions.commands()
   else if (input.name === 'jobs') actions.jobs()
   else if (input.name === 'doctor') await actions.doctor()
   else if (input.name === 'help') print(HELP)

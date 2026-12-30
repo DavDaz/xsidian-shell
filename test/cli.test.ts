@@ -390,6 +390,219 @@ test('on the screen a model of the default profile that cannot be opened is said
   await send('/exit')
 })
 
+/**
+ * Models `one` and `two`, which take `low` and `high`, and `three`, which cannot be opened. Each call is written down.
+ * Told to delegate, it sends an explorer.
+ */
+const logging = (log: string) => `import { appendFileSync } from 'node:fs'
+export default (xsidian) => {
+  class Logging extends xsidian.Model {
+    config = { modelId: 'logging' }
+    constructor(id, effort) { super(); this.id = id; this.effort = effort }
+    updateConfig(config) { Object.assign(this.config, config) }
+    getConfig() { return this.config }
+    async *stream(messages) {
+      const text = (message) => message.content.map((block) => block.text ?? '').join(' ')
+      const task = /Your task:\\n(.*)/.exec(text(messages[0]))?.[1] ?? 'chat'
+      appendFileSync(${JSON.stringify(log)}, JSON.stringify({ model: this.id, effort: this.effort, task, said: JSON.stringify(messages) }) + '\\n')
+      const last = messages.at(-1)
+      const answered = last.content.some((block) => block.type === 'toolResultBlock')
+      const [name, input] =
+        task !== 'chat' ? ['strands_structured_output', { report: 'found' }]
+        : !answered && text(last).includes('delegate this') ? ['delegate', { tasks: [{ agent: 'explorer', label: 'map', task: 'Find it' }] }]
+        : ['strands_structured_output', { done: true, summary: 'Answered.', checks: [], commit: '', risks: [] }]
+      yield { type: 'modelMessageStartEvent', role: 'assistant' }
+      yield { type: 'modelContentBlockStartEvent', start: { type: 'toolUseStart', name, toolUseId: 'call-' + messages.length } }
+      yield { type: 'modelContentBlockDeltaEvent', delta: { type: 'toolUseInputDelta', input: JSON.stringify(input) } }
+      yield { type: 'modelContentBlockStopEvent' }
+      yield { type: 'modelMessageStopEvent', stopReason: 'toolUse' }
+      yield { type: 'modelMetadataEvent', usage: { inputTokens: 40000, outputTokens: 10, totalTokens: 40010 } }
+    }
+  }
+  const models = ${JSON.stringify(['one', 'two', 'three'].map((id) => ({ ...modelEntry(id), efforts: ['low', 'high'] })))}
+  xsidian.provider({ id: 'demo', models, create: (id, options) => { if (id === 'three') throw new Error('no three here'); return new Logging(id, options?.effort) } })
+}
+`
+
+const KEYS = { enter: '\r', esc: '\x1b', up: '\x1b[A', down: '\x1b[B', right: '\x1b[C', left: '\x1b[D', backspace: '\x7f' }
+
+/** The screen with these profiles, the first one the default, and what opens their view from the menu. */
+async function profiled(profiles: Record<string, object>) {
+  const log = join(tempDirectory(), 'calls')
+  const prepare = (_: string, home: string) => write(home, '.xsidian-shell/profiles.json', JSON.stringify({ default: Object.keys(profiles)[0], profiles }))
+  const opened = await screen(logging(log), prepare, [])
+  const file = () => readFileSync(join(opened.home, '.xsidian-shell/profiles.json'), 'utf8')
+  const calls = () => readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as { model: string; effort?: string; task: string; said: string })
+  const commands = async () => {
+    await opened.send('/commands')
+    await opened.sees('Models and profiles')
+    await opened.press(KEYS.enter)
+    await opened.sees('◉ in use')
+  }
+  return { ...opened, file, stored: () => JSON.parse(file()), calls, commands }
+}
+
+test('on the screen cancelling the menu of /commands does nothing', async () => {
+  const { send, press, sees, answered, file, plain } = await profiled({ mine: { chat: { model: 'demo/one' } } })
+  const before = file()
+
+  await send('/commands')
+  await sees('Models and profiles')
+  await press(KEYS.esc)
+  await sees('cancelled')
+  await send('hello there')
+  await answered()
+  await send('/exit')
+
+  expect(plain()).not.toContain('◉ in use')
+  expect(file()).toBe(before)
+}, 30_000)
+
+test('on the screen a profile used reaches the conversation, which keeps what was said, and its delegates', async () => {
+  const { send, press, sees, answered, commands, file, calls, child } = await profiled({
+    mine: { chat: { model: 'demo/one' }, explore: { model: 'demo/one' } },
+    other: { chat: { model: 'demo/two', effort: 'high' }, explore: { model: 'demo/two', effort: 'low' } },
+  })
+  const before = file()
+
+  await send('hello there')
+  await answered()
+  await commands()
+  await press(KEYS.right)
+  await sees('[other]')
+  await press('u')
+  await sees('other is used in this session. Nothing was saved.')
+  await press('q')
+  await sees('· two · high')
+  await send('delegate this')
+  await sees('Answered.')
+  await send('/exit')
+  expect(await child.exited).toBe(0)
+
+  const [first, ...rest] = calls()
+  expect(first).toMatchObject({ model: 'one', task: 'chat' })
+  const conversation = rest.find((call) => call.task === 'chat')!
+  expect(conversation).toMatchObject({ model: 'two', effort: 'high' })
+  expect(conversation.said).toContain('hello there')
+  expect(rest.find((call) => call.task === 'Find it')).toMatchObject({ model: 'two', effort: 'low' })
+  expect(file()).toBe(before)
+}, 30_000)
+
+test('on the screen the view edits, saves and keeps profiles, and makes one the default', async () => {
+  const { send, press, sees, commands, stored, file, child } = await profiled({ mine: { chat: { model: 'demo/one' } }, other: {} })
+  const all = (row: object) => Object.fromEntries(['chat', 'explore', 'plan', 'triage', 'verify', 'work'].map((phase) => [phase, row]))
+  const before = file()
+
+  await commands()
+  // The line of the columns stands for every agent.
+  await press(KEYS.up)
+  await press(KEYS.enter)
+  await sees('AWS did not list the models')
+  await press('two')
+  await press(KEYS.enter)
+  await sees('[◉★ mine *]')
+  await press('e')
+  await sees('Effort · every agent')
+  await press(KEYS.down)
+  await press(KEYS.enter)
+  await sees('low *')
+  expect(file()).toBe(before)
+  await press('s')
+  await sees('Saved mine, which applies now.')
+  expect(stored().profiles.mine).toEqual(all({ model: 'demo/two', effort: 'low' }))
+
+  await press('n')
+  await press(KEYS.down + KEYS.down + KEYS.enter)
+  await sees('Name of the new profile')
+  await press('fresh')
+  await press(KEYS.enter)
+  await sees('[fresh]')
+  expect(stored().profiles.fresh).toEqual({})
+
+  await press('m')
+  await press(KEYS.enter)
+  await sees('New name of fresh')
+  await press(KEYS.backspace.repeat(5) + 'blank')
+  await press(KEYS.enter)
+  await sees('Renamed to blank.')
+
+  await press('m')
+  await press(KEYS.down + KEYS.enter)
+  await sees('Name of the copy')
+  await press(KEYS.enter)
+  await sees('[blank-copy]')
+  expect(Object.keys(stored().profiles)).toEqual(['mine', 'other', 'blank', 'blank-copy'])
+
+  await press('m')
+  await press(KEYS.down + KEYS.down + KEYS.enter)
+  await sees('Delete blank-copy?')
+  await press(KEYS.up + KEYS.enter)
+  await sees('Deleted blank-copy.')
+  expect(Object.keys(stored().profiles)).toEqual(['mine', 'other', 'blank'])
+
+  await press(KEYS.right)
+  await sees('[other]')
+  await press('d')
+  await sees('make it the default?')
+  await press(KEYS.enter)
+  await sees('other is the default, and is used in this session.')
+  expect(stored().default).toBe('other')
+  await press('e')
+  await sees('global.amazon.ergo-1.0 takes no effort.')
+  await press('m')
+  await press(KEYS.down + KEYS.down + KEYS.enter)
+  await sees('other is the default profile: make another one the default first.')
+  await press('q')
+  await sees('· ergo-1.0')
+  await send('/exit')
+
+  expect(await child.exited).toBe(0)
+  expect(Object.keys(stored().profiles)).toEqual(['mine', 'other', 'blank'])
+}, 30_000)
+
+test('on the screen a model that cannot be opened is said in the view, and nothing is changed', async () => {
+  const { send, press, sees, answered, commands, file, calls } = await profiled({ mine: { chat: { model: 'demo/one' } }, broken: { chat: { model: 'demo/three' } } })
+  const before = file()
+
+  await commands()
+  await press(KEYS.right)
+  await sees('[broken]')
+  await press('u')
+  await sees('no three here')
+  await press(KEYS.left)
+  await sees('[◉★ mine]')
+  await press(KEYS.enter)
+  // The window is there while the models are listed, and takes what is typed once they are.
+  await sees('Type to search')
+  await press('three')
+  await press(KEYS.enter)
+  await sees('*]')
+  await press('s')
+  await sees('no three here')
+  await press('q')
+  await sees('mine has changes that are not saved.')
+  await press(KEYS.down + KEYS.enter)
+  await send('hello there')
+  await answered()
+  await send('/exit')
+
+  expect(calls().map((call) => call.model)).toEqual(['one'])
+  expect(file()).toBe(before)
+}, 30_000)
+
+test('on the screen a profiles.json broken meanwhile is named by /commands and left as it is', async () => {
+  const { home, send, press, sees, file } = await profiled({ mine: { chat: { model: 'demo/one' } } })
+  write(home, '.xsidian-shell/profiles.json', '{')
+
+  await send('/commands')
+  await sees('Models and profiles')
+  await press(KEYS.enter)
+  await sees('profiles.json is not valid JSON')
+  await send('/exit')
+
+  expect(file()).toBe('{')
+}, 30_000)
+
 /** A model that waits for the file `release`, and then answers with the message it was given, or breaks. */
 const waiting = (release: string) =>
   SERVING.replace('export default', `import { existsSync } from 'node:fs'\nexport default`)

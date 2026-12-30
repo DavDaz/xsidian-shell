@@ -113,6 +113,15 @@ const size = (tokens: number) => (tokens >= 1_000_000 ? `${Math.round(tokens / 1
 const describe = ({ id, cost, contextWindow, enabled }: ModelEntry) =>
   [...(enabled === false ? ['not enabled in your account'] : []), id, ...(cost ? [`$${cost.input}/$${cost.output} per M`] : []), size(contextWindow)].join(' · ')
 
+/** The options of a list of models: those the account has not enabled are left out, except the one in use. */
+export function listedModels(models: ModelEntry[], current: string | undefined) {
+  const listed = models.filter((one) => one.enabled !== false || one.id === current)
+  return { options: listed.map((one) => ({ value: one.id, label: one.name, hint: describe(one) })), left: models.length - listed.length }
+}
+
+/** `how`: how one of those is taken anyway. */
+export const leftOut = (left: number, how: string) => `${left} more ${left === 1 ? 'is' : 'are'} not enabled in your account and left out: ${how}`
+
 /**
  * What `/model` comes to: the model to use from now on, `default` to go back to the usual one, or undefined when
  * nothing changes. `query` is what was written after it: an exact name, or what to search for. The list leaves out
@@ -133,13 +142,12 @@ export async function chooseModel(query: string | undefined, current: string, { 
   // AWS enables some at their first use, so one left out is still taken by its name.
   if (query && models.some((one) => one.id === query)) return query
 
-  const listed = models.filter((one) => one.enabled !== false || one.id === current)
-  const left = models.length - listed.length
-  if (left > 0) print(`\n${left} more ${left === 1 ? 'is' : 'are'} not enabled in your account and left out: /model <id> takes one by name.`)
+  const { options, left } = listedModels(models, current)
+  if (left > 0) print(`\n${leftOut(left, '/model <id> takes one by name.')}`)
 
   const picked = await pick({
     message: 'Which model? Type to search',
-    options: listed.map((one) => ({ value: one.id, label: one.name, hint: describe(one) })),
+    options,
     initialValue: current,
     ...(query ? { query } : {}),
   })

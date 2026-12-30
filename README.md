@@ -93,7 +93,7 @@ Nothing needs to be done to go on with your AWS credentials. To use an API key o
 
 `/login` and `doctor` say which one is used and why. The region is the same whichever it is. The [models of packages](#code-that-adds-models) have their own credentials. A saved file that is broken, or that others can read, is said and left unused.
 
-**What is kept in `~/.xsidian-shell`:** `credentials.json` (the key), `settings.json` (what was chosen with [`/model`](#choosing-the-model) and `/autocompact`) and `packages/` (what you [`add`](#packages-beta)).
+**What is kept in `~/.xsidian-shell`:** `credentials.json` (the key), `profiles.json` (the [models and efforts of each agent](#models-and-efforts-of-each-agent)), `settings.json` (what was chosen with `/autocompact`) and `packages/` (what you [`add`](#packages-beta)).
 
 ## The screen
 
@@ -105,7 +105,8 @@ Nothing needs to be done to go on with your AWS credentials. To use an API key o
 | `/new` | Forgets the conversation. The files it changed stay, and `/commit` still knows them. [Background commands](#background-commands) go on; [explorers in the background](#delegating) are stopped |
 | `/compact [focus]` | Summarizes the older messages now, so each later call sends less |
 | `/autocompact [size]` | Summarizes them by itself from that many tokens, such as `/autocompact 150k`, from 20k. It keeps what was said and is saved for every project. `off` goes back to near the end of the window, and with nothing after it, it says where it is now |
-| `/model [text]` | [Chooses the model](#choosing-the-model), from a list to search |
+| `/model [text]` | [Chooses the model](#choosing-the-model) of the conversation, for this session, from a list to search |
+| `/commands` | Opens a menu of commands, with one for now: [Models and profiles](#models-and-efforts-of-each-agent), the model and effort of each agent |
 | `/agents` | Shows the explorers, planners, workers and reviewers of this session, and [what each one did](#the-agents) |
 | `/jobs` | Shows the commands left running in the background, and [stops them](#background-commands) |
 | `/login [bedrock]` | [Saves an API key](#signing-in-with-an-api-key) of Amazon Bedrock, pasted where it is not shown |
@@ -127,11 +128,11 @@ A slash lists the commands, and what you write narrows the list to the ones that
 Context ▰▰▱▱▱▱▱▱ 25% (133k to compact) · Spent 45k tokens, ~$0.123 · ergo-1.0
 ```
 
-It says how much of the model's window the conversation takes, in yellow from 80%, how many tokens are left before the older messages are summarized by themselves, and what every agent spent since the screen opened, with those that failed and `/compact`. Both change as a run ends, not during it. `/new` empties the context and not what was spent. When a run used a model without a known price only the tokens are shown. While [explorers work in the background](#delegating) it says how many, such as `2 agents`, and while commands run there, such as `1 job`.
+The model is that of the conversation, followed by its [effort](#models-and-efforts-of-each-agent) when one is sent, such as `claude-sonnet-5-5 · high`. It says how much of the model's window the conversation takes, in yellow from 80%, how many tokens are left before the older messages are summarized by themselves, and what every agent spent since the screen opened, with those that failed and `/compact`. Both change as a run ends, not during it. `/new` empties the context and not what was spent. When a run used a model without a known price only the tokens are shown. While [explorers work in the background](#delegating) it says how many, such as `2 agents`, and while commands run there, such as `1 job`.
 
 **What it shows while it works.** What the agent says between tools appears with its format, and each tool it uses has a card: a glyph for the tool (`$` for a command, `≡` read, `✎` edit, `+` write, `⌕` grep, `⌖` find, `☷` ls), what it was asked, and a mark with the color of the frame: `·` yellow while it runs, `✓` green once it ends well, `✗` red when it fails and `–` dim when it was left without a result. A card shows only the call, and one that failed also the last 3 lines of what the tool gave. A command in a card is always whole, going on over more rows when it is long, and one left running says `(in the background)` after it. Explorers, the planner, the worker and the reviewer have a purple card of their own that says who the work is delegated to (`Delegating worker`), with what they work on, their model and their last 3 steps. While several work at once each card shows only its last step, so they fit, and the spinner counts them (`3 agents · 12s`). Once one ends well its card is one line, with the name in purple, its steps, tokens, cost and time; one that failed keeps why and its last steps, and one you stopped is marked `–`. When the agent [delegated](#delegating) them itself, the card of its call comes after theirs, once they are done, such as `✓ delegate explorer: map the store, map the routes`. An explorer [in the background](#delegating) has no card of its own here, only one line once it ends: `✓ explorer · map the store · 4 steps · 41k tokens · ~$0.041 · 12s`, `✗` with why, or `–` when you stopped it. **Ctrl+O** opens all of it, what ended included, with everything each tool gave, and closes it again. The terminal may jump to the end when you do. Expanding shows what the model was given, which may include private content of your files.
 
-<a id="the-agents"></a>**The agents.** `/agents`, or **Alt+A** at any time, also while one works, opens a view over the whole terminal: the runs of this session on the left, those at work first and then the newest, and on the right all that the one pointed at did, as it does it, with its model, steps and time, and its tokens and cost once it ends. The conversation is not listed, so a change that needed no plan, no review and no [delegate](#delegating) leaves the list empty.
+<a id="the-agents"></a>**The agents.** `/agents`, or **Alt+A** at any time, also while one works (not over [Models and profiles](#models-and-efforts-of-each-agent)), opens a view over the whole terminal: the runs of this session on the left, those at work first and then the newest, and on the right all that the one pointed at did, as it does it, with its model, steps and time, and its tokens and cost once it ends. The conversation is not listed, so a change that needed no plan, no review and no [delegate](#delegating) leaves the list empty.
 
 - The arrows, or `j` and `k`, choose the agent. Page Up and Page Down, or Ctrl-K and Ctrl-J, scroll what it did, and `f` follows it again.
 - Enter, Tab or `F` gives it the whole width, where the arrows scroll, and Esc goes back. Under 60 columns the list and the agent are shown one at a time.
@@ -195,15 +196,95 @@ After a plan, or `/resume`, the agent is told what was done and reads the files 
 
 `/model` lists the models of Amazon Bedrock that your account offers in your region, has enabled and can use tools, with their price and how much they remember, and the [models of your packages](#code-that-adds-models), by name. Type to search, Enter picks and Esc leaves it as it is. `/model sonnet` opens the list searching for that, `/model <id>` takes one by name and `/model default` goes back.
 
-- **The one you pick does everything:** the conversation, which goes on with what was said, and also the triage, plans, workers and reviews.
-- It is saved in `~/.xsidian-shell/settings.json`, for every project and for `xsidian-shell "<request>"` and `resume` too, which say so.
-- When you open xsidian-shell again, `--model` comes first, then the `models` of the project's configuration, then what you picked, then the default.
+- **The one you pick runs the conversation alone**, which goes on with what was said. The triage, explorers, plans, workers and reviews keep [theirs](#models-and-efforts-of-each-agent).
+- It lasts until you leave: nothing is saved. `/model default` goes back to the one it would have without `/model`.
 - **The models your account has not enabled are left out**, and the list says how many; the one in use is always there. `/model <id>` still takes one by name, as AWS may enable it on first use. Some providers, Anthropic among them, ask for a form first: until your account sends it, their models stay out. Being listed does not promise access: if Bedrock refuses, pick another.
 - What is known of each model (name, window, longest answer and price) is a list that comes with xsidian-shell. A model newer than it is not listed until the list is updated, but `--model` and the configuration take its id.
 - Listing needs `bedrock:ListInferenceProfiles`, `bedrock:ListFoundationModels` and `bedrock:GetFoundationModelAvailability`. Without the last every model is listed; without the others, write the id.
 - The turn and reading limits were measured with Ergo. Another model may need more, do worse or cost much more.
-- Without packages only Amazon Bedrock is used. A `provider/model` saved with `/model` that no installed package gives is said and not used; written in `--model` or the configuration, it is an error before AWS is called.
+- Without packages only Amazon Bedrock is used. A `provider/model` of a profile that no installed package gives is said, by profile and agent, and not used; written in `--model` or the configuration, it is an error before AWS is called.
 - If AWS does not list its models and there are some of packages, the reason is shown and these are still offered.
+
+### Models and efforts of each agent
+
+Each agent may have a model and an effort, kept as profiles in `~/.xsidian-shell/profiles.json`, for every project. One profile is the default, and it counts for `xsidian-shell "<request>"` and `resume` too, which say so when it changes something.
+
+`/commands` on the screen, then **Models and profiles**, opens a view over the whole terminal:
+
+```
+╭─ Models and profiles ──────────────────────────────────────────────────────────────────╮
+│ [◉★ everyday *]  cheap  deep                        ◉ in use · ★ default · * not saved │
+│                                                                                        │
+│   Agent ▾             Model                                             Effort         │
+│ › orchestrator        global.anthropic.claude-sonnet-5-5                high           │
+│   xsidian-ai-explore  inherit → global.amazon.ergo-1.0                  –              │
+│   xsidian-ai-plan     inherit → global.amazon.ergo-1.0                  –              │
+│   xsidian-ai-triage   inherit → global.amazon.ergo-1.0                  –              │
+│   xsidian-ai-verify   inherit → global.amazon.ergo-1.0                  low (not sent) │
+│   xsidian-ai-worker   global.anthropic.claude-haiku-5-5 *               –              │
+│                                                                                        │
+│ The agent of the screen: it converses with you, edits and delegates.                   │
+│ Model: global.anthropic.claude-sonnet-5-5                                              │
+│ ←→ profile · ↑↓ row · Enter model · e effort · s save · u use · d default · n new      │
+│ m menu · Esc/q close                                                                   │
+╰────────────────────────────────────────────────────────────────────────────────────────╯
+```
+
+The tabs are the profiles. Each row of the table is an agent: `orchestrator` is the agent of the screen (`chat` in the file), `xsidian-ai-worker` makes the changes (`work`), and `explore`, `plan`, `triage` and `verify` are the others. **The line of the columns, `Agent ▾`, can be pointed at too**: it stands for every agent, the orchestrator included. An empty row says `inherit` and what it comes to.
+
+Enter and `e` open a small window over the table, titled with what it changes and for whom. Enter picks and Esc closes only the window:
+
+```
+│   Agent ▾          ╭─ Effort · orchestrator ──────────────────────╮     Effort         │
+│ › orchestrator     │   Inherit                                    │     high           │
+│   xsidian-ai-explor│   low                                        │     –              │
+│   xsidian-ai-plan  │   medium                                     │     –              │
+│   xsidian-ai-triage│ → high                                       │     –              │
+│   xsidian-ai-verify│   xhigh                                      │     low (not sent) │
+│   xsidian-ai-worker│   max                                        │     –              │
+│                    │ ↑↓ · Enter picks · Esc back                  │                    │
+│ The agent of the sc╰──────────────────────────────────────────────╯.                   │
+```
+
+| Key | What it does |
+|---|---|
+| `←` `→` | Goes to another profile |
+| `↑` `↓` or `j` `k` | Goes to another row |
+| Enter | Chooses the model of the row: from the list of [`/model`](#choosing-the-model) to search, `Inherit`, or `Custom model id…` to write one. When the list cannot be read, its reason is said and the last two stay. The list is asked for once while the view is open, and again after it could not be read. On `Agent ▾`, it sets the model of every agent |
+| `e` | Chooses its effort: `Inherit` or a level its model takes, one under another. On `Agent ▾`, the levels every one of their models takes, for all of them; when theirs differ, it first offers to leave them as they are |
+| `s` | Saves the profile. If it is the one in use, it applies at once |
+| `u` | Uses what is seen in this session, unsaved changes included. Nothing is saved, and the pick of `/model` is forgotten |
+| `d` | Asks, then saves it, makes it the default and uses it, as `u` does |
+| `n` | A new profile: a copy of the one shown, what each agent runs with now, or an empty one |
+| `m` | Renames, duplicates or deletes it. The default one is not deleted: make another one the default first |
+| Esc, `q` | Esc closes the window, or the view when none is open. `q` closes the view, unless you are writing in the window. Ctrl-C closes it always. Both ask about unsaved changes |
+
+- **What you change is a draft.** Each model and effort that is not saved is yellow and has a `*`, and so does the tab, until you save it or put it back as it was. Leaving a changed profile, by a tab or by closing, asks `Save`, `Discard` or `Stay`.
+- **An effort that is not sent is dim and says `(not sent)`**, or `✗` in a narrow terminal: its model takes no such level, or `--model`, the project or `/model` put another model there. The line under the table says why for the row pointed at.
+- Changing the model of a row drops an effort the new one does not take, and says so.
+- **What you apply reaches every agent made from then on**, and the conversation moves to its model, keeping what was said. When that model cannot be opened the reason is said and nothing is changed. Those of the other agents are not opened until they run. Explorers already in the background keep what they started with.
+- Discarding does not take back what `u` already gave the session: the view then says that the session does not have the profile as it is saved.
+- While the view is open every key is its own: Alt+A and Alt+J do nothing.
+
+The file can also be written by hand:
+
+```json
+{
+  "default": "everyday",
+  "profiles": {
+    "everyday": {
+      "chat": { "model": "global.anthropic.claude-sonnet-5-5", "effort": "high" },
+      "verify": { "effort": "low" }
+    }
+  }
+}
+```
+
+- Without the file there is one profile, `current`: empty, or with the model an earlier version saved with `/model` for every agent. Nothing is written until you save something.
+- A name has letters, numbers, `.`, `_` and `-`, starts with a letter or a number and has up to 64. A file that is broken is an error that names it, and is left as it is.
+- **Which model**, the first that names one: what `/model` picked in this session (the conversation only), the profile used in this session, `--model`, the `models` of the project's configuration, the default profile, `global.amazon.ergo-1.0`. A profile used in a session takes the place of the default one.
+- **Effort** is how much a model is asked to think: `off`, `low`, `medium`, `high`, `xhigh` or `max`, each model taking only some. A row with a model gives its effort only to that model; a row without one, to whichever is used. It is sent only when the model takes that level, and the line under the screen then says it after the model. **The default model, Ergo, takes none.** More effort spends more tokens.
+- How an effort does on a turn that forces the model to answer has not been tried on Bedrock yet.
 
 ## Small changes
 
@@ -357,7 +438,7 @@ xsidian-shell remove @dietrichgebert/ponytail
 - Accepted, the whole package is saved, except the `.env*`, `.npmrc`, `bunfig.toml` and lockfiles at its top, and the executable installs its dependencies (production ones, without peers). **No script of the package or of its dependencies runs.** If that fails, what was there stays.
 - Only a request, `resume` and the screen load it, and say it: `Extensions: <names>. Their code runs with all your permissions.` `doctor`, `add`, `packages`, `remove`, `--help` and `--version` never do, so a package that breaks can always be removed.
 - A package that cannot be loaded, takes more than 10 s or registers something invalid is named with the reason and adds nothing. The rest go on.
-- Its models are named `<provider>/<model>` in `/model`, `--model`, `models` of the configuration and what `/model` saves. One you pick runs every agent, the reviewer included. No cost is estimated for them.
+- Its models are named `<provider>/<model>` in `/model`, `--model`, `models` of the configuration and [profiles](#models-and-efforts-of-each-agent). No cost is estimated for them.
 - `contextWindow` of the configuration can make their window smaller, not larger.
 
 ### Making a package
@@ -403,7 +484,7 @@ xsidian-shell does not run the extensions of Pi (`pi.extensions`), which are wri
 | Field | Purpose | Default |
 |---|---|---|
 | `aws` | Region and profile. A [saved API key](#signing-in-with-an-api-key) is used instead of the profile | Your AWS environment |
-| `models` | Model for each step, a Bedrock ID or the [`<provider>/<model>`](#code-that-adds-models) of a package; `chat` is the agent of the screen | The one chosen with [`/model`](#choosing-the-model), or `global.amazon.ergo-1.0` |
+| `models` | Model for each step, a Bedrock ID or the [`<provider>/<model>`](#code-that-adds-models) of a package; `chat` is the agent of the screen | That of the [default profile](#models-and-efforts-of-each-agent), or `global.amazon.ergo-1.0` |
 | `verify` | Commands that check a change. They run without asking, unless one is delicate | None: the worker proposes them on a small change, the planner on a large one |
 | `format` | A command that takes file names, run on the changed files before the checks | None: nothing is formatted |
 | `exclude` | Folders or files xsidian-shell never reads. A name matches at any depth; a value with `/` is a path from the root. It replaces the default list | `.agents`, `.claude`, `.engram`, `.codegraph` |
@@ -411,7 +492,7 @@ xsidian-shell does not run the extensions of Pi (`pi.extensions`), which are wri
 | `compactAt` | Tokens at which the conversation of the screen is summarized, from 20,000. Its window, and so the room for an answer, stays as it is, and the other agents are not touched. Each later call costs less, and detail of the older messages is lost sooner | What was chosen with `/autocompact`, or near the end of the window |
 | `limits` | Maximum model turns per agent | `triageTurns` 4, `exploreTurns` 15, `planTurns` 8, `workTurns` 40, `verifyTurns` 12 (a review that only reads), `probeTurns` 20 (a review that runs things in its copy), `chatTurns` 100 (each message of the screen) |
 
-A terminal option wins over this file, which wins over what was chosen with `/model`, which wins over the default. In the session where you choose, `/model` wins over all, and so does `/autocompact` over `compactAt`. For credentials the order is [another](#signing-in-with-an-api-key): the key of `/login` wins over `aws.profile`, and `--profile` wins over the key. Never put credentials here.
+A terminal option wins over this file, which wins over the [default profile](#models-and-efforts-of-each-agent) and over what was chosen with `/autocompact`, which win over the default. What you choose in a session goes over that until you leave: a profile used with `u` or `d` wins over `--model` and this file, `/model` wins over all for the conversation, and `/autocompact` wins over `compactAt`. For credentials the order is [another](#signing-in-with-an-api-key): the key of `/login` wins over `aws.profile`, and `--profile` wins over the key. Never put credentials here.
 
 ## Security and privacy
 
