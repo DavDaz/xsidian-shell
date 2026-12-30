@@ -153,8 +153,11 @@ export function takesKey(name: string, args: string[], place: Place, piped: bool
   if (name === 'tar') return tar(args, place)
 
   if (name === 'cp' && (short(args, 'rRa') || long(args, '--recursive', '--archive'))) {
-    // `-t` may close a group, as in `-rt folder`.
-    const apart = args.flatMap((arg) => (/^-[A-Za-z]+t$/.test(arg) ? [arg.slice(0, -1), '-t'] : [arg]))
+    // `-t` may close a group and have its folder against it, as in `-rt folder` and `-rtfolder`.
+    const apart = args.flatMap((arg) => {
+      const [, flags, folder] = /^-([A-Za-su-z]*)t(.*)$/.exec(arg) ?? /^--(t)arget[a-z-]*=(.*)$/.exec(arg) ?? []
+      return folder === undefined ? [arg] : [`-${flags || 'r'}`, '-t', ...(folder ? [folder] : [])]
+    })
     const given = operands(apart, ['-t', '-S', '--target-directory', '--suffix'])
     return holder(values(apart, '-t', '--target-directory').length > 0 ? given : allButLast(given), place)
   }
