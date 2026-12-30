@@ -266,16 +266,24 @@ test('one the person commits without a review that concluded is theirs from then
   expect((await commit()).status).toBe('unavailable')
 })
 
-test('a risky change is still to be reviewed when the reviewer breaks', async () => {
-  const { say, run, reviews } = await setup({ turns: [changing('a.ts', '2\n', { delegated }), talking] })
+test.each([
+  ['a worker named the risk', { delegated }],
+  ['the agent named it', risk],
+])('when the reviewer breaks nothing is committed until it is reviewed, and what was of the person is still told: %s', async (_, extra) => {
+  const { root, say, run, reviews, commit, asked } = await setup({ turns: [changing('a.ts', '2\n'), changing('b.ts', '3\n', extra), talking] })
+  await say('first')
+  write(root, 'b.ts', 'mine\n')
   const { verifier } = run
   run.verifier = { ...verifier!, runner: { run: () => Promise.reject(new TypeError('broken')) } }
-  await say('do it').catch(() => {})
+  expect(await say('do it').catch((error) => error)).toBeInstanceOf(TypeError)
+  expect((await commit()).status).toBe('unavailable')
   run.verifier = verifier
 
   await say('what happened?')
 
-  expect(reviews[0]!.prompt).toContain('+++ b/a.ts')
+  expect(reviews[0]!.prompt).toContain('+++ b/b.ts')
+  expect((await commit()).status).toBe('committed')
+  expect(asked[0]).toContain('b.ts')
 })
 
 test('a large task is still offered as a plan with something left to review', async () => {

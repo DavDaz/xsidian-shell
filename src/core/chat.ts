@@ -149,6 +149,8 @@ export function createChat({ conversation, project, workspace, history, tasks, j
   let delegated: Triage['risks'] = []
   /** The files changed since then, which that review has to see. */
   const unreviewed = new Set<string>()
+  /** The last message that changed files broke before it could be judged. */
+  let broken = false
   /** The last change, which decides whether there is something to commit. */
   let last: { outcome: Outcome; request: string } | undefined
   /** What a review blocks, until a later one finds it fixed. */
@@ -267,6 +269,14 @@ export function createChat({ conversation, project, workspace, history, tasks, j
       },
     }
 
+    /** Notes the files as changed by the agent, and which had other changes first. */
+    function changed(files: string[]): void {
+      for (const file of files) {
+        if (tree.has(file) && !pending.has(file)) theirs.add(file)
+        pending.add(file)
+      }
+    }
+
     /** Has the agent work on `prompt`, and notes what it changed. */
     async function send(prompt: string): Promise<Outcome & { tokens: Tokens; risks?: Triage['risks'] }> {
       const open = tasks()
@@ -291,15 +301,17 @@ export function createChat({ conversation, project, workspace, history, tasks, j
         { author, before: checked },
       ).catch(async (error: unknown) => {
         // Such as a reviewer that broke: what it had to see is still there.
-        if (delegated.length > 0) for (const file of await since(workspace, tree).changes()) unreviewed.add(file)
+        const files = await since(workspace, tree).changes()
+        changed(files)
+        broken = files.length > 0
+        if (named) delegated = named
+        if (delegated.length > 0) for (const file of files) unreviewed.add(file)
         throw error
       })
+      broken = false
 
       await remember(outcome, signal)
-      for (const file of outcome.files) {
-        if (tree.has(file) && !pending.has(file)) theirs.add(file)
-        pending.add(file)
-      }
+      changed(outcome.files)
       for (const file of outcome.checkFiles ?? []) byChecks.add(file)
       if (outcome.files.length > 0) {
         last = { outcome, request: message }
@@ -343,6 +355,7 @@ export function createChat({ conversation, project, workspace, history, tasks, j
     const files = changes.filter((file) => pending.has(file))
     const not = (reason: string): Committed => ({ status: 'unavailable', reason })
 
+    if (broken && files.length > 0) return not('Not committed: the last change broke before it was checked whole. Ask to go on with it, or commit it yourself.')
     if (files.length === 0 || !last) return not('There is nothing xsidian-shell changed to commit.')
     if (blocked && files.some((file) => blocked!.files.has(file))) {
       return not('Not committed: the review blocks what was changed. Ask to have it fixed, or commit it yourself.')
