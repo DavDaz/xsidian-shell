@@ -253,6 +253,40 @@ test('a message that only talks has it reviewed too, so it can be committed', as
   expect(log()).toContain('a.ts')
 })
 
+test('one the person commits without a review that concluded is theirs from then on', async () => {
+  const { root, say, reviews, commit } = await setup({ turns: [stopped, talking], reviews: [{ requirements: [], findings: [] }] })
+  await say('do it')
+  await say('what happened?')
+  expect((await commit()).status).toBe('committed')
+  write(root, 'a.ts', 'mine\n')
+
+  expect(await say('and now?')).toMatchObject({ status: 'unchanged', files: [] })
+
+  expect(reviews).toHaveLength(1)
+  expect((await commit()).status).toBe('unavailable')
+})
+
+test('a risky change is still to be reviewed when the reviewer breaks', async () => {
+  const { say, run, reviews } = await setup({ turns: [changing('a.ts', '2\n', { delegated }), talking] })
+  const { verifier } = run
+  run.verifier = { ...verifier!, runner: { run: () => Promise.reject(new TypeError('broken')) } }
+  await say('do it').catch(() => {})
+  run.verifier = verifier
+
+  await say('what happened?')
+
+  expect(reviews[0]!.prompt).toContain('+++ b/a.ts')
+})
+
+test('a large task is still offered as a plan with something left to review', async () => {
+  const { say, offered } = await setup({ turns: [stopped, big] })
+  await say('do it')
+
+  await say('add budgets')
+
+  expect(offered).toHaveLength(1)
+})
+
 test('a risky change that was undone is not reviewed later', async () => {
   const { root, say, reviews } = await setup({ turns: [stopped, changing('b.ts', '2\n')] })
   await say('do it')

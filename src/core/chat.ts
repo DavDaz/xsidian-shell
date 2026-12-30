@@ -226,7 +226,8 @@ export function createChat({ conversation, project, workspace, history, tasks, j
     // After the checks, so what they leave behind is not taken for the work of the message.
     const tree = await snapshot(workspace)
     // As if this message had changed them, so they are checked and reviewed with it.
-    for (const file of unreviewed) tree.delete(file)
+    const carried = new Set(unreviewed)
+    for (const file of carried) tree.delete(file)
 
     /** Set when the agent finds the task large. */
     let found: ChatTurn['large']
@@ -288,7 +289,11 @@ export function createChat({ conversation, project, workspace, history, tasks, j
         },
         [prompt, open && `Your task list, as it stands:\n${open}`, jobs()].filter(Boolean).join('\n\n'),
         { author, before: checked },
-      )
+      ).catch(async (error: unknown) => {
+        // Such as a reviewer that broke: what it had to see is still there.
+        if (delegated.length > 0) for (const file of await since(workspace, tree).changes()) unreviewed.add(file)
+        throw error
+      })
 
       await remember(outcome, signal)
       for (const file of outcome.files) {
@@ -316,7 +321,7 @@ export function createChat({ conversation, project, workspace, history, tasks, j
     const told = note
     note = undefined
     const first = await send([told, message].filter(Boolean).join('\n\n'))
-    if (!found || first.files.length > 0 || signal.aborted) return first
+    if (!found || first.files.some((file) => !carried.has(file)) || signal.aborted) return first
 
     const { summary, risks } = found
     const dirty = await workspace.changes()
@@ -356,7 +361,7 @@ export function createChat({ conversation, project, workspace, history, tasks, j
     const committed = await commitSmall({ history, offer, confirm }, { ...last.outcome, files, checkFiles }, last.request)
     if (!committed) return not('There is nothing xsidian-shell changed to commit.')
     if (committed.status === 'committed') {
-      for (const file of files) if (!committed.left.includes(file)) pending.delete(file)
+      for (const file of files.filter((one) => !committed.left.includes(one))) for (const set of [pending, unreviewed]) set.delete(file)
       known = undefined
     }
     return committed
