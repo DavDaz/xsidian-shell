@@ -22,7 +22,7 @@ import { git, tempRepo } from './temp-repo.ts'
 
 const tidy: Skill = { name: 'tidy', description: 'Tidies.', hidden: false, package: 'demo', documents: [], read: async () => 'Keep it small.' }
 
-const answer = (input: object = {}): Call => ({ name: 'strands_structured_output', input: { done: true, summary: 'Done.', checks: [], risks: [], ...input } })
+const answer = (input: object = {}): Call => ({ name: 'strands_structured_output', input: { done: true, summary: 'Done.', checks: [], commit: '', risks: [], ...input } })
 const found = (report: string): Call => ({ name: 'strands_structured_output', input: { report } })
 const explorers = (...labels: string[]): Call => ({
   name: 'delegate',

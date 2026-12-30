@@ -78,6 +78,10 @@ export type Work = z.infer<typeof Work>
 export const ChatTurn = Work.extend({
   done: z.boolean().describe('false: you could not finish what the person asked'),
   summary: z.string().describe('Your answer to the person'),
+  // Required: left out, the commit had no message to go by.
+  commit: z
+    .string()
+    .describe('Conventional commit message, in English, for everything you changed that is not committed yet, in earlier messages too, such as "fix: keep the totals". Empty when there is nothing'),
   risks: Triage.shape.risks.describe('High-risk items that apply to what you changed for this message'),
   large: z
     .object({

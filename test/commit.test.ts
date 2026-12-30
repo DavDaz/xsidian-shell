@@ -42,7 +42,7 @@ function setup({
     },
     confirm: async (question: string, defaultYes: boolean) => (asked.push({ question, defaultYes }), confirms),
   }
-  const run = (changes: Partial<Outcome> = {}, request = 'Change the copy') => commitSmall(dependencies, { ...outcome, ...changes }, request)
+  const run = (changes: Partial<Outcome> = {}) => commitSmall(dependencies, { ...outcome, ...changes })
 
   return { run, offers, asked, state }
 }
@@ -102,24 +102,17 @@ test('a branch name that exists is not reused', async () => {
 })
 
 test.each([
-  [undefined, 'Change the copy', 'chore: Change the copy', 'chore/change-the-copy'],
-  ['  \n ', 'Change\nthe copy', 'chore: Change the copy', 'chore/change-the-copy'],
-  ['Update the copy', 'x y', 'Update the copy', 'feat/update-the-copy'],
-  ['Fix!: drop it', 'x y', 'Fix!: drop it', 'fix/drop-it'],
-])('the message %p of the request %p is %p, on %p', async (commit, request, message, branch) => {
+  [undefined, ['src/a.ts'], 'chore: change a.ts', 'chore/change-a-ts'],
+  ['  \n ', ['src/a.ts', 'b.ts'], 'chore: change a.ts and 1 more file', 'chore/change-a-ts-and-1-more-file'],
+  [undefined, ['a.ts', 'b.ts', 'c.ts'], 'chore: change a.ts and 2 more files', 'chore/change-a-ts-and-2-more-files'],
+  ['Update the copy', ['a.ts'], 'Update the copy', 'feat/update-the-copy'],
+  ['Fix!: drop it', ['a.ts'], 'Fix!: drop it', 'fix/drop-it'],
+])('the message %p for %p is %p, on %p', async (commit, files, message, branch) => {
   const { run, offers } = setup()
 
-  await run({ commit }, request)
+  await run({ commit, files })
 
   expect(offers[0]).toMatchObject({ message, branch })
-})
-
-test('a long request makes a short message', async () => {
-  const { run, offers } = setup()
-
-  await run({ commit: undefined }, 'word '.repeat(60))
-
-  expect(offers[0]!.message.length).toBeLessThanOrEqual(72)
 })
 
 test('a changed message is offered again, with its branch', async () => {

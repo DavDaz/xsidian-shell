@@ -108,7 +108,6 @@ test('a committed change goes to a new branch with only its files, and runs no h
   const result = await commitSmall(
     { history: new GitHistory(project.root), offer: async () => ({ kind: 'branch' }), confirm: async () => false },
     outcome,
-    'add b',
   )
 
   expect(result).toMatchObject({ status: 'committed', branch: 'feat/add-b', previous: 'main', skippedHooks: ['pre-commit'] })

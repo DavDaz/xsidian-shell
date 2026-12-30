@@ -152,7 +152,7 @@ export function createChat({ conversation, project, workspace, history, tasks, j
   /** The last message that changed files broke before it could be judged. */
   let broken = false
   /** The last change, which decides whether there is something to commit. */
-  let last: { outcome: Outcome; request: string } | undefined
+  let last: Outcome | undefined
   /** What a review blocks, until a later one finds it fixed. */
   let blocked: { files: Set<string>; problems: string } | undefined
 
@@ -314,7 +314,7 @@ export function createChat({ conversation, project, workspace, history, tasks, j
       changed(outcome.files)
       for (const file of outcome.checkFiles ?? []) byChecks.add(file)
       if (outcome.files.length > 0) {
-        last = { outcome, request: message }
+        last = outcome
         ;[wanted, decided] = [[], []]
       }
 
@@ -359,7 +359,7 @@ export function createChat({ conversation, project, workspace, history, tasks, j
     if (blocked && files.some((file) => blocked!.files.has(file))) {
       return not('Not committed: the review blocks what was changed. Ask to have it fixed, or commit it yourself.')
     }
-    const { status } = last.outcome
+    const { status } = last
     if (status !== 'verified' && status !== 'unverified') {
       return not(`Not committed: the last change ended as ${status}. Ask to have it finished, or commit it yourself.`)
     }
@@ -370,7 +370,7 @@ export function createChat({ conversation, project, workspace, history, tasks, j
     }
 
     const checkFiles = files.filter((file) => byChecks.has(file))
-    const committed = await commitSmall({ history, offer, confirm }, { ...last.outcome, files, checkFiles }, last.request)
+    const committed = await commitSmall({ history, offer, confirm }, { ...last, files, checkFiles })
     if (!committed) return not('There is nothing xsidian-shell changed to commit.')
     if (committed.status === 'committed') {
       for (const file of files.filter((one) => !committed.left.includes(one))) for (const set of [pending, unreviewed]) set.delete(file)

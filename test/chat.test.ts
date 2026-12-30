@@ -10,6 +10,7 @@ import type { AgentRequest, Conversation } from '../src/core/agent-runner.ts'
 import { createChat, type ChatRun, type PlanChoice } from '../src/core/chat.ts'
 import type { LargeInput, LargeResult } from '../src/core/large.ts'
 import type { Offer } from '../src/core/commit.ts'
+import { ChatTurn } from '../src/core/schemas.ts'
 import { AgentError } from '../src/core/errors.ts'
 import type { Step } from '../src/core/flow.ts'
 import type { z } from 'zod'
@@ -19,7 +20,7 @@ import { git, tempRepo, write } from './temp-repo.ts'
 const approval = { requirements: [{ id: 'R1', verdict: 'met', reason: 'seen' }], findings: [] }
 const blocker = { file: 'a.ts', problem: 'No owner check', failingCase: 'Anyone reads them', severity: 'blocker' }
 const refusal = { requirements: [{ id: 'R1', verdict: 'met', reason: 'seen' }], findings: [blocker] }
-const answer = (summary: string, extra: object = {}) => ({ done: true, summary, checks: [], risks: [], ...extra })
+const answer = (summary: string, extra: object = {}) => ({ done: true, summary, checks: [], commit: '', risks: [], ...extra })
 const risk = { risks: [{ item: 2, reason: 'permissions' }] }
 
 /** What the agent does with one message: change files, then answer. `delegated`: the risks a worker of its own named. */
@@ -124,6 +125,13 @@ const changing =
     return answer(`Changed ${file}`, extra)
   }
 const talking: Turn = () => answer('It is in a.ts.')
+
+test('the agent has to give the message of the commit, for all that is not committed', () => {
+  const { commit: _, ...without } = answer('Done.')
+
+  expect(ChatTurn.safeParse(without).success).toBe(false)
+  expect(ChatTurn.shape.commit.description).toContain('not committed yet')
+})
 
 test('a question is answered and nothing is checked or reviewed', async () => {
   const { say, requests, commands, reviews, steps } = await setup({ turns: [talking], verify: ['test -f a.ts'] })

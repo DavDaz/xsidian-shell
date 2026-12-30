@@ -451,7 +451,7 @@ test('a conversation turns a large task into a plan, does it and goes on knowing
       ? { name: 'create_file', input: { path: `${name}.ts`, content: `${name}\n` } }
       : { name: 'strands_structured_output', input: { done: true, summary: `Added ${name}`, checks: [] } }
   })
-  const answered = (summary: string, extra: object = {}) => ({ done: true, summary, checks: [], risks: [], ...extra })
+  const answered = (summary: string, extra: object = {}) => ({ done: true, summary, checks: [], commit: '', risks: [], ...extra })
   const talker = new ScriptedModel((self) => ({
     name: 'strands_structured_output',
     input: self.turns === 1 ? answered('It takes days.', { large: { summary: 'Add two files.', risks: [] } }) : answered('Both are there.'),

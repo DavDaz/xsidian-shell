@@ -4,9 +4,6 @@ import type { Outcome } from './phases/work.ts'
 import type { History } from './project.ts'
 import { CONVENTIONAL, line, slug } from './task-document.ts'
 
-/** Room for the request in a message the worker did not give. */
-const MAX_FROM_REQUEST = 60
-
 export type Choice = { kind: 'branch' | 'here' | 'leave' } | { kind: 'message'; message: string }
 
 export interface Offer {
@@ -63,8 +60,14 @@ function doubtAbout({ status, review }: Outcome): string | undefined {
   if (review?.status === 'inconclusive') return 'The review could not tell everything.'
 }
 
+/** For a change whose agent gave no message: what is known of it. */
+function plainMessage([first = '', ...others]: string[]): string {
+  const more = others.length > 0 ? ` and ${others.length} more file${others.length === 1 ? '' : 's'}` : ''
+  return line(`chore: change ${first.slice(first.lastIndexOf('/') + 1)}${more}`)
+}
+
 /** Offers to commit a small change that ended well. Undefined when there is nothing to offer. */
-export async function commitSmall(dependencies: CommitDependencies, outcome: Outcome, request: string): Promise<Committed | undefined> {
+export async function commitSmall(dependencies: CommitDependencies, outcome: Outcome): Promise<Committed | undefined> {
   const { history, offer, confirm } = dependencies
   const { status, files } = outcome
   if ((status !== 'verified' && status !== 'unverified') || files.length === 0) return
@@ -73,7 +76,7 @@ export async function commitSmall(dependencies: CommitDependencies, outcome: Out
   const current = await history.branch()
   const needsBranch = !current || (await history.isDefault(current))
   const doubt = doubtAbout(outcome)
-  let message = line(outcome.commit ?? '') || `chore: ${line(request).slice(0, MAX_FROM_REQUEST).trim()}`
+  let message = line(outcome.commit ?? '') || plainMessage(files)
   let choice: Choice
   let branch: string | undefined
 

@@ -284,7 +284,7 @@ async function request(text: string, flags: ModelFlags, front: Front): Promise<b
   if (result.findingsPath) print(`Findings: ${result.findingsPath}`)
 
   const committed =
-    result.work && (await commitSmall({ history: large.history, offer: createOffer(interactive, prompts), confirm: large.confirm }, result.work, text))
+    result.work && (await commitSmall({ history: large.history, offer: createOffer(interactive, prompts), confirm: large.confirm }, result.work))
   if (committed) print(`\n${formatCommit(committed)}`)
 
   const status = result.work?.status

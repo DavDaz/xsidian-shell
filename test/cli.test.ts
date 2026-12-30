@@ -187,7 +187,7 @@ const SERVING = `export default (xsidian) => {
       if (answered && JSON.stringify(messages).includes('and hang')) await new Promise(() => {})
       const serve = !answered && asked.includes('serve')
       const name = serve ? 'bash' : 'strands_structured_output'
-      const input = serve ? { command: 'echo $$ > job.pid; sleep 60', background: true } : { done: true, summary: 'Answered.', checks: [], risks: [] }
+      const input = serve ? { command: 'echo $$ > job.pid; sleep 60', background: true } : { done: true, summary: 'Answered.', checks: [], commit: '', risks: [] }
       yield { type: 'modelMessageStartEvent', role: 'assistant' }
       yield { type: 'modelContentBlockStartEvent', start: { type: 'toolUseStart', name, toolUseId: 'call-' + messages.length } }
       yield { type: 'modelContentBlockDeltaEvent', delta: { type: 'toolUseInputDelta', input: JSON.stringify(input) } }
@@ -330,7 +330,7 @@ export default (xsidian) => {
         const task = (agent, label, task) => ({ agent, label, task })
         if (results === 0) call = ['delegate', { tasks: [task('explorer', 'map the store', 'Find the store'), task('explorer', 'map the routes', 'Find the routes')] }]
         else if (results === 1) call = ['delegate', { tasks: [task('worker', 'change the number', 'Make a two')] }]
-        else call = report({ done: true, summary: 'All delegated.', checks: [], risks: [] })
+        else call = report({ done: true, summary: 'All delegated.', checks: [], commit: '', risks: [] })
       }
       const [name, input] = call
       yield { type: 'modelMessageStartEvent', role: 'assistant' }
