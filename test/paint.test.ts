@@ -60,3 +60,9 @@ test('colors the lines of a diff, and nothing after it', () => {
 test('changes no letter', () => {
   expect(stripVTControlCharacters(paint(DIFF))).toBe(DIFF)
 })
+
+test('the titles of what was loaded stand out, and only those', () => {
+  expect(paint('[Context]\n  ~/app/AGENTS.md\n[Skills]\n[Extensions]\n[Other]')).toBe(
+    `${CYAN}[Context]\x1b[39m\n  ~/app/AGENTS.md\n${CYAN}[Skills]\x1b[39m\n${CYAN}[Extensions]\x1b[39m\n[Other]`,
+  )
+})

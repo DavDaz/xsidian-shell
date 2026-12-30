@@ -1236,6 +1236,16 @@ David asked for something like `/gentle:commands` with one entry for now, to giv
 - **Tried on Bedrock** (2026-12-30, approved by David, about 0.05 USD without the runs that failed; `runAgent` with a tool and a structured answer, not the screen). Kimi K3.1 answered with `off`, `low`, `max` and none, its last turn forced. The gpt-oss models took `low` and `high`. With only 3 turns most of their runs ended without an answer, with an effort or without one, as they ask for one tool a turn. With 8 turns 14 of 15 runs answered: gpt-oss-120b with `high` did not, in its only run. The 20B ones wrote 5,874 and 14,842 tokens with `high`, against 100 to 360 with `low` or none.
 - **Not tried:** Claude, GPT-5 and later, and GLM-5.3, which the account does not have. Strands takes `thinking` out of a call that forces a tool, which is how the last turns get their answer, so whether Bedrock takes the other fields of a Claude then is still not known.
 
+### What was loaded, under titles (2026-12-30, branch `feat/startup-sections`)
+
+David asked for the opening of the screen to look as that of Pi: `[Context]`, `[Skills]` and `[Extensions]`, each with its content below.
+
+- **Only the screen.** A request and `resume` keep their lines (`Skills: a, b`), which are part of their output. `readPackages` takes how to say it, so both read the packages the same way.
+- The notes are shown by their path. Pi reads several files, and here it is still the first one there is.
+- **No `[Prompts]`.** xsidian-shell has no prompt templates, so there is nothing to list.
+- The titles without content are left out, except `[Context]`: a project without notes is worth knowing. That the code of the extensions runs with all the permissions of the person is still said.
+- The warnings come after the three parts, not between them.
+
 ## Resume a document in gentle-shell
 
 `gentle-shell` runs apart from Pi, in `~/.gentle-shell`, and uses the AWS credentials of the terminal.
