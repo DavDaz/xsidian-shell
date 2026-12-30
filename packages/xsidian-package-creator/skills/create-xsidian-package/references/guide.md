@@ -140,6 +140,16 @@ How it works:
 2. It hands over `xsidian.Model`, the class of [Strands](https://github.com/strands-agents/harness-sdk) that it runs, for you to extend, and `xsidian.provider()`, to register your models.
 3. Each model is then named `<provider>/<model>`: here `echo/one`.
 
+**Its efforts.** A person may ask each agent for more or less thought. When your model can be asked, list the levels it takes in `efforts`, of `off`, `low`, `medium`, `high`, `xhigh` and `max`, and `create` is given the one to use as a second argument:
+
+```ts
+models: [{ id: 'one', name: 'Echo', contextWindow: 100_000, maxTokens: 8_000, efforts: ['low', 'high'] }],
+// `options` is there only when there is an effort, one of those of the model.
+create: (modelId: string, options?: { effort: string }) => new Echo(options?.effort ?? 'your default'),
+```
+
+Both are optional: without `efforts`, no effort is offered or given.
+
 **Its login.** When your models need the person to log in somewhere, add `login` to what you register, and `/login` lists it:
 
 ```ts

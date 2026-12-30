@@ -8,13 +8,15 @@ import { loadKey, type SavedKey } from './adapters/credentials.ts'
 import { GitHistory } from './adapters/git-history.ts'
 import { GitProject } from './adapters/git-project.ts'
 import { GitWorkspace } from './adapters/git-workspace.ts'
-import { loadExtensions, modelOptions, modelsOf, type Loaded } from './adapters/extensions.ts'
+import { loadExtensions, modelOptions, modelsOf, sentEffort, type Loaded } from './adapters/extensions.ts'
 import { createJobs } from './adapters/jobs.ts'
 import { credentialInUse, login, logout, type LoginDependencies } from './adapters/login.ts'
 import { checkKey, chooseModel, listModels } from './adapters/models.ts'
 import { createOpenFiles } from './adapters/open-files.ts'
 import { installDependencies, installPackage, listPackages, removePackage, type Code } from './adapters/packages.ts'
 import { createMeter, createSpending, estimateCost } from './adapters/pricing.ts'
+import { withoutGone } from './adapters/profile-session.ts'
+import { loadProfiles } from './adapters/profiles.ts'
 import { clean, cleanLines, formatBaseline, formatChange, formatCodeWarning, formatCommit, formatCompactAt, formatContext, formatError, formatExtensions, formatFinal, formatGoingOn, formatHeader, formatInstalled, formatJobEnded, formatNotes, formatLarge, formatOffered, formatPackages, formatReply, formatReport, formatStep, formatTask, formatTokens, outputTail, visible } from './adapters/report.ts'
 import { openProbe } from './adapters/probe.ts'
 import { createStrandsConversation, createStrandsRunner, logWarningsTo } from './adapters/strands/agent.ts'
@@ -107,13 +109,17 @@ declares in xsidian.extensions. add asks before it saves code: it runs with all 
 permissions, past the checks of xsidian-shell. Without a terminal no code is saved.
 A request, resume and the screen load it. No installation script is run, and a
 screen already open does not see what is added.
-/model on the screen chooses the model of every agent, from those of Bedrock your
-account offers and those of your packages, named <provider>/<model>, and saves it in
-~/.xsidian-shell/settings.json for every project, commands included. --model and the
-configuration of a project come before it.
+/model on the screen chooses the model of the conversation, for this session, from
+those of Bedrock your account offers and those of your packages, named
+<provider>/<model>. What was said stays, the other agents keep theirs and nothing is
+saved. /model default goes back.
+The model and effort of each agent are kept as profiles in
+~/.xsidian-shell/profiles.json, for every project. The default profile counts for
+requests and resume too. --model and the configuration of a project come before it.
 /autocompact 150k on the screen summarizes the conversation from that size, and saves
-it there too. off goes back to near the end of the window of the model. From the next
-time you open it, compactAt in the configuration of a project comes before both.
+it in ~/.xsidian-shell/settings.json. off goes back to near the end of the window of
+the model. From the next time you open it, compactAt in the configuration of a project
+comes before both.
 With skills installed, a command that would download a program and run it asks
 first.
 It sends data to your AWS account and spends its tokens. The model of a package
@@ -171,17 +177,26 @@ async function readPackages(print: Front['print'], printLater = print): Promise<
 
 type Packages = Awaited<ReturnType<typeof readPackages>>
 
-/** A saved model that no package gives is said, and the usual one is used. */
 function dropGone(flags: ModelFlags, loaded: Loaded, print: Front['print']): void {
-  const { saved } = flags
-  if (!saved || !namesProvider(saved) || modelsOf(loaded).some((model) => model.id === saved)) return
-  print(`The model saved with /model, ${visible(saved)}, is of no installed package, so it is not used. /model chooses another, and /model default forgets it.\n`)
-  flags.saved = undefined
+  if (flags.defaults) flags.defaults = withoutGone(flags.defaults, loaded, print)
+  if (flags.used) flags.used = withoutGone(flags.used, loaded, print)
 }
 
-/** A choice made with /model counts for the commands too, and it is said, as it may cost more than the usual one. */
-function noteSaved(config: Config, flags: ModelFlags, print: Front['print']): void {
-  if (flags.saved && PHASES.some((phase) => resolveModel(config, flags, phase).model === flags.saved)) print(`Model: ${clean(flags.saved)}, chosen with /model.\n`)
+/** The default profile counts for the commands too, and what it changes is said, as it may cost more than the usual. */
+function noteProfile(config: Config, flags: ModelFlags, loaded: Loaded, phases: readonly Phase[], print: Front['print']): void {
+  const used = (given: ModelFlags, phase: Phase) => {
+    const resolved = resolveModel(config, given, phase)
+    const effort = sentEffort(loaded, resolved)
+    return effort ? `${clean(resolved.model)} · ${effort}` : clean(resolved.model)
+  }
+  const changed = new Map<string, Phase[]>()
+  for (const phase of phases) {
+    const model = used(flags, phase)
+    if (model !== used({ ...flags, defaults: undefined }, phase)) changed.set(model, [...(changed.get(model) ?? []), phase])
+  }
+  if (!flags.defaults || changed.size === 0) return
+  const each = [...changed].map(([model, of]) => `${model} for ${of.join(', ')}`)
+  print(`Profile ${clean(flags.defaults.name)}, the default: ${each.join('; ')}.\n`)
 }
 
 const putBack = (command: string) => `\nPut back ${CONFIG_FILE}, which this command changed: ${visible(command)}`
@@ -274,16 +289,16 @@ async function openRun(flags: ModelFlags, front: Front, known?: Packages) {
     onFinal: (review: Parameters<typeof formatFinal>[0]) => print(`\n${formatFinal(review)}\n`),
   }
 
-  return { project, config, interactive, workspace, shell, worker, runner, retry, newCommand, verifier, correct, meter, onStep, onBaseline, large }
+  return { project, config, loaded, interactive, workspace, shell, worker, runner, retry, newCommand, verifier, correct, meter, onStep, onBaseline, large }
 }
 
 const stopped = (large: LargeResult | undefined) => large?.status === 'failed' || large?.status === 'blocked'
 
 async function request(text: string, flags: ModelFlags, front: Front): Promise<boolean> {
   const { print, prompts } = front
-  const { project, config, interactive, workspace, shell, worker, runner, retry, newCommand, verifier, correct, meter, onStep, onBaseline, large } =
+  const { project, config, loaded, interactive, workspace, shell, worker, runner, retry, newCommand, verifier, correct, meter, onStep, onBaseline, large } =
     await openRun(flags, front)
-  noteSaved(config, flags, print)
+  noteProfile(config, flags, loaded, ['triage', 'explore', 'plan', 'work', 'verify'], print)
 
   // Said before spending tokens. The flow checks again before it writes.
   if (interactive && (await new GitWorkspace(project.root, loadExclusions).changes()).length > 0) {
@@ -320,9 +335,9 @@ async function request(text: string, flags: ModelFlags, front: Front): Promise<b
 
 /** `signal`: given by the screen, where Esc stops it. */
 async function resume(feature: string | undefined, flags: ModelFlags, front: Front, signal?: AbortSignal, packages?: Packages): Promise<LargeResult> {
-  const { config, large, meter } = await openRun(flags, front, packages)
-  // The screen says it as it opens.
-  if (!signal) noteSaved(config, flags, front.print)
+  const { config, loaded, large, meter } = await openRun(flags, front, packages)
+  // On the screen the models in use are those of its header and of the steps.
+  if (!signal) noteProfile(config, flags, loaded, ['plan', 'work', 'verify'], front.print)
   const result = await resumeLarge({ ...large, signal }, feature)
 
   front.print(`\n${formatLarge(result, signal !== undefined)}`)
@@ -421,7 +436,7 @@ function openConversation(project: GitProject, config: Config, flags: ModelFlags
     todo = createTodoList((list) => print(`\nTasks:\n${cleanLines(list)}`))
     return createCodingTools({ files, workspace, shell, jobs, ask, todo, skills, delegates }, actions)
   }
-  // The model is looked up each time, as /model changes it.
+  // The model is looked up each time, as /model and a profile change it.
   const watch = () => front.watch('chat', resolveModel(config, flags, 'chat').model)
 
   const start = () => createStrandsConversation(modelOptions(loaded, resolveModel(config, flags, 'chat')), tools, undefined, watch, skills)
@@ -429,9 +444,10 @@ function openConversation(project: GitProject, config: Config, flags: ModelFlags
   try {
     conversation = start()
   } catch (error) {
-    // A saved model that cannot be opened must not keep the screen from opening, where another is chosen.
-    if (!flags.saved || resolveModel(config, flags, 'chat').model !== flags.saved) throw error
-    flags.saved = undefined
+    // A model of the default profile that cannot be opened must not keep the screen from opening, where another is chosen.
+    const broken = flags.defaults?.rows.chat?.model
+    if (!broken || resolveModel(config, flags, 'chat').model !== broken) throw error
+    flags.defaults = { ...flags.defaults!, rows: Object.fromEntries(Object.entries(flags.defaults!.rows).filter(([, row]) => row.model !== broken)) }
     print(`\n${formatError(error)}\nUsing ${clean(resolveModel(config, flags, 'chat').model)}.`)
     conversation = start()
   }
@@ -450,11 +466,28 @@ function openConversation(project: GitProject, config: Config, flags: ModelFlags
 
 type Open = ReturnType<typeof openConversation>
 
-/** `/model`: chooses one, moves the conversation to it and saves it for next time. */
-async function changeModel(query: string | undefined, { conversation, packages: { loaded } }: Open, config: Config, flags: ModelFlags, { print, prompts }: Screen) {
+/**
+ * Gives the session other models: what `/model` picked, or the profiles in use. The conversation moves to its own at
+ * once, keeping what was said. When that one cannot be opened, this throws and everything stays as it was.
+ */
+async function applyModels(
+  { conversation, packages: { loaded } }: Open,
+  config: Config,
+  flags: ModelFlags,
+  changes: Pick<ModelFlags, 'picked' | 'used' | 'defaults'>,
+  print: Front['print'],
+): Promise<void> {
+  const next = { ...flags, ...changes }
+  dropGone(next, loaded, print)
+  await conversation.use(modelOptions(loaded, resolveModel(config, next, 'chat')))
+  Object.assign(flags, { picked: next.picked, used: next.used, defaults: next.defaults })
+}
+
+/** `/model`: chooses one for the conversation, for this session. Nothing is saved. */
+async function changeModel(query: string | undefined, open: Open, config: Config, flags: ModelFlags, { print, prompts }: Screen) {
   const current = () => resolveModel(config, flags, 'chat')
   const picked = await chooseModel(query, current().model, {
-    list: () => listModels(current(), modelsOf(loaded), print),
+    list: () => listModels(current(), modelsOf(open.packages.loaded), print),
     pick: prompts.pick,
     isCancel: prompts.isCancel,
     print,
@@ -462,13 +495,9 @@ async function changeModel(query: string | undefined, { conversation, packages: 
   if (picked === undefined) return print('\nThe model stays.')
 
   const chosen = picked === 'default' ? undefined : picked
-  await conversation.use(modelOptions(loaded, resolveModel(config, { ...flags, picked: chosen, saved: chosen }, 'chat')))
-  Object.assign(flags, { picked: chosen, saved: chosen })
-  await changeSettings(homedir(), { model: chosen })
-
+  await applyModels(open, config, flags, { picked: chosen }, print)
   if (!chosen) return print(`\nModel: ${clean(current().model)}, as without /model.`)
-  print(`\nModel: ${clean(chosen)}. Every agent uses it.`)
-  if (PHASES.some((phase) => config.models[phase])) print('The configuration of this project names models: they are used again the next time you open it.')
+  print(`\nModel: ${clean(chosen)}, for the conversation, until you leave. Nothing was saved.`)
 }
 
 /** `/autocompact`: where the conversation is summarized, from now on and for next time. */
@@ -611,15 +640,17 @@ async function screen(flags: ModelFlags, warnings: string[]) {
     const { print, prompts } = front
     front.complete(completions)
     front.listJobs(shownJobs(jobs))
-    front.status(() =>
-      formatStatus({
+    front.status(() => {
+      const resolved = resolveModel(config, flags, 'chat')
+      return formatStatus({
         context: conversation.context(),
         spent: spending.total(),
-        model: resolveModel(config, flags, 'chat').model,
+        model: resolved.model,
+        effort: sentEffort(packages.loaded, resolved),
         agents: background.running().length,
         jobs: jobs.running().length,
-      }),
-    )
+      })
+    })
 
     await runSession(front, {
       say: (text) => converse(open, text, flags, front),
@@ -703,10 +734,11 @@ async function main() {
   if (values.version) return console.log(pkg.version)
   // Without a terminal there is no screen to open.
   if (values.help || (command.name === 'screen' && !isInteractive())) return console.log(HELP)
-  // With what was chosen with /model and /autocompact, and the key of /login, which only the commands that call a model need.
+  // With the default profile, what was chosen with /autocompact and the key of /login, which only the commands that call a model need.
   const flags = async (print: Front['print']): Promise<ModelFlags> => {
-    const { model, compactAt } = await loadSettings(homedir())
-    return { ...values, saved: model, savedCompactAt: compactAt, login: await savedKey(print) }
+    const { compactAt } = await loadSettings(homedir())
+    const { default: name, profiles } = await loadProfiles(homedir())
+    return { ...values, defaults: { name, rows: profiles[name]! }, savedCompactAt: compactAt, login: await savedKey(print) }
   }
   if (command.name === 'screen') {
     const warnings: string[] = []

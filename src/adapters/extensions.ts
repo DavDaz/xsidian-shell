@@ -4,8 +4,8 @@ import { join } from 'node:path'
 import { Model } from '@strands-agents/sdk'
 import { z } from 'zod'
 import { XsidianError } from '../core/errors.ts'
-import type { ModelEntry } from './catalog.ts'
-import { namesProvider } from './config.ts'
+import { catalogModel, type ModelEntry } from './catalog.ts'
+import { EFFORTS, namesProvider, type Effort } from './config.ts'
 import { packagesFolder, resolveWithin, type InstalledPackage } from './packages.ts'
 import { clean, visible } from './report.ts'
 import type { ModelOptions } from './strands/agent.ts'
@@ -17,6 +17,8 @@ export interface ProviderModel {
   contextWindow: number
   /** The longest answer it gives. */
   maxTokens: number
+  /** Optional. The levels of effort it takes. */
+  efforts?: Effort[]
 }
 
 /** How the person logs in to what the models of a package use. The host only shows it: it takes and keeps no secret. */
@@ -33,8 +35,11 @@ export interface Provider {
   /** Lowercase letters, digits and dashes. Its models are named `<id>/<model id>`. */
   id: string
   models: ProviderModel[]
-  /** A new model for one run of a step. If it has a `close()`, sync or async, it is called when it is done with. */
-  create(modelId: string): Model
+  /**
+   * A new model for one run of a step. If it has a `close()`, sync or async, it is called when it is done with.
+   * `options` are given only when there is an effort, one of those of the model.
+   */
+  create(modelId: string, options?: { effort: Effort }): Model
   /** Optional. With it, /login lists it. */
   login?: ProviderLogin
 }
@@ -73,6 +78,7 @@ const Registration = z.object({
         name: line,
         contextWindow: size,
         maxTokens: size,
+        efforts: z.array(z.enum(EFFORTS)).optional(),
       }),
     )
     .min(1)
@@ -90,7 +96,7 @@ function checked(given: Provider, registered: Set<string>): Provider {
   return {
     id,
     models,
-    create: (modelId) => given.create(modelId),
+    create: (modelId, options) => (options ? given.create(modelId, options) : given.create(modelId)),
     ...(login ? { login: { name: login.name, how: login.how, status: () => given.login!.status() } } : {}),
   }
 }
@@ -166,19 +172,30 @@ export async function loadExtensions(home: string, packages: InstalledPackage[],
 export const modelsOf = ({ providers }: Loaded): ModelEntry[] =>
   providers.flatMap((provider) => provider.models.map((model) => ({ ...model, id: `${provider.id}/${model.id}` })))
 
-/** `options` as they are for a model of Bedrock. For one of a package, with what opens it and its window. */
-export function modelOptions({ providers }: Loaded, options: ModelOptions): ModelOptions {
-  if (!namesProvider(options.model)) return options
+/** The effort of `options` when its model takes it, which is when it is sent. */
+export function sentEffort(loaded: Loaded, { model, effort }: Pick<ModelOptions, 'model' | 'effort'>): Effort | undefined {
+  const known = namesProvider(model) ? modelsOf(loaded).find((one) => one.id === model) : catalogModel(model)
+  return effort && known?.efforts?.includes(effort) ? effort : undefined
+}
+
+/**
+ * `options` with the effort only if their model takes it. For a model of a package, also with what opens it and its
+ * window.
+ */
+export function modelOptions(loaded: Loaded, { effort: asked, ...options }: ModelOptions): ModelOptions {
+  const effort = sentEffort(loaded, { model: options.model, effort: asked })
+  const sent = effort ? { ...options, effort } : options
+  if (!namesProvider(options.model)) return sent
 
   const slash = options.model.indexOf('/')
-  const provider = providers.find((one) => one.id === options.model.slice(0, slash))
+  const provider = loaded.providers.find((one) => one.id === options.model.slice(0, slash))
   const model = provider?.models.find((one) => one.id === options.model.slice(slash + 1))
   if (!provider || !model) {
     throw new XsidianError(`No installed package gives the model ${visible(options.model)}: choose another in --model or the configuration`)
   }
   return {
-    ...options,
-    create: () => provider.create(model.id),
+    ...sent,
+    create: () => (effort ? provider.create(model.id, { effort }) : provider.create(model.id)),
     contextWindow: Math.min(options.contextWindow ?? model.contextWindow, model.contextWindow),
   }
 }

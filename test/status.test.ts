@@ -14,6 +14,12 @@ test('says how full the window is, what the session spent and the model', () => 
   expect(plain(status)).toBe('Context ▰▰▱▱▱▱▱▱ 25% (133k to compact) · Spent 45k tokens, ~$0.123 · ergo-1.0')
 })
 
+test('says the effort of the conversation after its model, when one is sent', () => {
+  const context = { used: 0, window: 200_000, summaryAt: 183_616 }
+
+  expect(plain(formatStatus({ context, spent: { tokens: 0, cost: 0 }, model: ERGO, effort: 'high' }))).toEndWith('· ergo-1.0 · high')
+})
+
 test('starts empty, and leaves out a cost it does not know', () => {
   const context = { used: 0, window: 200_000, summaryAt: 183_616 }
 

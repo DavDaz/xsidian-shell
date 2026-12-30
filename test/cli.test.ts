@@ -88,7 +88,7 @@ test('a model saved and given by no package is said, and the run goes on with th
 
   const { out, code } = await run(home, project, ['what does a.ts do?'])
 
-  expect(out).toContain('The model saved with /model, gone/one, is of no installed package, so it is not used.')
+  expect(out).toContain('Profile current: gone/one, of triage, explore, plan, work, verify, chat, is of no installed package, so it is not used.')
   expect(out).toContain('It exports nothing.')
   expect(code).toBe(0)
   expect(marked('closed')).toBe(1)
@@ -100,9 +100,62 @@ test('a model saved of an installed package is used', async () => {
 
   const { out, code } = await run(home, project, ['what does a.ts do?'])
 
-  expect(out).toContain('Model: demo/one, chosen with /model.')
+  expect(out).toContain('Profile current, the default: demo/one for triage, explore, plan, work, verify.')
   expect(out).toContain('It exports nothing.')
   expect(code).toBe(0)
+})
+
+/** A profiles.json with one profile, the default. */
+const profile = (home: string, rows: Record<string, unknown>) => write(home, '.xsidian-shell/profiles.json', JSON.stringify({ default: 'mine', profiles: { mine: rows } }))
+
+test('a model of a profile that no package gives is said by profile and agent, and the file is left', async () => {
+  const { home, project } = installed()
+  profile(home, { triage: { model: 'gone/one', effort: 'high' }, work: { model: 'demo/one' }, verify: { model: 'gone/two' } })
+  write(project, 'xsidian-shell.config.json', '{"models":{"triage":"demo/one","verify":"demo/one"}}')
+  const before = readFileSync(join(home, '.xsidian-shell/profiles.json'), 'utf8')
+
+  const { out, code } = await run(home, project, ['what does a.ts do?'])
+
+  expect(out).toContain('Profile mine: gone/one, of triage, is of no installed package, so it is not used.')
+  expect(out).toContain('Profile mine: gone/two, of verify, is of no installed package, so it is not used.')
+  expect(out).toContain('Profile mine, the default: demo/one for work.')
+  expect(out).toContain('It exports nothing.')
+  expect(code).toBe(0)
+  expect(readFileSync(join(home, '.xsidian-shell/profiles.json'), 'utf8')).toBe(before)
+})
+
+test('the effort of the default profile reaches the model of a package, and is said', async () => {
+  const { home, project } = installed()
+  const asked = join(tempDirectory(), 'asked')
+  write(
+    home,
+    '.xsidian-shell/packages/demo/index.js',
+    `import { appendFileSync } from 'node:fs'
+export default (xsidian) => {
+  ${modelSource(triageData({ intent: 'question', summary: 'It exports nothing.' }))}
+  xsidian.provider({ id: 'demo', models: [${JSON.stringify({ ...modelEntry('one'), efforts: ['high'] })}], create: (id, options) => { appendFileSync(${JSON.stringify(asked)}, JSON.stringify(options ?? null) + '\\n'); return new Scripted() } })
+}
+`,
+  )
+  profile(home, { triage: { effort: 'high' } })
+
+  const { out, code } = await run(home, project, ['what does a.ts do?', '--model', 'demo/one'])
+
+  expect(out).toContain('Profile mine, the default: demo/one · high for triage.')
+  expect(code).toBe(0)
+  expect(readFileSync(asked, 'utf8')).toContain('{"effort":"high"}')
+})
+
+test('a broken profiles.json is an error that names it, and nothing is run', async () => {
+  const { home, project } = installed()
+  write(home, '.xsidian-shell/profiles.json', '{')
+
+  const { out, err, code } = await run(home, project, ['what does a.ts do?', '--model', 'demo/one'])
+
+  expect(err).toContain('profiles.json is not valid JSON')
+  expect(out).not.toContain('Tokens:')
+  expect(code).toBe(1)
+  expect(readFileSync(join(home, '.xsidian-shell/profiles.json'), 'utf8')).toBe('{')
 })
 
 test.each([
@@ -208,7 +261,12 @@ afterEach(() => {
 })
 
 /** The program on a pseudo-terminal, as a person has it. `source`: the code of its model. */
-async function screen(source = SERVING, prepare: (project: string, home: string) => void = () => {}, args = ['--model', 'demo/one']) {
+async function screen(
+  source = SERVING,
+  prepare: (project: string, home: string) => void = () => {},
+  args = ['--model', 'demo/one'],
+  ready = '0% (83k to compact) · Spent 0 tokens',
+) {
   const home = tempDirectory()
   const folder = '.xsidian-shell/packages/demo'
   write(home, `${folder}/index.js`, source)
@@ -239,10 +297,10 @@ async function screen(source = SERVING, prepare: (project: string, home: string)
     await press(message)
     await press('\r')
   }
-  await sees('0% (83k to compact) · Spent 0 tokens')
+  await sees(ready)
   /** The last line of an answer, after which the next message is read. */
   const answered = () => sees('Context: 40k of 100k (40%)')
-  return { child, project, send, press, sees, answered, plain }
+  return { child, home, project, send, press, sees, answered, plain }
 }
 
 test('on the screen a message adds to what was spent, /new empties the context only, and /exit leaves no job', async () => {
@@ -290,6 +348,47 @@ test.each([
   expect(await opened.child.exited).toBe(code)
   await gone(pid)
 }, 30_000)
+
+/** Models `one` and `two`, with an effort. `three` cannot be opened. */
+const SEVERAL = SERVING.replace(
+  /models: \[.*\], create: \(\) => new Serving\(\)/,
+  `models: ${JSON.stringify(['one', 'two', 'three'].map((id) => ({ ...modelEntry(id), efforts: ['high'] })))}, create: (id) => { if (id === 'three') throw new Error('no three here'); return new Serving() }`,
+)
+
+test('on the screen /model moves the conversation alone and saves nothing, and default goes back', async () => {
+  const rows = { chat: { model: 'demo/one', effort: 'high' } }
+  const prepare = (_: string, home: string) => profile(home, rows)
+  const { home, send, sees, answered } = await screen(SEVERAL, prepare, [])
+  const file = readFileSync(join(home, '.xsidian-shell/profiles.json'), 'utf8')
+  await sees('· one · high')
+
+  await send('hello there')
+  await answered()
+  await send('/model demo/two')
+  await sees('Model: demo/two, for the conversation, until you leave. Nothing was saved.')
+  // Its effort was the one of demo/one.
+  await sees('Spent 40k tokens · two')
+  await send('/model demo/three')
+  await sees('no three here')
+  await send('again')
+  await sees('Spent 80k tokens · two')
+  await send('/model default')
+  await sees('Model: demo/one, as without /model.')
+  await sees('· one · high')
+  await send('/exit')
+
+  expect(readFileSync(join(home, '.xsidian-shell/profiles.json'), 'utf8')).toBe(file)
+  expect(existsSync(join(home, '.xsidian-shell/settings.json'))).toBe(false)
+}, 30_000)
+
+test('on the screen a model of the default profile that cannot be opened is said, and it opens with the usual one', async () => {
+  const prepare = (_: string, home: string) => profile(home, { chat: { model: 'demo/three' } })
+
+  const { plain, send } = await screen(SEVERAL, prepare, [], 'Using global.amazon.ergo-1.0.')
+
+  expect(plain()).toContain('no three here')
+  await send('/exit')
+})
 
 /** A model that waits for the file `release`, and then answers with the message it was given, or breaks. */
 const waiting = (release: string) =>

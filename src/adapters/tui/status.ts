@@ -15,12 +15,15 @@ export function formatStatus({
   context: { used, window, summaryAt },
   spent: { tokens, cost },
   model,
+  effort,
   agents = 0,
   jobs = 0,
 }: {
   context: ContextUse
   spent: Spent
   model: string
+  /** The effort it is asked for, when one is sent. */
+  effort?: string
   /** How many explorers work in the background. */
   agents?: number
   /** How many run in the background. */
@@ -32,7 +35,7 @@ export function formatStatus({
   const spent = `${tokens < 1000 ? tokens : thousands(tokens)} tokens${cost === undefined ? '' : `, ~$${cost.toFixed(3)}`}`
   const many = (count: number, one: string) => (count > 0 ? ` · ${count} ${one}${count === 1 ? '' : 's'}` : '')
   const running = many(agents, 'agent') + many(jobs, 'job')
-  return `${dim('Context ')}${(share >= WARNING ? yellow : dim)(gauge)}${dim(` (${thousands(Math.max(0, summaryAt - used))} to compact) · Spent ${spent}${running} · ${shortModel(model)}`)}`
+  return `${dim('Context ')}${(share >= WARNING ? yellow : dim)(gauge)}${dim(` (${thousands(Math.max(0, summaryAt - used))} to compact) · Spent ${spent}${running} · ${shortModel(model)}${effort ? ` · ${effort}` : ''}`)}`
 }
 
 /** Tells what each run took as it ends, whether it ends well or not. */

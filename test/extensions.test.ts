@@ -2,7 +2,7 @@ import { Model } from '@strands-agents/sdk'
 import { expect, test } from 'bun:test'
 import { symlinkSync } from 'node:fs'
 import { join } from 'node:path'
-import { DEFAULT_MODEL } from '../src/adapters/config.ts'
+import { DEFAULT_MODEL, type Effort } from '../src/adapters/config.ts'
 import { loadExtensions, modelOptions, modelsOf } from '../src/adapters/extensions.ts'
 import { listPackages } from '../src/adapters/packages.ts'
 import { modelEntry, providerSource } from './package-source.ts'
@@ -149,4 +149,45 @@ test('a provider may say how it is logged in to, with texts that cannot steer th
   expect(providers[0]!.login).toMatchObject({ name: 'X[2J', how: 'Run[2J x login.' })
   expect(await providers[0]!.login!.status()).toEqual({ loggedIn: true, detail: 'yes' })
   expect((await load({ plain: { 'index.js': good } })).providers[0]).not.toHaveProperty('login')
+})
+
+test('a package is given the effort only when there is one its model takes', async () => {
+  const entry = `export default (xsidian) => {
+  class Own extends xsidian.Model { updateConfig() {} getConfig() { return {} } async *stream() {} }
+  xsidian.provider({
+    id: 'my',
+    models: [${JSON.stringify({ ...modelEntry('deep'), efforts: ['off', 'high'] })}, ${JSON.stringify(modelEntry('plain'))}],
+    create: (...given) => Object.assign(new Own(), { given }),
+  })
+}
+`
+  const loaded = await load({ demo: { 'index.js': entry } })
+  const given = (model: string, effort?: Effort) => {
+    const options = modelOptions(loaded, { model, ...(effort ? { effort } : {}) })
+    return [(options.create!() as unknown as { given: unknown[] }).given, options.effort]
+  }
+
+  expect(modelsOf(loaded).map((model) => model.efforts)).toEqual([['off', 'high'], undefined])
+  expect(given('my/deep', 'high')).toEqual([['deep', { effort: 'high' }], 'high'])
+  expect(given('my/deep', 'off')).toEqual([['deep', { effort: 'off' }], 'off'])
+  expect(given('my/deep', 'low')).toEqual([['deep'], undefined])
+  expect(given('my/deep')).toEqual([['deep'], undefined])
+  expect(given('my/plain', 'high')).toEqual([['plain'], undefined])
+})
+
+test('a package whose model names an effort there is not is not loaded', async () => {
+  const entry = `export default (xsidian) => { xsidian.provider({ id: 'my', models: [${JSON.stringify({ ...modelEntry('one'), efforts: ['minimal'] })}], create: () => {} }) }`
+
+  const loaded = await load({ demo: { 'index.js': entry } })
+
+  expect(loaded.providers).toEqual([])
+  expect(loaded.problems[0]).toContain('efforts')
+})
+
+test('a model of Bedrock keeps the effort only when the catalog says it takes it', async () => {
+  const loaded = await load({})
+
+  expect(modelOptions(loaded, { model: 'us.anthropic.claude-sonnet-4-6', effort: 'high' })).toEqual({ model: 'us.anthropic.claude-sonnet-4-6', effort: 'high' })
+  expect(modelOptions(loaded, { model: 'us.anthropic.claude-sonnet-4-6', effort: 'xhigh' })).toEqual({ model: 'us.anthropic.claude-sonnet-4-6' })
+  expect(modelOptions(loaded, { model: DEFAULT_MODEL, effort: 'high' })).toEqual({ model: DEFAULT_MODEL })
 })

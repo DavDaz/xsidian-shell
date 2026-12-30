@@ -25,6 +25,21 @@ export type Phase = (typeof PHASES)[number]
 export const EFFORTS = ['off', 'low', 'medium', 'high', 'xhigh', 'max'] as const
 export type Effort = (typeof EFFORTS)[number]
 
+/** What a profile says of one agent. */
+export interface Row {
+  model?: string
+  effort?: Effort
+}
+
+export type Profile = Partial<Record<Phase, Row>>
+
+export const sameRows = (a: Profile, b: Profile) => PHASES.every((phase) => a[phase]?.model === b[phase]?.model && a[phase]?.effort === b[phase]?.effort)
+
+export interface NamedProfile {
+  name: string
+  rows: Profile
+}
+
 // Strict objects: a typo or a pasted credential is reported instead of ignored.
 const Config = z.strictObject({
   aws: z.strictObject({ region: text.optional(), profile: text.optional() }).prefault({}),
@@ -98,10 +113,12 @@ export interface ModelFlags {
   model?: string
   region?: string
   profile?: string
-  /** Chosen with /model in this run of the screen. */
+  /** Chosen with /model in this run of the screen, for the conversation. */
   picked?: string
-  /** Chosen with /model before, and saved. */
-  saved?: string
+  /** The profile used in this run of the screen, which replaces the default one. */
+  used?: NamedProfile
+  /** The default profile. */
+  defaults?: NamedProfile
   /** Chosen with /autocompact in this run of the screen. */
   pickedCompactAt?: number | 'off'
   /** Chosen with /autocompact before, and saved. */
@@ -137,13 +154,20 @@ export function compactAtOf(config: Config, { pickedCompactAt: picked, savedComp
 }
 
 /**
- * What was just chosen wins over a terminal flag, which wins over the config file, then what was saved, then the default.
+ * What was just chosen wins over a terminal flag, which wins over the config file, then the default profile, then the
+ * default. A profile used in the session takes the place of the default one, above the flag. The effort of a row counts
+ * for the model it names, or for whichever is used when it names none.
  * A saved key is used over the profile of the configuration, as it was given later and on purpose, and not over --profile.
  */
 export function resolveModel(config: Config, flags: ModelFlags, phase: Phase = 'triage') {
   const compactAt = phase === 'chat' ? compactAtOf(config, flags).at : undefined
+  const row = (flags.used ?? flags.defaults)?.rows[phase]
+  const picked = phase === 'chat' ? flags.picked : undefined
+  const model = picked ?? flags.used?.rows[phase]?.model ?? flags.model ?? config.models[phase] ?? (flags.used ? undefined : row?.model) ?? DEFAULT_MODEL
+  const effort = row && (!row.model || row.model === model) ? row.effort : undefined
   return {
-    model: flags.picked ?? flags.model ?? config.models[phase] ?? flags.saved ?? DEFAULT_MODEL,
+    model,
+    ...(effort ? { effort } : {}),
     region: flags.region ?? config.aws.region,
     profile: flags.profile ?? config.aws.profile,
     ...(flags.login && !flags.profile ? { apiKey: flags.login.key } : {}),

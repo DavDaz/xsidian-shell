@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { compactAtOf, CONFIG_FILE, DEFAULT_MODEL, loadConfig, namesProvider, PHASES, readCompactAt, resolveModel } from '../src/adapters/config.ts'
+import { compactAtOf, CONFIG_FILE, DEFAULT_MODEL, loadConfig, namesProvider, PHASES, readCompactAt, resolveModel, type ModelFlags, type NamedProfile, type Row } from '../src/adapters/config.ts'
 import { tempDirectory, write } from './temp-repo.ts'
 
 function directoryWith(config: string): string {
@@ -66,20 +66,73 @@ test('each phase uses its own model', async () => {
   expect(resolveModel(config, { model: 'flag' }, 'explore').model).toBe('flag')
 })
 
-test('a model chosen on the screen runs every step, and one saved gives way to the flag and the file', async () => {
-  const { config } = await loadConfig(directoryWith('{"models":{"work":"from-file"}}'))
-  const models = (flags: Parameters<typeof resolveModel>[1]) => (['work', 'verify'] as const).map((phase) => resolveModel(config, flags, phase).model)
+const EVERY = { triage: 1, explore: 1, plan: 1, work: 1, verify: 1, chat: 1 }
+/** A profile with this row for every agent. */
+const everywhere = (name: string, row: Row): NamedProfile => ({ name, rows: Object.fromEntries(Object.keys(EVERY).map((phase) => [phase, row])) })
 
-  expect(models({ saved: 'saved' })).toEqual(['from-file', 'saved'])
-  expect(models({ saved: 'saved', model: 'flag' })).toEqual(['flag', 'flag'])
-  expect(models({ saved: 'saved', model: 'flag', picked: 'picked' })).toEqual(['picked', 'picked'])
+test('the first that names a model wins: /model, the profile used, --model, the project, the default profile, the default', async () => {
+  const project = (await loadConfig(directoryWith('{"models":{"chat":"project"}}'))).config
+  const none = (await loadConfig(tempDirectory())).config
+  const defaults = everywhere('mine', { model: 'default-profile' })
+  const used = everywhere('other', { model: 'used' })
+  const chat = (flags: ModelFlags, config = project) => resolveModel(config, flags, 'chat').model
+
+  expect(chat({ picked: 'picked', used, model: 'flag', defaults })).toBe('picked')
+  expect(chat({ used, model: 'flag', defaults })).toBe('used')
+  expect(chat({ model: 'flag', defaults })).toBe('flag')
+  expect(chat({ defaults })).toBe('project')
+  expect(chat({ defaults }, none)).toBe('default-profile')
+  expect(chat({}, none)).toBe(DEFAULT_MODEL)
+})
+
+test('what /model picked is for the conversation alone', async () => {
+  const { config } = await loadConfig(tempDirectory())
+  const flags: ModelFlags = { picked: 'picked', defaults: everywhere('mine', { model: 'default-profile' }) }
+
+  expect(PHASES.map((phase) => resolveModel(config, flags, phase).model)).toEqual([...Array(5).fill('default-profile'), 'picked'])
+})
+
+test('a profile used in the session replaces the default one, also where it names nothing', async () => {
+  const { config } = await loadConfig(directoryWith('{"models":{"work":"project"}}'))
+  const flags: ModelFlags = { used: { name: 'empty', rows: {} }, defaults: everywhere('mine', { model: 'default-profile', effort: 'high' }) }
+
+  expect(resolveModel(config, flags, 'work').model).toBe('project')
+  expect(resolveModel(config, flags, 'verify')).toEqual({ model: DEFAULT_MODEL, region: undefined, profile: undefined })
+  expect(resolveModel(config, { ...flags, model: 'flag' }, 'verify').model).toBe('flag')
+})
+
+test('a row with a model gives its effort only to that model', async () => {
+  const none = (await loadConfig(tempDirectory())).config
+  const project = (await loadConfig(directoryWith('{"models":{"work":"project","plan":"row"}}'))).config
+
+  for (const layer of ['used', 'defaults'] as const) {
+    const flags: ModelFlags = { [layer]: everywhere('mine', { model: 'row', effort: 'high' }) }
+    expect(resolveModel(none, flags, 'work').effort).toBe('high')
+    expect(resolveModel(none, { ...flags, picked: 'picked' }, 'chat')).not.toHaveProperty('effort')
+    expect(resolveModel(none, { ...flags, picked: 'row' }, 'chat').effort).toBe('high')
+  }
+  const defaults = everywhere('mine', { model: 'row', effort: 'high' })
+  expect(resolveModel(project, { defaults }, 'work')).not.toHaveProperty('effort')
+  // The same model, whoever named it.
+  expect(resolveModel(project, { defaults }, 'plan').effort).toBe('high')
+  expect(resolveModel(none, { defaults, model: 'flag' }, 'work')).not.toHaveProperty('effort')
+})
+
+test('a row without a model gives its effort to whichever is used', async () => {
+  const { config } = await loadConfig(directoryWith('{"models":{"work":"project"}}'))
+  const defaults = everywhere('mine', { effort: 'low' })
+
+  expect(resolveModel(config, { defaults }, 'work')).toMatchObject({ model: 'project', effort: 'low' })
+  expect(resolveModel(config, { defaults }, 'verify')).toMatchObject({ model: DEFAULT_MODEL, effort: 'low' })
+  expect(resolveModel(config, { defaults, model: 'flag' }, 'verify')).toMatchObject({ model: 'flag', effort: 'low' })
+  expect(resolveModel(config, { defaults, picked: 'picked' }, 'chat')).toMatchObject({ model: 'picked', effort: 'low' })
 })
 
 // Only what loaded the packages knows whether one gives it.
-test('a model of a package that was saved is kept', async () => {
+test('a model of a package of a profile is kept', async () => {
   const { config } = await loadConfig(tempDirectory())
 
-  expect(resolveModel(config, { saved: 'claude-bridge/claude-opus-5-6' }, 'work').model).toBe('claude-bridge/claude-opus-5-6')
+  expect(resolveModel(config, { defaults: everywhere('mine', { model: 'claude-bridge/claude-opus-5-6' }) }, 'work').model).toBe('claude-bridge/claude-opus-5-6')
 })
 
 test('excludes tool folders by default, and the file can replace the list', async () => {

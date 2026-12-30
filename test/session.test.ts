@@ -175,7 +175,7 @@ test('completes the commands of /help, which speaks of no extension', async () =
 
   expect(offered.map((command) => command.name)).toEqual(['help', 'new', 'compact', 'model', 'login', 'logout', 'agents', 'autocompact', 'jobs', 'commit', 'doctor', 'resume', 'exit'])
   for (const { name } of offered) expect(help).toContain(`\n/${name}`)
-  expect(offered.find((command) => command.name === 'model')?.description).toBe('[text] chooses the model of every agent, from a list to search')
+  expect(offered.find((command) => command.name === 'model')?.description).toBe('[text] chooses the model of the conversation, for this session')
   expect(help).not.toContain('extension')
 })
 

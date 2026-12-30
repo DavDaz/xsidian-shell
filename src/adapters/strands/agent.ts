@@ -1,14 +1,14 @@
 // The only module that creates Bedrock models, and what gives the program its agents. It also opens the models of
 // packages, and ends them.
 import { BedrockRuntimeClient } from '@aws-sdk/client-bedrock-runtime'
-import { BedrockModel, configureLogging, Message, Model, TextBlock, type InvokableTool } from '@strands-agents/sdk'
+import { BedrockModel, configureLogging, Message, Model, TextBlock, type InvokableTool, type JSONValue } from '@strands-agents/sdk'
 import type { z } from 'zod'
 import { addTokens, type Access, type Actions, type AgentRequest, type AgentResponse, type AgentRunner, type Conversation, type RunWatch } from '../../core/agent-runner.ts'
 import { AgentError, XsidianError } from '../../core/errors.ts'
 import type { Project } from '../../core/project.ts'
 import { bedrockError, keyAuth } from '../bedrock-auth.ts'
 import { catalogModel } from '../catalog.ts'
-import { namesProvider } from '../config.ts'
+import { namesProvider, type Effort } from '../config.ts'
 import { clean, visible } from '../report.ts'
 import { openSession } from './session.ts'
 import { withSkills, type Skill } from '../skills.ts'
@@ -19,6 +19,8 @@ export { countTokens } from './tokens.ts'
 
 export interface ModelOptions {
   model: string
+  /** How much it is asked to think, sent only when the model takes that level. */
+  effort?: Effort
   region?: string
   profile?: string
   /** The key saved with /login, which Bedrock is then called with. */
@@ -211,16 +213,37 @@ export function logWarningsTo(write: (text: string) => void): void {
   configureLogging({ debug: () => {}, info: () => {}, warn: line, error: line })
 }
 
-export function bedrock({ model, region, profile, apiKey, contextWindow }: ModelOptions): Model {
+/** The tokens of thought of an older Claude, which takes no level. */
+const BUDGETS: Partial<Record<Effort, number>> = { low: 2_048, medium: 8_192, high: 16_384 }
+
+type EffortFields = Record<string, JSONValue> & { thinking?: { type: string; budget_tokens?: number } }
+
+/** What asks a model of Bedrock for that effort, in the shape its family takes. */
+function effortFields(model: string, effort: Effort): EffortFields | undefined {
+  // An id of a profile or a region names the same model.
+  const id = model.replace(/^(us-gov|us|eu|apac|au|jp|ca|in|global)\./, '')
+  if (id.startsWith('anthropic.')) {
+    const [, major, minor = 0] = /claude-[a-z]+-(\d)(?:-(\d)(?!\d))?/.exec(id) ?? []
+    if (Number(major) * 10 + Number(minor) >= 46) return { thinking: { type: 'adaptive' }, output_config: { effort } }
+    const budget = BUDGETS[effort]
+    return budget ? { thinking: { type: 'enabled', budget_tokens: budget }, anthropic_beta: ['interleaved-thinking-2025-05-14'] } : undefined
+  }
+  if (id.startsWith('openai.') && !id.startsWith('openai.gpt-oss')) return { reasoning: { effort } }
+  return { reasoning_effort: effort === 'off' ? 'none' : effort }
+}
+
+export function bedrock({ model, effort, region, profile, apiKey, contextWindow }: ModelOptions): Model {
   // One of a package, which is opened by what loaded it. AWS would not say why it refuses it.
   if (namesProvider(model)) throw new XsidianError(`${visible(model)} is not a model of Amazon Bedrock, and no installed package gives it: change it in --model or the configuration`)
   const listed = catalogModel(model)
   // Bedrock refuses a call that asks for a longer answer than the model gives.
   const most = Math.min(MAX_OUTPUT_TOKENS, listed?.maxTokens ?? MAX_OUTPUT_TOKENS)
+  const fields = effort && listed?.efforts?.includes(effort) ? effortFields(model, effort) : undefined
   const created = new BedrockModel({
     modelId: model,
     // Only what is written is paid.
     maxTokens: most,
+    ...(fields ? { additionalRequestFields: fields } : {}),
     ...(region ? { region } : {}),
     // The profile stays with a key, as the region may come from it.
     ...(profile || apiKey ? { clientConfig: { ...(profile ? { profile } : {}), ...keyAuth(apiKey) } } : {}),
@@ -230,7 +253,7 @@ export function bedrock({ model, region, profile, apiKey, contextWindow }: Model
   const known = windows.length > 0 ? Math.min(...windows) : undefined
   // Without a window, Strands would warn and assume one.
   created.updateConfig({ contextWindowLimit: known ? Math.min(contextWindow ?? known, known) : (contextWindow ?? DEFAULT_WINDOW) })
-  if (known) fitAnswers(created, known, most)
+  if (known) fitAnswers(created, known, most, fields)
   explainFailures(created, apiKey)
   return created
 }
@@ -257,10 +280,13 @@ export async function bedrockRegion({ region, profile }: ModelOptions): Promise<
 }
 
 /** Near the end of the window a full answer would not fit, and the call would be refused. */
-function fitAnswers(model: BedrockModel, window: number, most: number): void {
+function fitAnswers(model: BedrockModel, window: number, most: number, fields: EffortFields | undefined): void {
+  const budget = fields?.thinking?.budget_tokens
   const stream = model.stream.bind(model)
   model.stream = async function* (messages, options) {
-    model.updateConfig({ maxTokens: Math.min(most, answerRoom(window, await model.countTokens(messages, options))) })
+    const maxTokens = Math.min(most, answerRoom(window, await model.countTokens(messages, options)))
+    // A budget has to be under the answer, so one with no room above it asks for no thinking.
+    model.updateConfig({ maxTokens, ...(budget ? { additionalRequestFields: maxTokens > budget ? fields : undefined } : {}) })
     yield* stream(messages, options)
   }
 }

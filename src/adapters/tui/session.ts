@@ -37,7 +37,7 @@ const COMMANDS: Record<(typeof SCREEN_COMMANDS)[number], { argument?: string; de
   help: { description: 'shows this' },
   new: { description: 'forgets the conversation' },
   compact: { argument: '[focus]', description: 'summarizes the older messages now, so each one sends less' },
-  model: { argument: '[text]', description: 'chooses the model of every agent, from a list to search' },
+  model: { argument: '[text]', description: 'chooses the model of the conversation, for this session' },
   login: { argument: '[bedrock]', description: 'saves an API key of Amazon Bedrock, pasted where it is not shown' },
   logout: { description: 'removes the saved key' },
   agents: { description: 'shows the other agents, and what each one did' },
