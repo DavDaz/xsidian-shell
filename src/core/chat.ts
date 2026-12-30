@@ -1,5 +1,6 @@
 // The conversation of the screen: each message goes to an agent that remembers, and what it changed is checked like
 // any other change. Nothing is committed until the person asks.
+import { AgentError } from './errors.ts'
 import { addTokens, toolTurns, type AgentRunner, type Conversation, type Tokens } from './agent-runner.ts'
 import { commitSmall, type CommitDependencies, type Committed } from './commit.ts'
 import { projectContext } from './context.ts'
@@ -146,6 +147,8 @@ export function createChat({ conversation, project, workspace, history, tasks, j
   const byChecks = new Set<string>()
   /** The risks named by whom the agent delegated to, until something is reviewed for them. */
   let delegated: Triage['risks'] = []
+  /** The files changed since then, which that review has to see. */
+  const unreviewed = new Set<string>()
   /** The last change, which decides whether there is something to commit. */
   let last: { outcome: Outcome; request: string } | undefined
   /** What a review blocks, until a later one finds it fixed. */
@@ -154,8 +157,8 @@ export function createChat({ conversation, project, workspace, history, tasks, j
   async function uncommitted(): Promise<string[]> {
     await workspace.checkpoint()
     const changes = await workspace.changes()
-    for (const set of [pending, theirs, byChecks]) for (const file of set) if (!changes.includes(file)) set.delete(file)
-    if (pending.size === 0) delegated = []
+    for (const set of [pending, theirs, byChecks, unreviewed]) for (const file of set) if (!changes.includes(file)) set.delete(file)
+    if (unreviewed.size === 0) delegated = []
     // Undone by hand or committed, there is nothing left to block.
     if (blocked && ![...blocked.files].some((file) => changes.includes(file))) blocked = undefined
     return changes
@@ -222,6 +225,8 @@ export function createChat({ conversation, project, workspace, history, tasks, j
     const context = await projectContext(project)
     // After the checks, so what they leave behind is not taken for the work of the message.
     const tree = await snapshot(workspace)
+    // As if this message had changed them, so they are checked and reviewed with it.
+    for (const file of unreviewed) tree.delete(file)
 
     /** Set when the agent finds the task large. */
     let found: ChatTurn['large']
@@ -229,7 +234,10 @@ export function createChat({ conversation, project, workspace, history, tasks, j
     let named: Triage['risks'] | undefined
     const worker: AgentRunner = {
       async run(request) {
-        const response = await conversation.run(request)
+        const response = await conversation.run(request).catch((error: unknown) => {
+          if (error instanceof AgentError) delegated.push(...(error.risks ?? []))
+          throw error
+        })
         const said = response.data as ChatTurn
         found = said.large
         delegated.push(...(response.risks ?? []))
@@ -294,7 +302,10 @@ export function createChat({ conversation, project, workspace, history, tasks, j
       }
 
       // One that could not conclude leaves them for the next.
-      if (outcome.review && outcome.review.status !== 'inconclusive') delegated = []
+      if (outcome.review && outcome.review.status !== 'inconclusive') {
+        delegated = []
+        unreviewed.clear()
+      } else if (delegated.length > 0) for (const file of outcome.files) unreviewed.add(file)
       if (outcome.review?.status === 'rejected') {
         blocked = { files: new Set([...(blocked?.files ?? []), ...outcome.files]), problems: problems(outcome.review) }
       } else if (outcome.review?.status === 'approved') blocked = undefined

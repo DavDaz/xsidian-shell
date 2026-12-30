@@ -211,31 +211,55 @@ test('says which risks the agent named for its change', async () => {
   expect((await say('and b')).risks).toEqual([])
 })
 
-test('a risk a worker named is kept until something is reviewed for it', async () => {
-  const delegated = [{ item: 1, reason: 'stored data' }]
-  const stopped: Turn = (root) => {
-    write(root, 'a.ts', '2\n')
-    throw new AgentError('Out of turns', FAKE_TOKENS, 2)
-  }
-  const { say, reviews } = await setup({
-    turns: [stopped, () => answer('What was left.', { delegated }), changing('b.ts', '2\n'), changing('b.ts', '3\n'), changing('b.ts', '4\n')],
+const delegated = [{ item: 1, reason: 'stored data' }]
+/** Has a worker change a.ts, and then fails. */
+const stopped: Turn = (root) => {
+  write(root, 'a.ts', '2\n')
+  throw Object.assign(new AgentError('Out of turns', FAKE_TOKENS, 2), { risks: delegated })
+}
+
+test('what a risky worker left unreviewed is in the next review, until one concludes', async () => {
+  const { say, reviews, chat, commit } = await setup({
+    turns: [stopped, changing('b.ts', '2\n'), changing('b.ts', '3\n'), changing('b.ts', '4\n')],
     // The first one says nothing of the requirement, so it does not conclude.
     reviews: [{ requirements: [], findings: [] }, approval],
   })
 
   await say('do it')
-  await say('what happened?')
   expect(reviews).toHaveLength(0)
+  expect((await commit()).status).toBe('unavailable')
+  chat.reset()
 
-  expect((await say('go on')).risks).toEqual(delegated)
-  expect(reviews).toHaveLength(1)
-  expect(reviews[0]!.prompt).toContain('item 1 (stored data)')
-
-  expect((await say('and that')).risks).toEqual(delegated)
-  expect(reviews).toHaveLength(2)
+  for (const [index, message] of ['go on', 'and that'].entries()) {
+    expect((await say(message)).risks).toEqual(delegated)
+    expect(reviews).toHaveLength(index + 1)
+    expect(reviews[index]!.prompt).toContain('item 1 (stored data)')
+    expect(reviews[index]!.prompt).toContain('+++ b/a.ts')
+    expect(reviews[index]!.prompt).toContain('+++ b/b.ts')
+  }
 
   expect((await say('and this')).risks).toEqual([])
   expect(reviews).toHaveLength(2)
+})
+
+test('a message that only talks has it reviewed too, so it can be committed', async () => {
+  const { say, reviews, commit, log } = await setup({ turns: [stopped, talking] })
+  await say('do it')
+
+  expect(await say('what happened?')).toMatchObject({ files: ['a.ts'], review: { status: 'approved' } })
+
+  expect(reviews[0]!.prompt).toContain('+++ b/a.ts')
+  expect((await commit()).status).toBe('committed')
+  expect(log()).toContain('a.ts')
+})
+
+test('a risky change that was undone is not reviewed later', async () => {
+  const { root, say, reviews } = await setup({ turns: [stopped, changing('b.ts', '2\n')] })
+  await say('do it')
+  write(root, 'a.ts', '1\n')
+
+  expect((await say('go on')).risks).toEqual([])
+  expect(reviews).toHaveLength(0)
 })
 
 test('a fix of a failed check does not take away a risk already named', async () => {

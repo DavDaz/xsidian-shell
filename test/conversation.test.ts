@@ -442,7 +442,7 @@ test('goes on with another model, which is not given the reasoning of the one be
   expect(history(second.sent.at(-1)!)).not.toContain('first message')
 })
 
-test('the risks a delegate named are not lost with a run that fails, and are given once', async () => {
+test('the risks a delegate named go with the error of a run that fails, and are given once', async () => {
   const risk = { item: 1, reason: 'stored data' }
   let run = 0
   const named = (actions: Actions) =>
@@ -457,8 +457,9 @@ test('the risks a delegate named are not lost with a run that fails, and are giv
   )
 
   run = 1
-  expect(await say('one').catch((error) => error)).toBeInstanceOf(AgentError)
+  const error = await say('one').catch((error) => error)
+  expect(error).toBeInstanceOf(AgentError)
+  expect(error.risks).toEqual([risk])
   run = 2
-  expect((await say('two')).risks).toEqual([risk])
-  expect((await say('three')).risks).toEqual([])
+  expect((await say('two')).risks).toEqual([])
 })
