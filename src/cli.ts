@@ -15,7 +15,7 @@ import { checkKey, chooseModel, listModels } from './adapters/models.ts'
 import { createOpenFiles } from './adapters/open-files.ts'
 import { installDependencies, installPackage, listPackages, removePackage, type Code } from './adapters/packages.ts'
 import { createMeter, createSpending, estimateCost } from './adapters/pricing.ts'
-import { clean, cleanLines, formatBaseline, formatChange, formatCodeWarning, formatCommit, formatCompactAt, formatContext, formatError, formatExtensions, formatFinal, formatGoingOn, formatHeader, formatInstalled, formatJobEnded, formatNotes, formatLarge, formatOffered, formatPackages, formatReply, formatReport, formatStep, formatTask, formatTokens, outputTail, visible } from './adapters/report.ts'
+import { clean, cleanLines, formatBaseline, formatChange, formatCodeWarning, formatCommit, formatCompactAt, formatContext, formatError, formatExtensions, formatExtensionsSection, formatFinal, formatGoingOn, formatHeader, formatInstalled, formatJobEnded, formatNotes, formatLarge, formatOffered, formatPackages, formatReply, formatReport, formatSkillsSection, formatStep, formatTask, formatTokens, outputTail, visible } from './adapters/report.ts'
 import { openProbe } from './adapters/probe.ts'
 import { createStrandsConversation, createStrandsRunner, logWarningsTo } from './adapters/strands/agent.ts'
 import type { Writer } from './adapters/strands/tools.ts'
@@ -152,20 +152,24 @@ function sayUnhandled(print: Front['print']): void {
   process.on('uncaughtException', say)
 }
 
+/** How what the packages give is said: in lines by a request, under titles by the screen. */
+const IN_LINES = { skills: formatOffered, extensions: formatExtensions }
+const UNDER_TITLES = { skills: formatSkillsSection, extensions: formatExtensionsSection }
+
 /**
  * What the installed packages give a run, said as it is read. Their code is run here, so only once. `printLater`: where
  * what they fail at afterwards is said.
  */
-async function readPackages(print: Front['print'], printLater = print): Promise<{ skills: Skill[]; loaded: Loaded }> {
+async function readPackages(print: Front['print'], printLater = print, format = IN_LINES): Promise<{ skills: Skill[]; loaded: Loaded }> {
   const { packages, broken } = await listPackages(homedir())
   const skills = offered(packages.flatMap((one) => one.skills)).offered
-  if (skills.length > 0 || broken.length > 0) print(formatOffered(skills, broken))
+  if (skills.length > 0 || broken.length > 0) print(format.skills(skills, broken))
   if (packages.some((one) => one.extensions)) {
     leftRunning = true
     sayUnhandled(printLater)
   }
   const loaded = await loadExtensions(homedir(), packages)
-  if (loaded.names.length > 0 || loaded.problems.length > 0) print(formatExtensions(loaded.names, loaded.problems))
+  if (loaded.names.length > 0 || loaded.problems.length > 0) print(format.extensions(loaded.names, loaded.problems))
   return { skills, loaded }
 }
 
@@ -592,13 +596,13 @@ async function screen(flags: ModelFlags, warnings: string[]) {
     // Read once: a package added while the screen is open counts from the next time. What it says goes below the
     // header, which names the models there are once it is read.
     const said: string[] = []
-    const packages = await readPackages((text) => said.push(text), front.print)
-    dropGone(flags, packages.loaded, (text) => said.push(text))
+    const packages = await readPackages((text) => said.push(text), front.print, UNDER_TITLES)
+    dropGone(flags, packages.loaded, (text) => warnings.push(text))
     front.print(formatHeader(pkg.version, project.root, homedir(), PHASES.map((phase) => resolveModel(config, flags, phase).model)))
     // They are read again with each message, so one that cannot be read does not keep the screen from opening.
-    front.print(await projectNotes(project).then(formatNotes, formatError))
-    warnings.forEach((text) => front.print(`\n${text.trimEnd()}`))
+    front.print(await projectNotes(project).then((notes) => formatNotes(notes, project.root, homedir()), formatError))
     said.forEach((text) => front.print(text))
+    warnings.forEach((text) => front.print(`\n${text.trimEnd()}`))
     const open = openConversation(project, config, flags, front, packages)
     const { chat, conversation, jobs, background } = open
     close = async () => {

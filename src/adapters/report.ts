@@ -108,17 +108,23 @@ export function formatError(error: unknown): string {
   return `Error (${name}): ${message}`
 }
 
+/** A path as a person writes it. */
+const fromHome = (path: string, home: string) => (path === home || path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path)
+
 /** The first lines of the screen. */
 export function formatHeader(version: string, root: string, home: string, models: string[]): string {
-  const where = root === home || root.startsWith(`${home}/`) ? `~${root.slice(home.length)}` : root
   const used = [...new Set(models)].map(clean).join(', ')
-  return `xsidian-shell ${version} · ${clean(where)} · ${used}\nIt remembers the conversation, and /new forgets it. /help shows the commands.`
+  return `xsidian-shell ${version} · ${clean(fromHome(root, home))} · ${used}\nIt remembers the conversation, and /new forgets it. /help shows the commands.`
 }
 
+/** A part of what the screen says it loaded. `paint` colors these titles. */
+const section = (title: 'Context' | 'Skills' | 'Extensions', lines: string[]) => [`\n[${title}]`, ...lines.map((line) => `  ${line}`)].join('\n')
+
 /** Said as the screen opens: the file with the conventions of the project that its agents are given. */
-export function formatNotes(notes: Pick<Notes, 'name' | 'cut'> | undefined): string {
-  if (!notes) return 'Notes: none, as there is no AGENTS.md, CLAUDE.md or README.md'
-  return `Notes: ${notes.name}${notes.cut ? ', only its start, as it is too long to send whole' : ''}`
+export function formatNotes(notes: Pick<Notes, 'name' | 'cut'> | undefined, root: string, home: string): string {
+  if (!notes) return section('Context', ['none, as there is no AGENTS.md, CLAUDE.md or README.md'])
+  const path = clean(fromHome(`${root}/${notes.name}`, home))
+  return section('Context', [`${path}${notes.cut ? ', only its start, as it is too long to send whole' : ''}`])
 }
 
 /** The files of a call that edits several places. */
@@ -433,10 +439,19 @@ export function formatCodeWarning({ name, version }: { name: string; version: st
   return `${clean(name)} ${clean(version)} brings code (extensions) that runs with all your permissions, past the checks of xsidian-shell. It is saved with its dependencies.`
 }
 
+const UNGUARDED = 'Their code runs with all your permissions.'
+const notLoaded = (problem: string) => `Not loaded: ${clean(problem)}`
+
 /** Said as the code of packages is loaded: whose runs, and whose did not load. */
 export function formatExtensions(names: string[], problems: string[]): string {
-  const running = names.length > 0 ? [`Extensions: ${names.map(clean).join(', ')}. Their code runs with all your permissions.`] : []
-  return [...running, ...problems.map((problem) => `Not loaded: ${clean(problem)}`)].join('\n')
+  const running = names.length > 0 ? [`Extensions: ${names.map(clean).join(', ')}. ${UNGUARDED}`] : []
+  return [...running, ...problems.map(notLoaded)].join('\n')
+}
+
+/** The same, as the screen opens. */
+export function formatExtensionsSection(names: string[], problems: string[]): string {
+  const running = names.length > 0 ? [names.map(clean).join(', '), UNGUARDED] : []
+  return section('Extensions', [...running, ...problems.map(notLoaded)])
 }
 
 /** Enough to tell what a skill is for. */
@@ -470,15 +485,18 @@ export function formatPackages({ packages, broken }: { packages: InstalledPackag
 }
 
 /** Said as a run starts: what its agents are given from packages. */
-export function formatOffered(skills: Skill[], broken: string[]): string {
+export const formatOffered = (skills: Skill[], broken: string[]) => offeredLines(skills, broken, 'Skills: ').join('\n')
+
+/** The same, as the screen opens. */
+export const formatSkillsSection = (skills: Skill[], broken: string[]) => section('Skills', offeredLines(skills, broken))
+
+function offeredLines(skills: Skill[], broken: string[], label = ''): string[] {
   const { left } = catalog(skills)
   const names = (list: Skill[]) => list.map((skill) => clean(skill.name)).join(', ')
 
   return [
-    skills.length > 0 && `Skills: ${names(skills.filter((skill) => !left.includes(skill)))}`,
+    skills.length > 0 && `${label}${names(skills.filter((skill) => !left.includes(skill)))}`,
     left.length > 0 && `Too many to list them all, so these are left out: ${names(left)}`,
     broken.length > 0 && `A package cannot be read: ${broken.map(clean).join(', ')}`,
-  ]
-    .filter(Boolean)
-    .join('\n')
+  ].filter((line) => line !== false)
 }

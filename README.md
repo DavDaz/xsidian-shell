@@ -119,7 +119,7 @@ A slash lists the commands, and what you write narrows the list to the ones that
 
 **How it looks.** An answer is shown with its Markdown format, and the address of a link is always in sight; only web links can be opened. Diffs and the result of the checks are colored. A name such as `__init__.py` written without backticks loses its underscores, as in any Markdown.
 
-**What it loaded.** Under its version and models, the screen names the notes of the project its agents are given, the first there is of `AGENTS.md`, `CLAUDE.md` and `README.md`, and says so when they are too long and only their start is sent. Then come the skills and the extensions of your [packages](#packages-beta), when there are.
+**What it loaded.** Under its version and models, the screen names what it loaded, each part under its title. `[Context]` is the notes of the project its agents are given, the first there is of `AGENTS.md`, `CLAUDE.md` and `README.md`, and says so when they are too long and only their start is sent. `[Skills]` and `[Extensions]` are those of your [packages](#packages-beta), and are not shown when there are none.
 
 **The status line.** Under everything, while you write, answer or wait:
 
@@ -343,7 +343,7 @@ xsidian-shell remove @dietrichgebert/ponytail
 ### Skills
 
 - The agent of [the screen](#the-screen), the planner and the worker are told the name and the description of each skill, and read one, or one of its documents, when it fits. It is shown as `· read_skill ponytail`. The model decides which. The other agents, the reviewer included, do not get them.
-- A run says them in a line: `Skills: ponytail`.
+- A request says them in a line, `Skills: ponytail`, and the screen under `[Skills]` as it opens.
 - Of a package whose code is not saved, **only documents are saved** (`.md`, `.txt`, `.json`, `.yaml`).
 - Not used: the extensions of Pi (`pi.extensions`), prompts, themes and the scripts of a skill. `add` says what it left out, a skill that depends on it will not work as written, and a package with nothing to use is not installed.
 - A skill is text from a third party that a model reads and may follow. It grants no permission, but it can steer what the worker writes and runs: read a package before you add it. With skills installed, [downloading a program and running it asks first](#commands).
@@ -355,7 +355,7 @@ xsidian-shell remove @dietrichgebert/ponytail
 
 - `add` warns and asks before anything is saved, and the default is no. Refused, or without a terminal, no code is saved: the skills alone are installed, and a package with none is not installed. Adding it again asks again.
 - Accepted, the whole package is saved, except the `.env*`, `.npmrc`, `bunfig.toml` and lockfiles at its top, and the executable installs its dependencies (production ones, without peers). **No script of the package or of its dependencies runs.** If that fails, what was there stays.
-- Only a request, `resume` and the screen load it, and say it: `Extensions: <names>. Their code runs with all your permissions.` `doctor`, `add`, `packages`, `remove`, `--help` and `--version` never do, so a package that breaks can always be removed.
+- Only a request, `resume` and the screen load it, and say it: `Extensions: <names>. Their code runs with all your permissions.`, or under `[Extensions]` on the screen. `doctor`, `add`, `packages`, `remove`, `--help` and `--version` never do, so a package that breaks can always be removed.
 - A package that cannot be loaded, takes more than 10 s or registers something invalid is named with the reason and adds nothing. The rest go on.
 - Its models are named `<provider>/<model>` in `/model`, `--model`, `models` of the configuration and what `/model` saves. One you pick runs every agent, the reviewer included. No cost is estimated for them.
 - `contextWindow` of the configuration can make their window smaller, not larger.

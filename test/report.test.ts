@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { colorsOnly, formatBaseline, formatCall, formatChange, formatCodeWarning, formatCommit, formatCompactAt, formatContext, formatError, formatExtensions, formatFinal, formatHeader, formatInstalled, formatJobEnded, formatNotes, formatLarge, formatOffered, formatPackages, formatReply, formatReport, formatSpent, formatStep, formatTask, formatTokens } from '../src/adapters/report.ts'
+import { colorsOnly, formatBaseline, formatCall, formatChange, formatCodeWarning, formatCommit, formatCompactAt, formatContext, formatError, formatExtensions, formatExtensionsSection, formatFinal, formatHeader, formatInstalled, formatJobEnded, formatNotes, formatLarge, formatOffered, formatPackages, formatReply, formatReport, formatSkillsSection, formatSpent, formatStep, formatTask, formatTokens } from '../src/adapters/report.ts'
 import type { Skill } from '../src/adapters/skills.ts'
 import { AgentError, XsidianError } from '../src/core/errors.ts'
 import type { FlowResult } from '../src/core/flow.ts'
@@ -488,10 +488,28 @@ test('any other error names itself', () => {
   expect(formatError('text')).toBe('Error (Error): text')
 })
 
-test('the screen says which notes of the project it reads', () => {
-  expect(formatNotes({ name: 'AGENTS.md', cut: false })).toBe('Notes: AGENTS.md')
-  expect(formatNotes({ name: 'CLAUDE.md', cut: true })).toBe('Notes: CLAUDE.md, only its start, as it is too long to send whole')
-  expect(formatNotes(undefined)).toBe('Notes: none, as there is no AGENTS.md, CLAUDE.md or README.md')
+test('the screen names the notes of the project it reads, by their path', () => {
+  expect(formatNotes({ name: 'AGENTS.md', cut: false }, '/home/ana/app', '/home/ana')).toBe('\n[Context]\n  ~/app/AGENTS.md')
+  expect(formatNotes({ name: 'CLAUDE.md', cut: true }, '/srv/app', '/home/ana')).toBe(
+    '\n[Context]\n  /srv/app/CLAUDE.md, only its start, as it is too long to send whole',
+  )
+  expect(formatNotes(undefined, '/srv/app', '/home/ana')).toBe('\n[Context]\n  none, as there is no AGENTS.md, CLAUDE.md or README.md')
+})
+
+test('the screen names the skills under a title, with what was left out', () => {
+  expect(formatSkillsSection([made('a'), made('b')], [])).toBe('\n[Skills]\n  a, b')
+
+  const long = [made('a', 'demo', { description: 'x'.repeat(5000) }), made('b', 'demo', { description: 'y'.repeat(5000) })]
+  expect(formatSkillsSection(long, ['odd'])).toBe(
+    '\n[Skills]\n  a\n  Too many to list them all, so these are left out: b\n  A package cannot be read: odd',
+  )
+})
+
+test('the screen names the extensions under a title, with what they may do and which did not load', () => {
+  expect(formatExtensionsSection(['demo', 'other'], ['bad: two\nlines\x1b[2J'])).toBe(
+    '\n[Extensions]\n  demo, other\n  Their code runs with all your permissions.\n  Not loaded: bad: two lines[2J',
+  )
+  expect(formatExtensionsSection([], ['bad: broken'])).toBe('\n[Extensions]\n  Not loaded: bad: broken')
 })
 
 test('the screen says where it is and with which models', () => {

@@ -245,6 +245,22 @@ async function screen(source = SERVING, prepare: (project: string, home: string)
   return { child, project, send, press, sees, answered, plain }
 }
 
+test('the screen opens with what it loaded, each under its title', async () => {
+  const skill = '---\nname: tidy\ndescription: Tidies.\n---\nTidy.\n'
+  const { send, child, plain } = await screen(SERVING, (project, home) => {
+    write(project, 'AGENTS.md', 'Rules.\n')
+    write(home, '.xsidian-shell/packages/guides/skills/tidy/SKILL.md', skill)
+    write(home, '.xsidian-shell/packages/guides/xsidian-shell.json', JSON.stringify({ name: 'guides', version: '1.0.0', skills: ['skills/tidy/SKILL.md'] }))
+  })
+  const lines = plain().split(/\r?\n/).map((line) => line.trimEnd())
+  const start = lines.indexOf('[Context]')
+
+  expect(lines[start + 1]).toEndWith('/AGENTS.md')
+  expect(lines.slice(start + 2, start + 9)).toEqual(['', '[Skills]', '  tidy', '', '[Extensions]', '  demo', '  Their code runs with all your permissions.'])
+  await send('/exit')
+  expect(await child.exited).toBe(0)
+})
+
 test('on the screen a message adds to what was spent, /new empties the context only, and /exit leaves no job', async () => {
   const { child, project, send, press, sees, answered } = await screen()
   const EMPTY = '▱▱▱▱▱▱▱▱ 0% (83k to compact)'

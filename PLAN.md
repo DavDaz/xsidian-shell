@@ -1219,6 +1219,16 @@ David asked to write while it works. The editor stays on the screen, Enter queue
 - **Back to the editor, not sent,** after Esc and after a turn that ends on an error: they were written for one that was to go well. A run that fails is told in its reply and throws nothing (`core/phases/work.ts`), so `cli.ts` looks at both, and at a large change that did not finish. After Esc what is sent later is queued and sent. A message that may hold a key is shown as `…`, is not kept in the history of the editor and is never put back.
 - **Known limits.** The editor takes 3 rows under the history, and more with a long draft, so a window that changes while it is out of sight, which clears the scrollback, happens in taller terminals than before. While several agents work an empty editor is not shown, which keeps the 24 rows three explorers that fail needed. After checks that fail what was queued is sent. Keys pressed while a question waits are dropped, though the draft stays. Ctrl-C and `/exit` drop the queue. Tried without tokens: the real program on a pseudo-terminal, with a package model (`test/cli.test.ts`). Not tried with Bedrock.
 
+### What was loaded, under titles (2026-12-30, branch `feat/startup-sections`)
+
+David asked for the opening of the screen to look as that of Pi: `[Context]`, `[Skills]` and `[Extensions]`, each with its content below.
+
+- **Only the screen.** A request and `resume` keep their lines (`Skills: a, b`), which are part of their output. `readPackages` takes how to say it, so both read the packages the same way.
+- The notes are shown by their path. Pi reads several files, and here it is still the first one there is.
+- **No `[Prompts]`.** xsidian-shell has no prompt templates, so there is nothing to list.
+- The titles without content are left out, except `[Context]`: a project without notes is worth knowing. That the code of the extensions runs with all the permissions of the person is still said.
+- The warnings come after the three parts, not between them.
+
 ## Resume a document in gentle-shell
 
 `gentle-shell` runs apart from Pi, in `~/.gentle-shell`, and uses the AWS credentials of the terminal.
