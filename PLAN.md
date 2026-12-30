@@ -1142,6 +1142,16 @@ David asked how gentle-shell treats the context and to have the same. Compared: 
 - Tried with Bedrock (Ergo, about 0.08 USD in two runs, `contextWindow` 30000 and 20000): with the smaller one it summarized twice in three messages, each with its card, and the agent still knew what the first file was for.
 - Left out: its notice to delegate from 150,000 tokens, as it is not measured here. The agent of the screen can delegate since the next section.
 
+### Choosing it on the screen (2026-12-30)
+
+David found it tedious to write a JSON file only for `compactAt`. `/autocompact 150k` sets it from the screen, as `/model` does the model.
+
+- **A command of its own,** as in `/compact auto` the word is already the focus of the summary.
+- **Saved for every project** in `settings.json`, in the order of the model: chosen in this session, the project file, saved, the end of the window. `changeSettings` changes one choice, as `/model` rewrote the file whole and would have lost this one.
+- **`off` is not without summaries:** a conversation that fills its window fails. It goes back to near the end, also over the project file in that session.
+- **The conversation goes on:** another session is opened with the same messages, model and tools, as the window of a session is fixed. Not through `use`, which would open the model again and take out its reasoning.
+- Tried on the real screen through a pseudo-terminal, without a model: choosing, a size refused, opening again, a project file and `off`. Not tried with a real model.
+
 ### The agent of the screen delegates (2026-12-30)
 
 David asked why the agent could not delegate to other agents, and for it to do so as Gentle Shell does. Until now only the program chose when another agent worked, so what the agent of the screen read to understand stayed in its conversation and was sent again with every later message.

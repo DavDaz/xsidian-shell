@@ -112,6 +112,8 @@ export async function closeModel(model: Model, ms = CLOSE_MS): Promise<void> {
 export interface StrandsConversation extends Conversation {
   /** Tests pass their own model. */
   use(options: ModelOptions, model?: Model): Promise<void>
+  /** Where it is summarized from now on. Without `tokens`, near the end of the window. */
+  summarizeAt(tokens: number | undefined): void
   /** Ends its model. */
   close(): Promise<void>
 }
@@ -190,6 +192,11 @@ export function createStrandsConversation(
       chosen = options
       owned = !given && options.create !== undefined
       session = open(history)
+    },
+    // The window of a session is fixed, so another one goes on with the same model and tools.
+    summarizeAt: (tokens) => {
+      chosen = { ...chosen, compactAt: tokens }
+      session = open({ messages: session.history(), used: session.context().used })
     },
     close: async () => {
       release()

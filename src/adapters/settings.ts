@@ -3,9 +3,10 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { XsidianError } from '../core/errors.ts'
+import { CompactAt } from './config.ts'
 import { DATA_FOLDER, folder } from './task-store.ts'
 
-const Settings = z.strictObject({ model: z.string().min(1).optional() })
+const Settings = z.strictObject({ model: z.string().min(1).optional(), compactAt: CompactAt.optional() })
 
 export type Settings = z.infer<typeof Settings>
 
@@ -36,4 +37,9 @@ export async function loadSettings(home: string): Promise<Settings> {
 export async function saveSettings(home: string, settings: Settings): Promise<void> {
   await folder(join(home, DATA_FOLDER))
   await writeFile(file(home), `${JSON.stringify(Settings.parse(settings), null, 2)}\n`)
+}
+
+/** Changes only what is named: undefined forgets it. */
+export async function changeSettings(home: string, changes: { [Key in keyof Settings]: Settings[Key] | undefined }): Promise<void> {
+  await saveSettings(home, { ...(await loadSettings(home)), ...changes })
 }

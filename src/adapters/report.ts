@@ -11,6 +11,7 @@ import type { Check } from '../core/phases/checks.ts'
 import type { Outcome } from '../core/phases/work.ts'
 import { recommended, type Question, type Triage } from '../core/schemas.ts'
 import type { Task } from '../core/task-document.ts'
+import { CONFIG_FILE, type CompactChoice } from './config.ts'
 import type { Job } from './jobs.ts'
 import type { Installation, InstalledPackage } from './packages.ts'
 import { catalog, offered, type Skill } from './skills.ts'
@@ -310,6 +311,13 @@ export const thousands = (tokens: number) => `${Math.floor(tokens / 1000).toLoca
 
 export function formatContext({ used, window }: ContextUse): string {
   return `Context: ${thousands(used)} of ${thousands(window)} (${Math.round((used / window) * 100)}%)`
+}
+
+/** Where the conversation is summarized. What was chosen does not count when the window ends before. */
+export function formatCompactAt({ summaryAt }: ContextUse, { at, from }: CompactChoice): string {
+  const end = 'near the end of the window'
+  const why = !at ? end : at > summaryAt ? `${end}: the ${thousands(at)} chosen do not fit in this model` : from === 'project' ? `as ${CONFIG_FILE} says` : 'chosen with /autocompact'
+  return `Summarizes at ${thousands(summaryAt)} tokens, ${why}.`
 }
 
 /** Where the commit of a small change went, or why there is none. */

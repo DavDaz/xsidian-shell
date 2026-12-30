@@ -3,7 +3,7 @@ import { homedir } from 'node:os'
 import { parseArgs } from 'node:util'
 import { parseCommand, type Command } from './adapters/arguments.ts'
 import { holdsKey, KEY_NOT_TAKEN } from './adapters/bedrock-auth.ts'
-import { CONFIG_FILE, defaultConfig, loadConfig, namesProvider, PHASES, resolveModel, type Config, type ModelFlags, type Phase } from './adapters/config.ts'
+import { compactAtOf, CONFIG_FILE, defaultConfig, loadConfig, namesProvider, PHASES, readCompactAt, resolveModel, type Config, type ModelFlags, type Phase } from './adapters/config.ts'
 import { loadKey, type SavedKey } from './adapters/credentials.ts'
 import { GitHistory } from './adapters/git-history.ts'
 import { GitProject } from './adapters/git-project.ts'
@@ -15,7 +15,7 @@ import { checkKey, chooseModel, listModels } from './adapters/models.ts'
 import { createOpenFiles } from './adapters/open-files.ts'
 import { installDependencies, installPackage, listPackages, removePackage, type Code } from './adapters/packages.ts'
 import { createMeter, createSpending, estimateCost } from './adapters/pricing.ts'
-import { clean, cleanLines, formatBaseline, formatChange, formatCodeWarning, formatCommit, formatContext, formatError, formatExtensions, formatFinal, formatGoingOn, formatHeader, formatInstalled, formatJobEnded, formatNotes, formatLarge, formatOffered, formatPackages, formatReply, formatReport, formatStep, formatTask, formatTokens, outputTail, visible } from './adapters/report.ts'
+import { clean, cleanLines, formatBaseline, formatChange, formatCodeWarning, formatCommit, formatCompactAt, formatContext, formatError, formatExtensions, formatFinal, formatGoingOn, formatHeader, formatInstalled, formatJobEnded, formatNotes, formatLarge, formatOffered, formatPackages, formatReply, formatReport, formatStep, formatTask, formatTokens, outputTail, visible } from './adapters/report.ts'
 import { openProbe } from './adapters/probe.ts'
 import { createStrandsConversation, createStrandsRunner, logWarningsTo } from './adapters/strands/agent.ts'
 import type { Writer } from './adapters/strands/tools.ts'
@@ -23,7 +23,7 @@ import type { Delegating } from './adapters/strands/coding-tools/delegate.ts'
 import { createCodingTools } from './adapters/strands/coding-tools/index.ts'
 import { createTodoList } from './adapters/strands/coding-tools/todo.ts'
 import { createShell } from './adapters/shell.ts'
-import { loadSettings, saveSettings } from './adapters/settings.ts'
+import { changeSettings, loadSettings } from './adapters/settings.ts'
 import { offered, type Skill } from './adapters/skills.ts'
 import { TaskDocuments } from './adapters/task-documents.ts'
 import { saveFindings } from './adapters/task-store.ts'
@@ -111,6 +111,9 @@ screen already open does not see what is added.
 account offers and those of your packages, named <provider>/<model>, and saves it in
 ~/.xsidian-shell/settings.json for every project, commands included. --model and the
 configuration of a project come before it.
+/autocompact 150k on the screen summarizes the conversation from that size, and saves
+it there too. off goes back to near the end of the window of the model. From the next
+time you open it, compactAt in the configuration of a project comes before both.
 With skills installed, a command that would download a program and run it asks
 first.
 It sends data to your AWS account and spends its tokens. The model of a package
@@ -461,11 +464,26 @@ async function changeModel(query: string | undefined, { conversation, packages: 
   const chosen = picked === 'default' ? undefined : picked
   await conversation.use(modelOptions(loaded, resolveModel(config, { ...flags, picked: chosen, saved: chosen }, 'chat')))
   Object.assign(flags, { picked: chosen, saved: chosen })
-  await saveSettings(homedir(), chosen ? { model: chosen } : {})
+  await changeSettings(homedir(), { model: chosen })
 
   if (!chosen) return print(`\nModel: ${clean(current().model)}, as without /model.`)
   print(`\nModel: ${clean(chosen)}. Every agent uses it.`)
   if (PHASES.some((phase) => config.models[phase])) print('The configuration of this project names models: they are used again the next time you open it.')
+}
+
+/** `/autocompact`: where the conversation is summarized, from now on and for next time. */
+async function changeCompactAt(text: string | undefined, { conversation }: Open, config: Config, flags: ModelFlags, print: Front['print']) {
+  const say = () => print(`\n${formatCompactAt(conversation.context(), compactAtOf(config, flags))}`)
+  if (text === undefined) return say()
+
+  const picked = readCompactAt(text)
+  const saved = picked === 'off' ? undefined : picked
+  // Saved first: when that fails nothing has changed.
+  await changeSettings(homedir(), { compactAt: saved })
+  Object.assign(flags, { pickedCompactAt: picked, savedCompactAt: saved })
+  conversation.summarizeAt(saved)
+  say()
+  if (config.compactAt) print(`${CONFIG_FILE} says ${config.compactAt}: it is used again the next time you open this project.`)
 }
 
 /** The agents made from now on follow `flags`, and the conversation moves to it at once, keeping what was said. */
@@ -627,6 +645,7 @@ async function screen(flags: ModelFlags, warnings: string[]) {
         const cost = estimateCost(spent, model)
         print(`\nSummarized.\nTokens:   ${formatTokens(spent, cost)}\n${formatContext(conversation.context())}`)
       },
+      autocompact: (at) => changeCompactAt(at, open, config, flags, print),
       reset: () => {
         chat.reset()
         front.forgetAgents()
@@ -679,9 +698,10 @@ async function main() {
   if (values.version) return console.log(pkg.version)
   // Without a terminal there is no screen to open.
   if (values.help || (command.name === 'screen' && !isInteractive())) return console.log(HELP)
-  // With what was chosen with /model, and the key of /login, which only the commands that call a model need.
+  // With what was chosen with /model and /autocompact, and the key of /login, which only the commands that call a model need.
   const flags = async (print: Front['print']): Promise<ModelFlags> => {
-    return { ...values, saved: (await loadSettings(homedir())).model, login: await savedKey(print) }
+    const { model, compactAt } = await loadSettings(homedir())
+    return { ...values, saved: model, savedCompactAt: compactAt, login: await savedKey(print) }
   }
   if (command.name === 'screen') {
     const warnings: string[] = []

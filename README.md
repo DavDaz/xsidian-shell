@@ -93,7 +93,7 @@ Nothing needs to be done to go on with your AWS credentials. To use an API key o
 
 `/login` and `doctor` say which one is used and why. The region is the same whichever it is. The [models of packages](#code-that-adds-models) have their own credentials. A saved file that is broken, or that others can read, is said and left unused.
 
-**What is kept in `~/.xsidian-shell`:** `credentials.json` (the key), `settings.json` (what was chosen with [`/model`](#choosing-the-model)) and `packages/` (what you [`add`](#packages-beta)).
+**What is kept in `~/.xsidian-shell`:** `credentials.json` (the key), `settings.json` (what was chosen with [`/model`](#choosing-the-model) and `/autocompact`) and `packages/` (what you [`add`](#packages-beta)).
 
 ## The screen
 
@@ -104,6 +104,7 @@ Nothing needs to be done to go on with your AWS credentials. To use an API key o
 | `/help` | Shows the commands and keys |
 | `/new` | Forgets the conversation. The files it changed stay, and `/commit` still knows them. [Background commands](#background-commands) go on; [explorers in the background](#delegating) are stopped |
 | `/compact [focus]` | Summarizes the older messages now, so each later call sends less |
+| `/autocompact [size]` | Summarizes them by itself from that many tokens, such as `/autocompact 150k`, from 20k. It keeps what was said and is saved for every project. `off` goes back to near the end of the window, and with nothing after it, it says where it is now |
 | `/model [text]` | [Chooses the model](#choosing-the-model), from a list to search |
 | `/agents` | Shows the explorers, planners, workers and reviewers of this session, and [what each one did](#the-agents) |
 | `/jobs` | Shows the commands left running in the background, and [stops them](#background-commands) |
@@ -186,7 +187,7 @@ After a plan, or `/resume`, the agent is told what was done and reads the files 
 - Ctrl-C cancels a question, clears the message, or leaves when there is none. While xsidian-shell works it closes xsidian-shell and stops the command that runs, and those in the background.
 - What you type while it works is discarded, except Ctrl+O, Alt+A and Alt+J, so it cannot answer a question you have not seen.
 - Ctrl+O shows or hides what the agents did, also while one works or over a question, and keeps what you are writing.
-- After each answer you see its tokens and how much of the model's window the conversation takes. Near the end of the window the older messages are summarized by themselves: a card says so, `Compacted · 184k → 22k tokens`, and Ctrl+O shows the summary, which is what the agent remembers from then on. `/compact` does it before. Nothing is saved when you leave.
+- After each answer you see its tokens and how much of the model's window the conversation takes. Near the end of the window the older messages are summarized by themselves: a card says so, `Compacted · 184k → 22k tokens`, and Ctrl+O shows the summary, which is what the agent remembers from then on. `/compact` does it at once, and `/autocompact 150k` makes it happen from that size. Nothing is saved when you leave.
 - Without a terminal, `xsidian-shell` shows the help.
 
 ### Choosing the model
@@ -406,10 +407,10 @@ xsidian-shell does not run the extensions of Pi (`pi.extensions`), which are wri
 | `format` | A command that takes file names, run on the changed files before the checks | None: nothing is formatted |
 | `exclude` | Folders or files xsidian-shell never reads. A name matches at any depth; a value with `/` is a path from the root. It replaces the default list | `.agents`, `.claude`, `.engram`, `.codegraph` |
 | `contextWindow` | Tokens an agent keeps in mind. Near that size its older messages are summarized. Each call sends all of it again, so a smaller one costs less | The window of the model, about a million for Ergo |
-| `compactAt` | Tokens at which the conversation of the screen is summarized, from 20,000. Its window, and so the room for an answer, stays as it is, and the other agents are not touched. Each later call costs less, and detail of the older messages is lost sooner | Near the end of the window |
+| `compactAt` | Tokens at which the conversation of the screen is summarized, from 20,000. Its window, and so the room for an answer, stays as it is, and the other agents are not touched. Each later call costs less, and detail of the older messages is lost sooner | What was chosen with `/autocompact`, or near the end of the window |
 | `limits` | Maximum model turns per agent | `triageTurns` 4, `exploreTurns` 15, `planTurns` 8, `workTurns` 40, `verifyTurns` 12 (a review that only reads), `probeTurns` 20 (a review that runs things in its copy), `chatTurns` 100 (each message of the screen) |
 
-A terminal option wins over this file, which wins over what was chosen with `/model`, which wins over the default. In the session where you choose, `/model` wins over all. For credentials the order is [another](#signing-in-with-an-api-key): the key of `/login` wins over `aws.profile`, and `--profile` wins over the key. Never put credentials here.
+A terminal option wins over this file, which wins over what was chosen with `/model`, which wins over the default. In the session where you choose, `/model` wins over all, and so does `/autocompact` over `compactAt`. For credentials the order is [another](#signing-in-with-an-api-key): the key of `/login` wins over `aws.profile`, and `--profile` wins over the key. Never put credentials here.
 
 ## Security and privacy
 

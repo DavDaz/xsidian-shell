@@ -14,6 +14,9 @@ const text = z.string().min(1)
 const model = text.optional()
 const turns = (fallback: number) => z.number().int().positive().default(fallback)
 
+/** Under this a conversation would be summarized all the time. */
+export const CompactAt = z.number().int().min(20_000)
+
 /** The steps that have a model of their own. */
 export const PHASES = ['triage', 'explore', 'plan', 'work', 'verify', 'chat'] as const
 export type Phase = (typeof PHASES)[number]
@@ -30,7 +33,7 @@ const Config = z.strictObject({
   /** A smaller window than the models have, in tokens. */
   contextWindow: z.number().int().positive().optional(),
   /** The tokens at which the conversation of the screen is summarized, when it is before the end of the window. */
-  compactAt: z.number().int().min(20_000).optional(),
+  compactAt: CompactAt.optional(),
   limits: z
     .strictObject({
       triageTurns: turns(4),
@@ -95,6 +98,10 @@ export interface ModelFlags {
   picked?: string
   /** Chosen with /model before, and saved. */
   saved?: string
+  /** Chosen with /autocompact in this run of the screen. */
+  pickedCompactAt?: number | 'off'
+  /** Chosen with /autocompact before, and saved. */
+  savedCompactAt?: number
   /** The key of Bedrock saved with /login, and when. */
   login?: SavedKey
 }
@@ -102,17 +109,41 @@ export interface ModelFlags {
 /** `provider/id`: a model of a package. A Bedrock id has no slash, unless it is an ARN. */
 export const namesProvider = (model: string) => model.includes('/') && !model.startsWith('arn:')
 
+/** What was written after `/autocompact`: a size such as 150k, or `off`. */
+export function readCompactAt(text: string): number | 'off' {
+  if (text.toLowerCase() === 'off') return 'off'
+  const [, digits, unit = ''] = /^(\d+)([km]?)$/i.exec(text) ?? []
+  const size = CompactAt.safeParse(Number(digits) * { '': 1, k: 1_000, m: 1_000_000 }[unit.toLowerCase() as '' | 'k' | 'm'])
+  if (!size.success) throw new XsidianError('Nothing was changed. Write a number of tokens from 20k, such as /autocompact 150k, or /autocompact off.')
+  return size.data
+}
+
+/** Where the conversation is summarized. Without `at`, near the end of the window. */
+export interface CompactChoice {
+  at?: number
+  from: 'chosen' | 'project' | 'default'
+}
+
+/** In the same order as the model. */
+export function compactAtOf(config: Config, { pickedCompactAt: picked, savedCompactAt: saved }: ModelFlags): CompactChoice {
+  if (picked === 'off') return { from: 'default' }
+  if (picked) return { at: picked, from: 'chosen' }
+  if (config.compactAt) return { at: config.compactAt, from: 'project' }
+  return saved ? { at: saved, from: 'chosen' } : { from: 'default' }
+}
+
 /**
  * What was just chosen wins over a terminal flag, which wins over the config file, then what was saved, then the default.
  * A saved key is used over the profile of the configuration, as it was given later and on purpose, and not over --profile.
  */
 export function resolveModel(config: Config, flags: ModelFlags, phase: Phase = 'triage') {
+  const compactAt = phase === 'chat' ? compactAtOf(config, flags).at : undefined
   return {
     model: flags.picked ?? flags.model ?? config.models[phase] ?? flags.saved ?? DEFAULT_MODEL,
     region: flags.region ?? config.aws.region,
     profile: flags.profile ?? config.aws.profile,
     ...(flags.login && !flags.profile ? { apiKey: flags.login.key } : {}),
     ...(config.contextWindow ? { contextWindow: config.contextWindow } : {}),
-    ...(config.compactAt && phase === 'chat' ? { compactAt: config.compactAt } : {}),
+    ...(compactAt ? { compactAt } : {}),
   }
 }

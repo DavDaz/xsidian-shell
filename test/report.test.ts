@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { colorsOnly, formatBaseline, formatCall, formatChange, formatCodeWarning, formatCommit, formatContext, formatError, formatExtensions, formatFinal, formatHeader, formatInstalled, formatJobEnded, formatNotes, formatLarge, formatOffered, formatPackages, formatReply, formatReport, formatSpent, formatStep, formatTask, formatTokens } from '../src/adapters/report.ts'
+import { colorsOnly, formatBaseline, formatCall, formatChange, formatCodeWarning, formatCommit, formatCompactAt, formatContext, formatError, formatExtensions, formatFinal, formatHeader, formatInstalled, formatJobEnded, formatNotes, formatLarge, formatOffered, formatPackages, formatReply, formatReport, formatSpent, formatStep, formatTask, formatTokens } from '../src/adapters/report.ts'
 import type { Skill } from '../src/adapters/skills.ts'
 import { AgentError, XsidianError } from '../src/core/errors.ts'
 import type { FlowResult } from '../src/core/flow.ts'
@@ -756,4 +756,14 @@ test('a call of delegate in the background says so', () => {
   const call = { name: 'delegate', input: { background: true, tasks: [{ agent: 'explorer', label: 'map the store', task: 'LONG' }] } }
 
   expect(formatCall(call)).toBe('  · delegate explorer: map the store (in the background)')
+})
+
+test('says where the conversation is summarized, and who chose it', () => {
+  const use = { used: 0, window: 1_000_000, summaryAt: 150_000 }
+
+  expect(formatCompactAt(use, { at: 150_000, from: 'chosen' })).toBe('Summarizes at 150k tokens, chosen with /autocompact.')
+  expect(formatCompactAt(use, { at: 150_000, from: 'project' })).toBe('Summarizes at 150k tokens, as xsidian-shell.config.json says.')
+  expect(formatCompactAt({ ...use, summaryAt: 983_616 }, { from: 'default' })).toBe('Summarizes at 983k tokens, near the end of the window.')
+  // More than fits in this model.
+  expect(formatCompactAt({ ...use, summaryAt: 33_616 }, { at: 150_000, from: 'chosen' })).toBe('Summarizes at 33k tokens, near the end of the window: the 150k chosen do not fit in this model.')
 })

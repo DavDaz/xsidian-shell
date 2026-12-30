@@ -13,6 +13,8 @@ export interface Actions {
   commit(): Promise<unknown>
   /** Summarizes the older messages, minding `focus`. */
   compact(focus: string | undefined): Promise<unknown>
+  /** Chooses where they are summarized by themselves, or says it when nothing was written after the command. */
+  autocompact(at: string | undefined): Promise<unknown>
   /** Forgets the conversation. */
   reset(): void
   /** Chooses the model, with what was written after the command. */
@@ -39,6 +41,7 @@ const COMMANDS: Record<(typeof SCREEN_COMMANDS)[number], { argument?: string; de
   login: { argument: '[bedrock]', description: 'saves an API key of Amazon Bedrock, pasted where it is not shown' },
   logout: { description: 'removes the saved key' },
   agents: { description: 'shows the other agents, and what each one did' },
+  autocompact: { argument: '[size]', description: 'summarizes the older messages by itself from that size, such as 150k; off goes back' },
   jobs: { description: 'shows the commands left running in the background, and stops them' },
   commit: { description: 'commits what xsidian-shell changed' },
   doctor: { description: 'checks Git, the configuration and the visible files; calls no model' },
@@ -47,7 +50,7 @@ const COMMANDS: Record<(typeof SCREEN_COMMANDS)[number], { argument?: string; de
 }
 
 const LISTED = Object.entries(COMMANDS)
-  .map(([name, { argument, description }]) => `${`/${name} ${argument ?? ''}`.padEnd(18)}${description}`)
+  .map(([name, { argument, description }]) => `${`/${name} ${argument ?? ''}`.padEnd(20)}${description}`)
   .join('\n')
 
 /** What can be completed: the commands of the screen. */
@@ -84,6 +87,7 @@ async function answer(input: Input, print: Screen['print'], actions: Actions): P
   else if (input.name === 'short') await oneWord(input.input, print, actions)
   else if (input.name === 'commit') await actions.commit()
   else if (input.name === 'compact') await actions.compact(input.focus)
+  else if (input.name === 'autocompact') await actions.autocompact(input.at)
   else if (input.name === 'model') await actions.model(input.query)
   else if ((input.name === 'login' || input.name === 'logout') && input.extra) {
     print(`/${input.name} takes no key, so nothing was done: write /${input.name} alone. /login asks for a key in a field that hides it.`)

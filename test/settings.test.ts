@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { join } from 'node:path'
-import { loadSettings, saveSettings } from '../src/adapters/settings.ts'
+import { changeSettings, loadSettings, saveSettings } from '../src/adapters/settings.ts'
 import { tempDirectory, write } from './temp-repo.ts'
 
 test('has nothing chosen at first', async () => {
@@ -18,7 +18,20 @@ test('keeps the model chosen, until it is forgotten', async () => {
   expect(await loadSettings(home)).toEqual({})
 })
 
-test.each(['{', '{"modle":"x"}', '{"model":""}'])('says which file is wrong: %s', async (content) => {
+test('changes one choice and leaves the others', async () => {
+  const home = tempDirectory()
+
+  await changeSettings(home, { model: 'demo/one' })
+  await changeSettings(home, { compactAt: 150_000 })
+  expect(await loadSettings(home)).toEqual({ model: 'demo/one', compactAt: 150_000 })
+
+  await changeSettings(home, { model: undefined })
+  expect(await loadSettings(home)).toEqual({ compactAt: 150_000 })
+  await changeSettings(home, { compactAt: undefined })
+  expect(await loadSettings(home)).toEqual({})
+})
+
+test.each(['{', '{"modle":"x"}', '{"model":""}', '{"compactAt":19999}'])('says which file is wrong: %s', async (content) => {
   const home = tempDirectory()
   write(home, '.xsidian-shell/settings.json', content)
 

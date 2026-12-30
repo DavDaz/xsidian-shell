@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { CONFIG_FILE, DEFAULT_MODEL, loadConfig, namesProvider, PHASES, resolveModel } from '../src/adapters/config.ts'
+import { compactAtOf, CONFIG_FILE, DEFAULT_MODEL, loadConfig, namesProvider, PHASES, readCompactAt, resolveModel } from '../src/adapters/config.ts'
 import { tempDirectory, write } from './temp-repo.ts'
 
 function directoryWith(config: string): string {
@@ -114,4 +114,33 @@ test('tells the model of a package from one of Bedrock', () => {
   expect(namesProvider('claude-bridge/claude-opus-5-6')).toBe(true)
   expect(namesProvider(DEFAULT_MODEL)).toBe(false)
   expect(namesProvider('arn:aws:bedrock:us-east-1:123456789012:inference-profile/us.amazon.nova-pro-v1:0')).toBe(false)
+})
+
+test('what /autocompact chose wins in its session, and afterwards the project does', async () => {
+  const project = (await loadConfig(directoryWith('{"compactAt":200000}'))).config
+  const none = (await loadConfig(tempDirectory())).config
+
+  expect(compactAtOf(none, {})).toEqual({ from: 'default' })
+  expect(compactAtOf(none, { savedCompactAt: 150_000 })).toEqual({ at: 150_000, from: 'chosen' })
+  expect(compactAtOf(project, { savedCompactAt: 150_000 })).toEqual({ at: 200_000, from: 'project' })
+  expect(compactAtOf(project, { pickedCompactAt: 150_000 })).toEqual({ at: 150_000, from: 'chosen' })
+  expect(compactAtOf(project, { pickedCompactAt: 'off' })).toEqual({ from: 'default' })
+
+  expect(resolveModel(none, { savedCompactAt: 150_000 }, 'chat').compactAt).toBe(150_000)
+  expect(resolveModel(none, { savedCompactAt: 150_000 }, 'work')).not.toHaveProperty('compactAt')
+})
+
+test.each([
+  ['150k', 150_000],
+  ['150K', 150_000],
+  ['1m', 1_000_000],
+  ['20000', 20_000],
+  ['off', 'off'],
+  ['OFF', 'off'],
+])('/autocompact takes %p', (text, at) => {
+  expect(readCompactAt(text)).toBe(at as never)
+})
+
+test.each(['19999', '19k', '0', '-150k', '150.000', '1.5m', 'on', '150k now', '9'.repeat(30)])('/autocompact does not take %p', (text) => {
+  expect(() => readCompactAt(text)).toThrow('/autocompact 150k')
 })

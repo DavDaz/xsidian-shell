@@ -32,6 +32,8 @@ test.each([
   ['/agents', { name: 'agents' }],
   ['/compact', { name: 'compact' }],
   ['/compact  the names of the tests ', { name: 'compact', focus: 'the names of the tests' }],
+  ['/autocompact', { name: 'autocompact' }],
+  ['/autocompact  150k ', { name: 'autocompact', at: '150k' }],
   ['/model', { name: 'model' }],
   ['/model  claude sonnet ', { name: 'model', query: 'claude sonnet' }],
   ['add a budgets screen', { name: 'request', request: 'add a budgets screen' }],

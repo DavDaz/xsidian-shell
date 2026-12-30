@@ -188,6 +188,29 @@ test('the older messages can be summarized earlier than the window asks, which s
   expect(conversation.context().summaryAt).toBe(983_616)
 })
 
+test('where it is summarized can change, and nothing said is forgotten', async () => {
+  const model = answering(1_000_000, () => ({ ...report, inputTokens: 25_000 }))
+  const conversation = createStrandsConversation({ model: 'unused' }, () => [], model)
+  const say = (prompt: string) => conversation.run({ instructions: 'You converse.', prompt, schema, maxTurns: 10 })
+  for (let number = 1; number <= 4; number++) await say(long(`message ${number}.`, 3_000))
+  const { used } = conversation.context()
+
+  conversation.summarizeAt(500_000)
+  expect(conversation.context()).toEqual({ used, window: 1_000_000, summaryAt: 500_000 })
+  await say('message 5.')
+  expect(history(model.sent.at(-1)!)).toContain('message 1.')
+
+  conversation.summarizeAt(20_000)
+  await say('message 6.')
+  expect(history(model.sent.at(-1)!)).toContain('SUMMARY OF THE EARLIER WORK')
+
+  // It outlives /new, and can be left as it was.
+  conversation.reset()
+  expect(conversation.context().summaryAt).toBe(20_000)
+  conversation.summarizeAt(undefined)
+  expect(conversation.context().summaryAt).toBe(983_616)
+})
+
 test('the older messages can be summarized on demand', async () => {
   const { conversation, say, model } = await filled(1_000_000, false, 8_000)
   const before = conversation.context().used
