@@ -19,12 +19,24 @@ export interface ProviderModel {
   maxTokens: number
 }
 
+/** How the person logs in to what the models of a package use. The host only shows it: it takes and keeps no secret. */
+export interface ProviderLogin {
+  /** As it is listed in /login, such as `Anthropic (Claude Code)`. */
+  name: string
+  /** What to do to log in, in a sentence. */
+  how: string
+  /** `detail`: with what, such as the kind of account, in a few words. It may be empty. */
+  status(): Promise<{ loggedIn: boolean; detail: string }>
+}
+
 export interface Provider {
   /** Lowercase letters, digits and dashes. Its models are named `<id>/<model id>`. */
   id: string
   models: ProviderModel[]
   /** A new model for one run of a step. If it has a `close()`, sync or async, it is called when it is done with. */
   create(modelId: string): Model
+  /** Optional. With it, /login lists it. */
+  login?: ProviderLogin
 }
 
 export interface Api {
@@ -50,13 +62,15 @@ const MAX_REASON = 300
 
 const size = z.number().int().positive()
 
+const line = z.string().transform(clean).pipe(z.string().min(1))
+
 const Registration = z.object({
   id: z.string().regex(/^[a-z0-9-]+$/, 'only lowercase letters, digits and dashes'),
   models: z
     .array(
       z.object({
         id: z.string().regex(/^[^\s\p{C}]+$/u, 'empty, or with spaces or hidden characters'),
-        name: z.string().transform(clean).pipe(z.string().min(1)),
+        name: line,
         contextWindow: size,
         maxTokens: size,
       }),
@@ -64,15 +78,21 @@ const Registration = z.object({
     .min(1)
     .refine((models) => new Set(models.map((model) => model.id)).size === models.length, 'a model is there twice'),
   create: z.custom<Provider['create']>((value) => typeof value === 'function', 'not a function'),
+  login: z.object({ name: line, how: line, status: z.custom<ProviderLogin['status']>((value) => typeof value === 'function', 'not a function') }).optional(),
 })
 
 function checked(given: Provider, registered: Set<string>): Provider {
   const result = Registration.safeParse(given)
   if (!result.success) throw new XsidianError(`Invalid provider: ${z.prettifyError(result.error)}`)
-  const { id, models } = result.data
+  const { id, models, login } = result.data
   if (registered.has(id)) throw new XsidianError(`the provider ${id} is already registered`)
   // Called on what was given, which may be an object that needs `this`.
-  return { id, models, create: (modelId) => given.create(modelId) }
+  return {
+    id,
+    models,
+    create: (modelId) => given.create(modelId),
+    ...(login ? { login: { name: login.name, how: login.how, status: () => given.login!.status() } } : {}),
+  }
 }
 
 async function limited<T>(work: Promise<T>, ms: number): Promise<T> {

@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { defaultConfig, resolveModel, type Config, type ModelFlags } from '../src/adapters/config.ts'
 import { loadKey } from '../src/adapters/credentials.ts'
+import type { ProviderLogin } from '../src/adapters/extensions.ts'
 import { credentialInUse, login, logout, tidyKey } from '../src/adapters/login.ts'
 import type { KeyCheck } from '../src/adapters/models.ts'
 import type { Front } from '../src/adapters/terminal.ts'
@@ -216,4 +217,54 @@ test.each<[string, ModelFlags, Config, string | undefined, string | undefined]>(
     const resolved = resolveModel(config, flags, phase)
     expect([resolved.apiKey, resolved.profile]).toEqual([apiKey, profile])
   }
+})
+
+/** A package whose login answers each time with the next of `answers`. */
+const packaged = (...answers: (Awaited<ReturnType<ProviderLogin['status']>> | Error)[]) => ({
+  id: 'claude',
+  login: {
+    name: 'Anthropic (Claude Code)',
+    how: 'Run `claude auth login` in another terminal.',
+    status: async () => {
+      const next = answers.length > 1 ? answers.shift()! : answers[0]!
+      if (next instanceof Error) throw next
+      return next
+    },
+  },
+})
+
+test('/login lists the login of an installed package, by its name', async () => {
+  const { front: screen, asked } = front({ select: CANCEL })
+
+  await login(undefined, screen, { ...dependencies(), packages: [packaged({ loggedIn: true, detail: '' })] })
+
+  expect(asked[0]?.options).toContainEqual({ value: 'package/claude', label: 'Anthropic (Claude Code)', hint: 'from a package' })
+})
+
+test('one that is logged in says so and where its models are, and asks for no key', async () => {
+  const { front: screen, asked, said } = front({ select: 'package/claude' })
+
+  expect(await login(undefined, screen, { ...dependencies(), packages: [packaged({ loggedIn: true, detail: 'a Max subscription\u001b[2J' })] })).toBe(false)
+
+  expect(said()).toContain('Anthropic (Claude Code): logged in, a Max subscription[2J.\nIts models are in /model claude.')
+  expect(asked.map((one) => one.kind)).toEqual(['select'])
+})
+
+test('one that is not says how, and is looked at again when the person asks', async () => {
+  const { front: screen, asked, said } = front({ select: 'package/claude', confirm: true })
+
+  await login(undefined, screen, { ...dependencies(), packages: [packaged({ loggedIn: false, detail: '' }, { loggedIn: true, detail: '' })] })
+
+  expect(said()).toContain('Anthropic (Claude Code): not logged in.\nRun `claude auth login` in another terminal.')
+  expect(asked.at(-1)).toMatchObject({ kind: 'confirm', message: 'Done? Look again?' })
+  expect(said()).toContain('Anthropic (Claude Code): logged in.')
+})
+
+test('a package that cannot say it is told with its reason, and ends there', async () => {
+  const { front: screen, asked, said } = front({ select: 'package/claude', confirm: false })
+
+  await login(undefined, screen, { ...dependencies(), packages: [packaged(new Error('Claude Code was not found'))] })
+
+  expect(said()).toContain('Anthropic (Claude Code): its state could not be read: Claude Code was not found')
+  expect(asked.at(-1)?.kind).toBe('confirm')
 })

@@ -1189,6 +1189,16 @@ David asked for `/login` for Amazon Bedrock, with an API key, as gentle-shell ha
 - **A run that fails** says when the saved key was refused. An expired `aws login` is told apart by the name and the exact words of the AWS provider, and says that `aws login` or `/login` mend it.
 - **Known limits.** The key is on disk in clear, as Pi and the AWS CLI keep theirs. The policy reads text and is not a sandbox: **a command the agent writes on purpose can get to the file**, with a variable, a script, a link, a `find` or a list piped in a way the rules do not follow, or a program or option they do not know, and so can the code of a package. A key of another shape is only caught after `/login` or `/logout`. `--profile` does not win over `AWS_BEARER_TOKEN_BEDROCK`, as before `/login`: the SDK takes the variable first. A refusal worded otherwise than those above is shown as AWS wrote it, and the check calls it unchecked. The program was tried only with a server of the tests.
 
+### The login of a package (2026-12-30)
+
+David asked for Anthropic in `/login` only with `xsidian-claude-bridge` installed. That package has no key: it uses the Claude Code of the person, and its login.
+
+- **A provider may bring a `login`** (`ProviderLogin` in `extensions.ts`): a name, what to do, and a `status()` that says whether the person is logged in. `/login` lists those of the installed packages, says their state and looks again when asked.
+- **The host takes no secret for a package** and offers it no place to keep one. A package that needs a key uses what its program or its environment variable already does.
+- **Only on the screen.** `xsidian-shell login` loads no code of a package, as `doctor` and `packages` do not, so it lists Amazon Bedrock alone. `/logout` does not touch the login of a package.
+- The bridge asks `claude auth status --json` and gives only the kind of account: the answer also has the address and the organization of the person. To log in it says to run `claude auth login` in another terminal, as that opens a browser and asks things of its own.
+- What a package says is cleaned, waited for 15 s at most, and one that fails is told with its reason.
+
 ## Resume a document in gentle-shell
 
 `gentle-shell` runs apart from Pi, in `~/.gentle-shell`, and uses the AWS credentials of the terminal.

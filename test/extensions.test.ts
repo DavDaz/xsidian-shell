@@ -73,6 +73,8 @@ test.each([
   ['has no create', registers(`{ id: 'x', models: ${models} }`), 'create'],
   ['is nothing', registers('undefined'), 'Invalid'],
   ['has an id twice', registers(`{ id: 'ok', models: ${models}, create: () => {} }`), 'already registered'],
+  ['has a login without how', registers(`{ id: 'x', models: ${models}, create: () => {}, login: { name: 'X', status() {} } }`), 'how'],
+  ['has a login without status', registers(`{ id: 'x', models: ${models}, create: () => {}, login: { name: 'X', how: 'Do it.' } }`), 'status'],
   ['hides what it registered badly', `export default (xsidian) => { ${valid}\n try { xsidian.provider({}) } catch {} }`, 'id'],
 ])('a package that %s is named with the reason, adds nothing, and the rest go on', async (_, source, reason) => {
   const loaded = await load({ bad: { 'index.js': source }, zed: { 'index.js': good } }, 200)
@@ -136,4 +138,15 @@ test('a model of Bedrock is left as it is, and one no package gives is an error'
   for (const model of ['gone/one', 'good/two', 'good']) {
     if (model.includes('/')) expect(() => modelOptions(loaded, { model })).toThrow(`No installed package gives the model ${model}`)
   }
+})
+
+test('a provider may say how it is logged in to, with texts that cannot steer the terminal', async () => {
+  const entry = `export default (xsidian) => {
+  xsidian.provider({ id: 'x', models: ${models}, create: () => {}, login: { name: 'X\u001b[2J', how: 'Run\u001b[2J\\n x login.', answer: { loggedIn: true, detail: 'yes' }, async status() { return this.answer } } })
+}`
+  const { providers } = await load({ demo: { 'index.js': entry } })
+
+  expect(providers[0]!.login).toMatchObject({ name: 'X[2J', how: 'Run[2J x login.' })
+  expect(await providers[0]!.login!.status()).toEqual({ loggedIn: true, detail: 'yes' })
+  expect((await load({ plain: { 'index.js': good } })).providers[0]).not.toHaveProperty('login')
 })

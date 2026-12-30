@@ -635,7 +635,7 @@ async function screen(flags: ModelFlags, warnings: string[]) {
       jobs: () => front.jobs(),
       model: (query) => changeModel(query, open, config, flags, front),
       login: async (to) => {
-        if (await login(to, front, loginWith(flags, config))) await changeCredential(open, config, flags)
+        if (await login(to, front, { ...loginWith(flags, config), packages: packages.loaded.providers })) await changeCredential(open, config, flags)
       },
       logout: async () => {
         if (await logout(front, loginWith(flags, config))) await changeCredential(open, config, flags)

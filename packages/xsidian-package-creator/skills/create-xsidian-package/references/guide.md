@@ -140,6 +140,19 @@ How it works:
 2. It hands over `xsidian.Model`, the class of [Strands](https://github.com/strands-agents/harness-sdk) that it runs, for you to extend, and `xsidian.provider()`, to register your models.
 3. Each model is then named `<provider>/<model>`: here `echo/one`.
 
+**Its login.** When your models need the person to log in somewhere, add `login` to what you register, and `/login` lists it:
+
+```ts
+login: {
+  name: 'Echo Inc',
+  how: 'Run `echo-cli login` in another terminal.',
+  // `detail`: with what, in a few words. It may be empty. Call no model here.
+  status: async () => ({ loggedIn: true, detail: 'with your free account' }),
+},
+```
+
+xsidian-shell shows the state and, when it is not logged in, what `how` says. It asks for no secret on your behalf and gives you no place to keep one: leave that to the program or the environment variable your models already use, and never put a key in `detail` nor in an error.
+
 ```bash
 xsidian-shell add ./xsidian-echo    # warns that it brings code, and asks
 xsidian-shell                       # /model lists Echo

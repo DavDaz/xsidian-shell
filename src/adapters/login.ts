@@ -2,6 +2,7 @@
 // credential is used.
 import { resolveModel, type Config, type ModelFlags } from './config.ts'
 import { KEY_TEXT, removeKey, saveKey } from './credentials.ts'
+import type { Provider, ProviderLogin } from './extensions.ts'
 import type { KeyCheck } from './models.ts'
 import { clean } from './report.ts'
 import type { ModelOptions } from './strands/agent.ts'
@@ -43,13 +44,45 @@ export interface LoginDependencies {
   env?: NodeJS.ProcessEnv
   /** Asks AWS about a key, spending no tokens. */
   check(options: ModelOptions & { apiKey: string }): Promise<KeyCheck>
+  /** Those of the installed packages, whose models have a login of their own. */
+  packages?: Pick<Provider, 'id' | 'login'>[]
 }
 
 type Asked = Pick<Front, 'print' | 'prompts'>
 
+const STATUS_MS = 15_000
+/** Before the name of a provider, which may be called as one of ours. */
+const PACKAGE = 'package/'
+
+async function statusOf(login: ProviderLogin): Promise<{ loggedIn: boolean; said: string }> {
+  let timer: Timer | undefined
+  const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error('it took too long to answer')), STATUS_MS)))
+  try {
+    const { loggedIn, detail } = await Promise.race([login.status(), late])
+    const more = clean(String(detail ?? ''))
+    return { loggedIn: loggedIn === true, said: `${loggedIn === true ? 'logged in' : 'not logged in'}${more ? `, ${more}` : ''}.` }
+  } catch (error) {
+    return { loggedIn: false, said: `its state could not be read: ${clean(error instanceof Error ? error.message : String(error))}` }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/** The login of a package is its own: what it says is shown, and nothing is asked for nor saved. */
+async function packageLogin(id: string, login: ProviderLogin, { print, prompts }: Asked): Promise<void> {
+  for (;;) {
+    const { loggedIn, said } = await statusOf(login)
+    print(`\n${login.name}: ${said}\n${loggedIn ? `Its models are in /model ${id}.` : login.how}`)
+    if (loggedIn) return
+    const again = await prompts.confirm({ message: 'Done? Look again?' })
+    if (prompts.isCancel(again) || again !== true) return
+  }
+}
+
 /** Whether a key was saved. `to`: what to log in to, when it was said. */
 export async function login(to: string | undefined, { print, prompts }: Asked, deps: LoginDependencies): Promise<boolean> {
   const { home, flags, config, today } = deps
+  const packages = (deps.packages ?? []).filter(({ login }) => login)
   const inUse = () => `In use: ${credentialInUse(flags, config, deps.env)}.`
   const nothing = (why = '') => {
     print(`\n${why}Nothing was saved.`)
@@ -60,9 +93,17 @@ export async function login(to: string | undefined, { print, prompts }: Asked, d
   if (to === undefined) {
     const picked = await prompts.select<string>({
       message: 'Log in to what?',
-      options: LOGINS.map(({ id, name }) => ({ value: id, label: name, hint: flags.login ? `saved on ${flags.login.saved}` : 'not saved' })),
+      options: [
+        ...LOGINS.map(({ id, name }) => ({ value: id as string, label: name, hint: flags.login ? `saved on ${flags.login.saved}` : 'not saved' })),
+        ...packages.map(({ id, login }) => ({ value: `${PACKAGE}${id}`, label: login!.name, hint: 'from a package' })),
+      ],
     })
     if (prompts.isCancel(picked)) return nothing()
+    const own = packages.find(({ id }) => picked === `${PACKAGE}${id}`)
+    if (own) {
+      await packageLogin(own.id, own.login!, { print, prompts })
+      return false
+    }
   }
 
   print(`\n${WHERE}`)
