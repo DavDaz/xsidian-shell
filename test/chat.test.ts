@@ -242,6 +242,22 @@ test('what a risky worker left unreviewed is in the next review, until one concl
   expect(reviews).toHaveLength(2)
 })
 
+test.each([
+  ['did not finish', { ...risk, done: false }, []],
+  ['fails its check', risk, ['test ! -f b.ts || grep -q 1 a.ts || grep -q 3 b.ts']],
+])('a risk the agent named is kept when its change %s', async (_, extra, verify) => {
+  const { say, reviews, run, commit } = await setup({ turns: [changing('a.ts', '2\n', extra), changing('b.ts', '3\n')], verify })
+  run.retry = async () => false
+  await say('do it')
+  expect(reviews).toHaveLength(0)
+  expect((await commit()).status).toBe('unavailable')
+
+  expect((await say('and b')).risks).toEqual(risk.risks)
+
+  expect(reviews[0]!.prompt).toContain('+++ b/a.ts')
+  expect((await commit()).status).toBe('committed')
+})
+
 test('a message that only talks has it reviewed too, so it can be committed', async () => {
   const { say, reviews, commit, log } = await setup({ turns: [stopped, talking] })
   await say('do it')

@@ -145,8 +145,8 @@ export function createChat({ conversation, project, workspace, history, tasks, j
   /** The ones of them that had other changes first. */
   const theirs = new Set<string>()
   const byChecks = new Set<string>()
-  /** The risks named by whom the agent delegated to, until something is reviewed for them. */
-  let delegated: Triage['risks'] = []
+  /** The risks named by the agent, and by whom it delegated to, until something is reviewed for them. */
+  let unjudged: Triage['risks'] = []
   /** The files changed since then, which that review has to see, and those of a message that broke. */
   const unreviewed = new Set<string>()
   /** The last message that changed files broke before it could be judged. */
@@ -160,7 +160,7 @@ export function createChat({ conversation, project, workspace, history, tasks, j
     await workspace.checkpoint()
     const changes = await workspace.changes()
     for (const set of [pending, theirs, byChecks, unreviewed]) for (const file of set) if (!changes.includes(file)) set.delete(file)
-    if (unreviewed.size === 0) delegated = []
+    if (unreviewed.size === 0) unjudged = []
     // Undone by hand or committed, there is nothing left to block.
     if (blocked && ![...blocked.files].some((file) => changes.includes(file))) blocked = undefined
     return changes
@@ -238,14 +238,14 @@ export function createChat({ conversation, project, workspace, history, tasks, j
     const worker: AgentRunner = {
       async run(request) {
         const response = await conversation.run(request).catch((error: unknown) => {
-          if (error instanceof AgentError) delegated.push(...(error.risks ?? []))
+          if (error instanceof AgentError) unjudged.push(...(error.risks ?? []))
           throw error
         })
         const said = response.data as ChatTurn
         found = said.large
-        delegated.push(...(response.risks ?? []))
-        if (delegated.length === 0) return response
-        const risks = [...said.risks, ...delegated].filter(({ item }, index, all) => all.findIndex((one) => one.item === item) === index)
+        unjudged.push(...said.risks, ...(response.risks ?? []))
+        if (unjudged.length === 0) return response
+        const risks = unjudged.filter(({ item }, index, all) => all.findIndex((one) => one.item === item) === index)
         return { ...response, data: { ...said, risks } as typeof response.data }
       },
     }
@@ -304,7 +304,7 @@ export function createChat({ conversation, project, workspace, history, tasks, j
         const files = await since(workspace, tree).changes()
         changed(files)
         broken ||= files.length > 0
-        if (named) delegated = named
+        if (named) unjudged = named
         for (const file of files) unreviewed.add(file)
         throw error
       })
@@ -319,8 +319,8 @@ export function createChat({ conversation, project, workspace, history, tasks, j
       }
 
       // One that could not conclude leaves them for the next.
-      if (outcome.review && outcome.review.status !== 'inconclusive') delegated = []
-      if (delegated.length > 0) for (const file of outcome.files) unreviewed.add(file)
+      if (outcome.review && outcome.review.status !== 'inconclusive') unjudged = []
+      if (unjudged.length > 0) for (const file of outcome.files) unreviewed.add(file)
       else unreviewed.clear()
       if (outcome.review?.status === 'rejected') {
         blocked = { files: new Set([...(blocked?.files ?? []), ...outcome.files]), problems: problems(outcome.review) }
