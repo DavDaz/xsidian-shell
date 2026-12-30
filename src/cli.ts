@@ -545,6 +545,8 @@ async function converse({ chat, conversation, jobs, background, packages, answer
     return text === undefined ? chat.report(run, signal) : chat.say(text, run, signal)
   })
   if (!reply) return
+  // A run that fails is told in its reply, and not thrown.
+  if (reply.error || (reply.large && reply.large.status !== 'finished')) front.giveBack()
 
   if (reply.large) print(`\n${formatLarge(reply.large, true)}`)
   else if (reply.left) print('\nLeft as it is. Nothing was changed.')
@@ -659,7 +661,10 @@ async function screen(flags: ModelFlags, warnings: string[]) {
       logout: async () => {
         if (await logout(front, loginWith(flags, config))) await changeCredential(open, config, flags)
       },
-      resume: (feature) => chat.large(() => front.interruptible((signal) => resume(feature, flags, front, signal, open.packages))),
+      resume: async (feature) => {
+        const { status } = await chat.large(() => front.interruptible((signal) => resume(feature, flags, front, signal, open.packages)))
+        if (status !== 'finished') front.giveBack()
+      },
       doctor: () => doctor(front, async () => flags),
     })
   } finally {

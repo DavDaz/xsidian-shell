@@ -1,7 +1,7 @@
-import { afterEach, expect, test } from 'bun:test'
+import { afterEach, expect, spyOn, test } from 'bun:test'
 import { resetCapabilitiesCache, setCapabilities, visibleWidth, type Component } from '@earendil-works/pi-tui'
 import { createApprove, createAsk, createReview } from '../src/adapters/terminal.ts'
-import { createScreen, type Screen } from '../src/adapters/tui/screen.ts'
+import { createScreen, WOKEN, type Screen } from '../src/adapters/tui/screen.ts'
 import { agentWindow, speaking } from '../src/adapters/tui/steps.ts'
 import type { RunWatch } from '../src/core/agent-runner.ts'
 import { FakeTerminal } from './fake-terminal.ts'
@@ -22,10 +22,11 @@ afterEach(async () => {
   opened = []
 })
 
-function open() {
-  const terminal = new FakeTerminal()
+/** `quietMs`: how long without keys before a question that came over what was being written can be answered. */
+function open(quietMs = 100, rows = 30) {
+  const terminal = Object.assign(new FakeTerminal(), { rows })
   let interrupted = 0
-  const screen = createScreen(terminal, { interrupt: () => interrupted++ })
+  const screen = createScreen(terminal, { interrupt: () => interrupted++, quietMs })
   opened.push(screen)
   return { terminal, screen, interrupted: () => interrupted }
 }
@@ -91,7 +92,7 @@ test('Ctrl-C clears the text, and leaves when there is none', async () => {
   expect(await left).toBeUndefined()
 })
 
-test('discards what is typed while it works, so it answers nothing unseen', async () => {
+test('discards what is typed before the first message is read, so it answers nothing unseen', async () => {
   const { terminal, screen, interrupted } = open()
 
   await terminal.type('early')
@@ -336,6 +337,7 @@ test('Esc in a question cancels only the question', async () => {
   const answer = await screen.interruptible(async (given) => {
     signal = given
     const asked = screen.prompts.select(colors)
+    await Bun.sleep(QUIET * 2)
     await terminal.press(ESC)
     return asked
   })
@@ -386,18 +388,178 @@ test('a search that matches nothing picks nothing', async () => {
   expect(screen.prompts.isCancel(await picked)).toBe(true)
 })
 
-test('a question that comes while a message is written goes back to it', async () => {
-  const { terminal, screen } = open()
+const QUIET = 100
+const NOT_YET = 'Stop typing for a moment to answer'
+
+test('a question that comes while a message is written is not answered by the keys of the message', async () => {
+  const { terminal, screen } = open(QUIET)
   const message = screen.read()
   await terminal.type('half')
 
-  const sure = screen.prompts.confirm({ message: 'Sure?' })
+  let answer: unknown = 'open'
+  const sure = screen.prompts.confirm({ message: 'Sure?' }).then((value) => (answer = value))
+  await terminal.press('x', ENTER, ESC, DOWN)
+  expect(answer).toBe('open')
+  expect(terminal.onScreen()).toContain('Sure?')
+  expect(terminal.onScreen()).toContain(NOT_YET)
+
+  await Bun.sleep(QUIET * 2)
+  expect(terminal.onScreen()).not.toContain(NOT_YET)
   await terminal.press(ENTER)
+  // The one it starts on: the arrow pressed too soon moved nothing.
   expect(await sure).toBe(true)
 
   await terminal.type(' written')
   await terminal.press(ENTER)
   expect(await message).toBe('half written')
+})
+
+test('a question stops saying that it waits, also when its timer fires a moment early', async () => {
+  let now = 0
+  const clock = spyOn(performance, 'now').mockImplementation(() => now)
+  try {
+    const { terminal, screen } = open(QUIET)
+    void screen.read()
+    await terminal.type('half')
+    void screen.prompts.confirm({ message: 'Sure?' })
+    await terminal.press()
+    expect(terminal.onScreen()).toContain(NOT_YET)
+
+    // The timer sees a little of the wait left, and the next look sees none.
+    now = QUIET
+    clock.mockImplementationOnce(() => QUIET - 0.5)
+    await Bun.sleep(QUIET * 2)
+
+    expect(terminal.onScreen()).not.toContain(NOT_YET)
+  } finally {
+    clock.mockRestore()
+  }
+})
+
+test('every key pressed too soon starts the wait for a question again', async () => {
+  const { terminal, screen } = open(200)
+  void screen.read()
+  await terminal.type('half')
+
+  let answer: unknown = 'open'
+  void screen.prompts.confirm({ message: 'Sure?' }).then((value) => (answer = value))
+  for (let press = 0; press < 8; press++) await terminal.press(ENTER)
+
+  expect(answer).toBe('open')
+})
+
+test('a question over a message left half written waits too, however long ago the last key was', async () => {
+  const { terminal, screen } = open(QUIET)
+  void screen.read()
+  await terminal.type('half')
+  await Bun.sleep(QUIET * 2)
+
+  let answer: unknown = 'open'
+  void screen.prompts.confirm({ message: 'Sure?' }).then((value) => (answer = value))
+  await terminal.press(ENTER)
+
+  expect(answer).toBe('open')
+})
+
+test('a question of a turn waits also with nothing written, as a message may be about to be', async () => {
+  const { terminal, screen } = open(QUIET)
+  const message = screen.read()
+  await terminal.press('a', ENTER)
+  await message
+
+  const answer = await screen.interruptible(async () => {
+    let first: unknown = 'open'
+    const asked = screen.prompts.confirm({ message: 'Run it?' }).then((value) => (first = value))
+    await terminal.type('and')
+    await terminal.press(ENTER)
+    expect(first).toBe('open')
+    await Bun.sleep(QUIET * 2)
+
+    // Another one that comes over it waits too.
+    let second: unknown = 'open'
+    const over = screen.prompts.confirm({ message: 'And this?' }).then((value) => (second = value))
+    await terminal.press(ENTER)
+    expect(second).toBe('open')
+    await Bun.sleep(QUIET * 2)
+    await terminal.press(ENTER)
+    expect(await over).toBe(true)
+    await terminal.press(ENTER)
+    return asked
+  })
+
+  expect(answer).toBe(true)
+})
+
+test.each([['queued', true], ['slow to ask', false]])('a question of a command %s waits, outside a turn too', async (_, queued) => {
+  const { terminal, screen } = open(QUIET)
+  const first = screen.read()
+  await terminal.type('/commit')
+  await terminal.press(ENTER)
+  await first
+  if (queued) {
+    await terminal.type('/logout')
+    await terminal.press(ENTER)
+  }
+  await Bun.sleep(QUIET * 2)
+  if (queued) expect(await screen.read()).toBe('/logout')
+
+  let answer: unknown = 'open'
+  const sure = screen.prompts.confirm({ message: 'Sure?' }).then((value) => (answer = value))
+  await terminal.type('and')
+  await terminal.press(ENTER)
+  expect(answer).toBe('open')
+
+  await Bun.sleep(QUIET * 2)
+  await terminal.press(ENTER)
+  expect(await sure).toBe(true)
+  // The next one of the same command is expected.
+  const next = screen.prompts.confirm({ message: 'And this?' })
+  await terminal.press(ENTER)
+  expect(await next).toBe(true)
+})
+
+test('a draft that may hold a key is not put after what was queued, where it would be sent', async () => {
+  const { terminal, screen } = open(QUIET)
+  const first = screen.read()
+  await terminal.press('a', ENTER)
+  await first
+  let finish = () => {}
+  const running = screen.interruptible(() => new Promise<void>((resolve) => (finish = resolve)))
+  await terminal.type('queued')
+  await terminal.press(ENTER)
+  await terminal.type('/login made-up')
+  await terminal.press(ESC)
+  finish()
+  await running
+
+  const message = screen.read()
+  await terminal.press(ENTER)
+  expect(await message).toBe('queued')
+})
+
+test('Ctrl-C cancels a question that still waits, and keeps the message', async () => {
+  const { terminal, screen } = open(QUIET)
+  const message = screen.read()
+  await terminal.type('half')
+
+  const sure = screen.prompts.confirm({ message: 'Sure?' })
+  await terminal.press(CTRL_C)
+  expect(screen.prompts.isCancel(await sure)).toBe(true)
+
+  await terminal.press(ENTER)
+  expect(await message).toBe('half')
+})
+
+test('a question that a command just sent asks can be answered at once', async () => {
+  const { terminal, screen } = open(5_000)
+  const message = screen.read()
+  await terminal.type('/model')
+  await terminal.press(ENTER)
+  await message
+
+  const sure = screen.prompts.confirm({ message: 'Sure?' })
+  await terminal.press(ENTER)
+  expect(await sure).toBe(true)
 })
 
 test('a question asked during another is answered first, and then the other comes back', async () => {
@@ -1044,4 +1206,302 @@ test('the window of an agent tells its summary too', async () => {
 
   expect(terminal.onScreen()).toContain('│ Compacted · 184k → 22k tokens')
   expect(terminal.onScreen()).toContain('the goal')
+})
+
+const paste = (text: string) => `\x1b[200~${text}\x1b[201~`
+
+/** A screen whose first message has been sent, so it works on it. */
+async function busy(quietMs = 100, rows = 30) {
+  const opened = open(quietMs, rows)
+  const first = opened.screen.read()
+  await opened.terminal.type('go')
+  await opened.terminal.press(ENTER)
+  await first
+  const send = async (message: string) => {
+    await opened.terminal.type(message)
+    await opened.terminal.press(ENTER)
+  }
+  return { ...opened, send }
+}
+
+/** What the next read gives, or `open` while it waits for the person. */
+function next(screen: Screen, due?: () => boolean) {
+  let got: unknown = 'open'
+  void screen.read(due).then((value) => (got = value))
+  return async () => {
+    await Bun.sleep(40)
+    return got
+  }
+}
+
+/** Something Esc can stop, held until `finish`. */
+function stoppable(screen: Screen) {
+  const held = Promise.withResolvers<void>()
+  let signal: AbortSignal | undefined
+  const running = screen.interruptible(async (given) => {
+    signal = given
+    await held.promise
+  })
+  const finish = async () => {
+    held.resolve()
+    await running
+  }
+  return { finish, aborted: () => signal!.aborted }
+}
+
+test('what is sent while it works is queued, and each read gives one in order, commands included', async () => {
+  const { terminal, screen, send, interrupted } = await busy()
+  screen.complete(() => commands)
+
+  await send('one')
+  await send('   ')
+  await send('/mo')
+  await send('three')
+
+  expect(await next(screen)()).toBe('one')
+  expect(await next(screen)()).toBe('/model')
+  expect(await next(screen)()).toBe('three')
+  const last = next(screen)
+  expect(await last()).toBe('open')
+  await terminal.press(UP, ENTER)
+  expect(await last()).toBe('three')
+  expect(interrupted()).toBe(0)
+})
+
+test('the queue is shown a row each, dim and cut to the width, at most 3 of them', async () => {
+  const { terminal, screen, send } = await busy()
+  await terminal.type('first line')
+  await terminal.press(ALT_ENTER)
+  await send('second line')
+  await terminal.press(paste(`bell\u0007${'x'.repeat(80)}`), ENTER)
+  await send('third')
+
+  const shown = () => terminal.onScreen().split('\n')
+  expect(shown()).toContain('first line')
+  expect(shown()).toContain(`bell${'x'.repeat(55)}…`)
+  expect(shown()).toContain('third')
+  expect(terminal.onScreen()).not.toContain('second line')
+  expect(terminal.onScreen()).not.toContain('more')
+  expect(terminal.written).toContain('\x1b[2mfirst line')
+
+  await send('fourth')
+  await send('fifth')
+  expect(shown()).toContain('+2 more')
+  expect(shown()).not.toContain('fourth')
+  expect(shown()).not.toContain('fifth')
+
+  // One that has its turn leaves the queue.
+  await next(screen)()
+  expect(shown()).toContain('fourth')
+  expect(shown()).toContain('+1 more')
+})
+
+test('a draft not sent stays when the turn ends, and the read goes on with it', async () => {
+  const { terminal, screen } = await busy()
+  await terminal.type('half')
+
+  const message = next(screen, () => true)
+  expect(await message()).toBe('open')
+  expect(terminal.onScreen()).toContain('half')
+  await terminal.type(' written')
+  await terminal.press(ENTER)
+
+  expect(await message()).toBe('half written')
+})
+
+test('nothing starts by itself while something is queued', async () => {
+  const { screen, send } = await busy(0)
+  await send('one')
+
+  expect(await next(screen, () => true)()).toBe('one')
+  expect(await next(screen, () => true)()).toBe(WOKEN)
+})
+
+const PASTED = Array.from({ length: 12 }, (_, index) => `pasted ${index + 1}`).join('\n')
+
+test('Esc stops the work and puts the queue back before the draft', async () => {
+  const { terminal, screen, send } = await busy()
+  const work = stoppable(screen)
+  await send('one')
+  await send('two')
+  await terminal.type('draft ')
+  await terminal.press(paste(PASTED))
+
+  await terminal.press(ESC)
+  expect(work.aborted()).toBe(true)
+  await work.finish()
+  const message = next(screen)
+  expect(await message()).toBe('open')
+  await terminal.press(ENTER)
+
+  expect(await message()).toBe(`one\ntwo\ndraft ${PASTED}`)
+})
+
+test('Esc with nothing queued leaves the editor as it was', async () => {
+  const { terminal, screen } = await busy()
+  const work = stoppable(screen)
+  await terminal.press(paste(PASTED))
+
+  await terminal.press(ESC)
+
+  expect(work.aborted()).toBe(true)
+  // Set again, it would no longer be folded.
+  expect(terminal.onScreen()).toContain('[paste #1')
+  await work.finish()
+})
+
+test('Esc with the commands listed closes the list and does not stop the work', async () => {
+  const { terminal, screen } = await busy()
+  screen.complete(() => commands)
+  const work = stoppable(screen)
+  await terminal.type('/ne')
+  expect(terminal.onScreen()).toContain('forgets the conversation')
+
+  await terminal.press(ESC)
+  expect(terminal.onScreen()).not.toContain('forgets the conversation')
+  expect(work.aborted()).toBe(false)
+
+  await terminal.press(ESC)
+  expect(work.aborted()).toBe(true)
+  await work.finish()
+})
+
+test('a message sent while it stops is sent, even when the stopped turn fails', async () => {
+  const { terminal, screen, send } = await busy()
+  const work = stoppable(screen)
+  await terminal.press(ESC)
+  await send('next')
+
+  await work.finish()
+  screen.giveBack()
+
+  expect(await next(screen)()).toBe('next')
+  // The stop was of that turn, not of the ones after it.
+  await send('later')
+  screen.giveBack()
+  const message = next(screen)
+  expect(await message()).toBe('open')
+  await terminal.press(ENTER)
+  expect(await message()).toBe('later')
+})
+
+test('a turn that failed gives the queue back instead of sending it', async () => {
+  const { terminal, screen, send } = await busy()
+  await send('one')
+  await terminal.type('draft')
+
+  screen.giveBack()
+  const message = next(screen)
+
+  expect(await message()).toBe('open')
+  await terminal.press(ENTER)
+  expect(await message()).toBe('one\ndraft')
+})
+
+test('Ctrl-C while it works clears the text first, and keeps the queue', async () => {
+  const { terminal, screen, send, interrupted } = await busy()
+  await send('one')
+  await terminal.type('not this')
+
+  await terminal.press(CTRL_C, CTRL_C_RELEASE)
+
+  expect(terminal.onScreen()).not.toContain('not this')
+  expect(terminal.stopped).toBe(false)
+  expect(interrupted()).toBe(0)
+  expect(await next(screen)()).toBe('one')
+})
+
+test('Ctrl-C while it works with no text quits, and nothing queued is sent', async () => {
+  const { terminal, screen, send, interrupted } = await busy()
+  await send('one')
+
+  await terminal.press(CTRL_C)
+
+  expect(terminal.stopped).toBe(true)
+  expect(interrupted()).toBe(1)
+  expect(await next(screen)()).toBe('open')
+})
+
+const SHAPED = 'ABSKQmVkcm9ja0FQSUtleS1tYWRlLXVw'
+
+test('a queued message that may hold a key is never shown, brought back or put back', async () => {
+  const { terminal, screen } = await busy()
+  const work = stoppable(screen)
+
+  await terminal.press(paste(SHAPED), ENTER)
+  await terminal.press(paste('/login made-up'), ENTER)
+  expect(terminal.onScreen().split('\n').filter((line) => line === '…')).toHaveLength(2)
+  await terminal.press(UP)
+  expect(terminal.onScreen()).toContain('go')
+  await terminal.press(CTRL_C, ESC)
+  await work.finish()
+  const message = next(screen)
+  expect(await message()).toBe('open')
+  await terminal.press(ENTER)
+
+  expect(await message()).toBe('')
+  expect(terminal.written).not.toContain(SHAPED)
+  expect(terminal.written).not.toContain('made-up')
+})
+
+test('a queued message that may hold a key still has its turn, which refuses it', async () => {
+  const { terminal, screen } = await busy()
+
+  await terminal.press(paste(SHAPED), ENTER)
+
+  expect(await next(screen)()).toBe(SHAPED)
+})
+
+test('a question that comes while a message is written during a turn takes none of its keys', async () => {
+  const { terminal, screen, send } = await busy(QUIET)
+  await send('one')
+  await terminal.type('dra')
+
+  let answer: unknown = 'open'
+  const sure = screen.prompts.confirm({ message: 'Sure?' }).then((value) => (answer = value))
+  await terminal.press('f', ENTER, ESC, DOWN)
+  expect(answer).toBe('open')
+  await Bun.sleep(QUIET * 2)
+  await terminal.press(ENTER)
+  expect(await sure).toBe(true)
+
+  expect(await next(screen)()).toBe('one')
+  const message = next(screen)
+  await terminal.press(ENTER)
+  expect(await message()).toBe('dra')
+})
+
+test('a question of a queued message waits while the person goes on writing', async () => {
+  const { terminal, screen, send } = await busy(5_000)
+  await send('/model')
+  expect(await next(screen)()).toBe('/model')
+
+  let answer: unknown = 'open'
+  void screen.prompts.confirm({ message: 'Sure?' }).then((value) => (answer = value))
+  await terminal.press(ENTER)
+
+  expect(answer).toBe('open')
+})
+
+test('the spinner turns under a draft of many lines and leaves the scrollback', async () => {
+  const { terminal, screen, send } = await busy(100, 24)
+  for (let line = 0; line < 60; line++) screen.print(`history ${line}`)
+  screen.status(() => 'Context 25%')
+  const work = stoppable(screen)
+  for (const message of ['one', 'two', 'three', 'four']) await send(message)
+  for (let line = 1; line <= 30; line++) await terminal.press(paste(`draft ${line}`), ALT_ENTER)
+  await terminal.type('end')
+  const from = terminal.written.length
+
+  await Bun.sleep(300)
+
+  expect(terminal.written.length).toBeGreaterThan(from)
+  expect(terminal.written).not.toContain('\x1b[3J')
+  const shown = terminal.onScreen()
+  const places = ['+1 more', 'end', 'Working…', 'Context 25%'].map((part) => shown.lastIndexOf(part))
+  expect(places).toEqual([...places].sort((a, b) => a - b))
+  expect(places[0]).toBeGreaterThan(-1)
+  await work.finish()
+  await next(screen)()
+  expect(terminal.written).not.toContain('\x1b[3J')
 })

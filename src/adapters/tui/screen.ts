@@ -1,5 +1,5 @@
-// The screen: what happened scrolls up, and under it is one thing at a time: the message being written, a question or a
-// spinner.
+// The screen: what happened scrolls up, and under it is the message being written or a question. While a turn runs, the
+// spinner is under the message, and what was sent meanwhile waits over it.
 import { CANCEL_SYMBOL } from '@clack/prompts'
 import {
   Container,
@@ -44,12 +44,14 @@ export interface Screen extends Front {
   /** Runs something Esc can stop. */
   interruptible<T>(run: (signal: AbortSignal) => Promise<T>): Promise<T>
   /**
-   * The next message of the person. Undefined when they leave. `due`: while nothing is written, asked or shown over it,
-   * WOKEN is given instead once it says so.
+   * The next message of the person: the oldest one queued, or the one they write. Undefined when they leave. `due`:
+   * while nothing is queued, written, asked or shown over it, WOKEN is given instead once it says so.
    */
   read(due?: () => boolean): Promise<string | undefined | typeof WOKEN>
   /** What `due` says may have changed. */
   rouse(): void
+  /** A turn failed: what was queued goes back to the editor, unless the person had stopped it, instead of being sent. */
+  giveBack(): void
   /**
    * Shows the runs of an agent that works apart from any message: in the view of the agents, where `stop` stops it,
    * and in one line once it ends.
@@ -78,6 +80,9 @@ interface Layer {
   cancel(): void
 }
 
+/** How many of the queued messages are shown. */
+const QUEUE_ROWS = 3
+
 const WORKING = 'Working… (Ctrl-C quits)'
 const STOPPABLE = 'Working… (Esc stops, Ctrl-C quits)'
 
@@ -102,7 +107,10 @@ const THEME: EditorTheme = {
 /** Raw mode takes Ctrl-C from the terminal, so it is sent to the process, which stops the command that runs. */
 const interruptProcess = () => void process.kill(process.pid, 'SIGINT')
 
-/** How long after the last key a turn may start by itself: what was deleted may be about to be written again. */
+/**
+ * How long after the last key a turn may start by itself, as what was deleted may be about to be written again, and a
+ * question that came over what was being written can be answered.
+ */
 const QUIET_MS = 1000
 
 export function createScreen(
@@ -119,8 +127,15 @@ export function createScreen(
   const spinner = new Loader(tui, same, dim, WORKING)
   spinner.stop()
 
-  /** What is under the questions: nothing, the spinner, or the message being written and what leaves it. */
-  let base: 'idle' | 'working' | { leave(): void } = 'idle'
+  /**
+   * What is under the questions: nothing, the message being written over the spinner, or that message and the read that
+   * waits for it.
+   */
+  let base: 'idle' | 'working' | { give(message: string | undefined): void } = 'idle'
+  /** What was sent while it worked, oldest first. */
+  const queue: string[] = []
+  /** The person stopped the turn that runs, so what they queued since is to be sent. */
+  let stoppedByPerson = false
   const layers: Layer[] = []
   let spinning = false
   let stopped = false
@@ -146,9 +161,49 @@ export function createScreen(
   // Later, so the key being answered has done all it does.
   const rouse = () => void setTimeout(() => wake?.())
   let lastKey = -Infinity
+  /** The last key meant for the message being written, not for a question. */
+  let lastTyped = -Infinity
+  /** When a command was sent to run at once, or a question of one answered: the person looks for the question that follows. */
+  let expected = -Infinity
+  const notYet = new Text(dim('Stop typing for a moment to answer'), 0, 0)
+  let settling: ReturnType<typeof setTimeout> | undefined
   /** What waits for the questions to be answered: over a tall one, a change of the history clears the scrollback. */
   const held: Component[] = []
   editor.setAutocompleteProvider(createCompletion(() => commands()))
+  editor.onSubmit = (message) => {
+    // The up arrow must not bring a key back.
+    if (!mayHoldKey(message)) editor.addToHistory(message)
+    if (typeof base === 'object') base.give(message)
+    else if (message) queue.push(message)
+  }
+
+  /** The queued messages, a row each. */
+  const waiting: Component = {
+    render: (width) => {
+      const rows = queue.slice(0, QUEUE_ROWS).map((message) => (mayHoldKey(message) ? '…' : cleanLines(message).split('\n')[0]!))
+      if (queue.length > QUEUE_ROWS) rows.push(`+${queue.length - QUEUE_ROWS} more`)
+      return rows.map((row) => dim(truncateToWidth(row, width, '…')))
+    },
+    invalidate: () => {},
+  }
+
+  /** Several agents were at work at once, and not all have ended. */
+  let crowded = false
+  /** The message being written. While crowded it is shown once it has text, as the windows need the room. */
+  const field: Component = {
+    render: (width) => (base === 'working' && crowded && editor.getText() === '' ? [] : editor.render(width)),
+    invalidate: () => editor.invalidate(),
+  }
+
+  /** Puts the queued messages back in the editor, before what is being written. */
+  function restore(): void {
+    const kept = queue.splice(0).filter((message) => !mayHoldKey(message))
+    if (kept.length === 0) return
+    const draft = editor.getExpandedText()
+    // After other text a /login is no longer read as one, and its key would be sent.
+    editor.setText([...kept, ...(draft && !mayHoldKey(draft) ? [draft] : [])].join('\n'))
+    tui.requestRender()
+  }
 
   /** Started only when it was not, so what changes around it does not hold it still. */
   function spin(on: boolean): void {
@@ -158,8 +213,22 @@ export function createScreen(
     else spinner.stop()
   }
 
+  /** How long the question still takes no key: one meant for the message must not approve what nobody has read. */
+  const unread = () => (layers.length > 0 ? Math.max(0, lastTyped + quietMs - performance.now()) : 0)
+
+  /** Says that the question waits, until it no longer does. */
+  function settle(): void {
+    clearTimeout(settling)
+    const left = unread()
+    // Drawn whatever is left: a timer may fire a moment early, and the wait end between two looks at the clock.
+    if (left > 0) settling = setTimeout(() => (settle(), draw()), left)
+  }
+
   function draw(): void {
-    const current: Component[] = layers.at(-1)?.parts ?? (base === 'idle' ? [] : base === 'working' ? [spinner] : [editor])
+    const asked = layers.at(-1)
+    // The spinner changes all the time: under a tall message it would be above what is in sight, and clear the scrollback.
+    const own = base === 'idle' ? [] : base === 'working' ? [waiting, field, spinner] : [editor]
+    const current: Component[] = asked ? [...asked.parts, ...(unread() > 0 ? [notYet] : [])] : own
     spin(current.includes(spinner))
 
     below.clear()
@@ -190,7 +259,7 @@ export function createScreen(
   function arrange(): void {
     if (layers.length === 0) for (const part of held.splice(0)) history.addChild(part)
     draw()
-    tui.setFocus(layers.at(-1)?.focus ?? (typeof base === 'object' ? editor : null))
+    tui.setFocus(layers.at(-1)?.focus ?? (base === 'idle' ? null : editor))
     rouse()
   }
 
@@ -236,6 +305,7 @@ export function createScreen(
     if (one) working.delete(one)
     else working.clear()
     if (working.size === 0) {
+      crowded = false
       clearInterval(clock)
       clock = undefined
     }
@@ -252,6 +322,7 @@ export function createScreen(
     // The time is on the spinner: a line that has scrolled away cannot change without everything being drawn again.
     const one = { name: agentName(phase), since: performance.now() }
     working.add(one)
+    crowded ||= working.size > 1
     clock ??= setInterval(status, 1000)
     status()
     tui.requestRender()
@@ -286,22 +357,29 @@ export function createScreen(
       const finish = (value: T | typeof CANCEL_SYMBOL, shown: string) => {
         if (!remove(layer)) return
         print(`\n${message}\n> ${shown}`)
+        expected = performance.now()
         arrange()
         resolve(value)
       }
       const { parts, focus } = open(finish)
       const layer: Layer = { parts: [new Text(cleanLines(message), 0, 0), ...parts], focus, cancel: () => finish(CANCEL_SYMBOL, 'cancelled') }
+      // An Enter may be on its way, however long ago the last key was, and while it works a message may be started at any moment.
+      const now = performance.now()
+      if (running || editor.getText() !== '' || (base === 'working' && now - expected >= quietMs)) lastTyped = now
       layers.push(layer)
       arrange()
+      settle()
     })
 
   function stop(): void {
     if (stopped) return
     stopped = true
     left()
+    clearTimeout(settling)
     show(undefined)
     // What is under the history, a spinner included, would stay in the terminal.
     layers.splice(0)
+    queue.splice(0)
     base = 'idle'
     draw()
     // pi-tui writes a space where it leaves the cursor, so it is left on an empty line.
@@ -335,21 +413,36 @@ export function createScreen(
     const asked = layers.at(-1)
 
     if (asked) {
+      if (!ctrlC && unread() > 0) {
+        lastTyped = performance.now()
+        settle()
+        return { consume: true }
+      }
       if (!ctrlC && !matchesKey(data, 'escape')) return undefined
       asked.cancel()
-    } else if (typeof base === 'object') {
+    } else if (base !== 'idle') {
+      // With the commands listed, Esc is for the list.
+      if (base === 'working' && running && matchesKey(data, 'escape') && !editor.isShowingAutocomplete()) {
+        running.abort()
+        stoppedByPerson = true
+        spinner.setMessage('Stopping…')
+        restore()
+        return { consume: true }
+      }
+      lastTyped = performance.now()
       if (!ctrlC) return undefined
       if (editor.getText()) editor.setText('')
-      else base.leave()
+      else if (base !== 'working') base.give(undefined)
+      else {
+        stop()
+        interrupt()
+      }
       tui.requestRender()
     } else if (ctrlC) {
       stop()
       interrupt()
-    } else if (running && matchesKey(data, 'escape')) {
-      // Anything else was typed before there was a question to read.
-      running.abort()
-      spinner.setMessage('Stopping…')
     }
+    // Before the first read there is nothing to write in: what is typed then answers nothing unseen.
     return { consume: true }
   })
 
@@ -367,18 +460,24 @@ export function createScreen(
     prompts: createPrompts(tui, THEME, hold),
     read: (due) =>
       new Promise((resolve) => {
+        stoppedByPerson = false
+        const queued = queue.shift()
+        // lastTyped stays: the person may be writing the next one.
+        if (queued !== undefined) {
+          expected = -Infinity
+          tui.requestRender()
+          return resolve(queued)
+        }
         const done = (message: string | undefined | typeof WOKEN) => {
           wake = undefined
+          // What it asks comes of what was just sent, so it is expected.
+          lastTyped = -Infinity
+          expected = performance.now()
           base = message === undefined ? 'idle' : 'working'
           arrange()
           resolve(message)
         }
-        editor.onSubmit = (message) => {
-          // The up arrow must not bring a key back.
-          if (!mayHoldKey(message)) editor.addToHistory(message)
-          done(message)
-        }
-        base = { leave: () => done(undefined) }
+        base = { give: done }
         wake =
           due &&
           (() => {
@@ -391,6 +490,9 @@ export function createScreen(
         arrange()
       }),
     rouse,
+    giveBack: () => {
+      if (!stoppedByPerson) restore()
+    },
     watchAside,
     async interruptible<T>(run: (signal: AbortSignal) => Promise<T>): Promise<T> {
       const controller = new AbortController()

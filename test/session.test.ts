@@ -7,7 +7,15 @@ import { XsidianError } from '../src/core/errors.ts'
 /** A screen that sends these messages and then is left. */
 function fakeScreen(...messages: string[]) {
   const printed: string[] = []
-  return { printed, print: (text: string) => void printed.push(text), read: async () => messages.shift() }
+  const given: string[] = []
+  return {
+    printed,
+    /** What had been printed each time the queue was given back. */
+    given,
+    print: (text: string) => void printed.push(text),
+    read: async () => messages.shift(),
+    giveBack: () => void given.push(printed.at(-1)!),
+  }
 }
 
 function fakeActions(overrides: Partial<Actions> = {}) {
@@ -102,6 +110,19 @@ test('a request that fails is shown, and the screen stays', async () => {
 
   expect(screen.printed).toContain('\nNo credentials.')
   expect(done).toEqual(['doctor'])
+  // Once, after the error was said: the message that went well gives nothing back.
+  expect(screen.given).toEqual(['\nNo credentials.'])
+})
+
+test('the help says what becomes of a message sent while it works', async () => {
+  const screen = fakeScreen('/help')
+
+  await runSession(screen, fakeActions().actions)
+  const help = screen.printed.join('\n').replace(/\s+/g, ' ')
+
+  expect(help).toContain('While it works, Enter queues the message, which is sent when the turn ends.')
+  expect(help).toContain('Esc stops it and puts the queued messages back')
+  expect(help).toContain('Ctrl-C clears the text first')
 })
 
 test.each([
@@ -179,9 +200,10 @@ test('a read that a report woke starts the turn of the reports, and one that fai
     },
   })
 
-  await runSession({ print: (text) => void printed.push(text), read: async (wakes) => (asked.push(wakes), reads.shift() as string) }, actions)
+  let given = 0
+  await runSession({ print: (text) => void printed.push(text), read: async (wakes) => (asked.push(wakes), reads.shift() as string), giveBack: () => void given++ }, actions)
 
-  expect([turns, done, printed]).toEqual([2, [], ['\nNo model.']])
+  expect([turns, done, printed, given]).toEqual([2, [], ['\nNo model.'], 1])
   expect(asked).toEqual([due, due, due])
 })
 

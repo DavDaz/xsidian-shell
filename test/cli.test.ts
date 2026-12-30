@@ -2,6 +2,7 @@
 import { afterEach, expect, test } from 'bun:test'
 import { chmodSync, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { renderDocument } from '../src/core/task-document.ts'
 import { fakeBedrock, REFUSED_KEY, type Answers } from './fake-bedrock.ts'
 import { modelEntry, modelSource } from './package-source.ts'
 import { alive, gone, pidIn, until } from './processes.ts'
@@ -239,7 +240,7 @@ async function screen(source = SERVING, prepare: (project: string, home: string)
     await press('\r')
   }
   await sees('0% (83k to compact) · Spent 0 tokens')
-  /** The last line of an answer, after which the next message is read: what is typed before is discarded. */
+  /** The last line of an answer, after which the next message is read. */
   const answered = () => sees('Context: 40k of 100k (40%)')
   return { child, project, send, press, sees, answered, plain }
 }
@@ -288,6 +289,77 @@ test.each([
 
   expect(await opened.child.exited).toBe(code)
   await gone(pid)
+}, 30_000)
+
+/** A model that waits for the file `release`, and then answers with the message it was given, or breaks. */
+const waiting = (release: string) =>
+  SERVING.replace('export default', `import { existsSync } from 'node:fs'\nexport default`)
+    .replace("const answered =", `while (!existsSync(${JSON.stringify(release)})) await new Promise((done) => setTimeout(done, 20))
+      if (asked.includes('break this')) throw new Error('model broke')
+      const answered =`)
+    .replace("'Answered.'", "'Answered: ' + asked")
+
+test('on the screen what is sent while it works is sent when the turn ends, one after another', async () => {
+  const release = join(tempDirectory(), 'release')
+  const { send, sees, plain } = await screen(waiting(release))
+
+  await send('first one')
+  await sees('Working')
+  await send('second one')
+  await send('third one')
+  expect(plain()).not.toContain('> second one')
+  writeFileSync(release, '')
+
+  await sees('Answered: first one')
+  await sees('> second one')
+  await sees('Answered: second one')
+  await sees('> third one')
+  await sees('Answered: third one')
+}, 30_000)
+
+test('on the screen what was queued behind a run that fails is given back, not sent', async () => {
+  const release = join(tempDirectory(), 'release')
+  const { send, press, sees, plain } = await screen(waiting(release))
+
+  await send('break this')
+  await sees('Working')
+  await send('commit nothing yet')
+  writeFileSync(release, '')
+
+  await sees('model broke')
+  await sees('Tokens:')
+  await Bun.sleep(300)
+  expect(plain()).not.toContain('> commit nothing yet')
+  await press('\r')
+  await sees('> commit nothing yet')
+  await sees('Answered: commit nothing yet')
+}, 30_000)
+
+test('on the screen a key pressed as a question appears does not answer it, and a /resume that fails gives the queue back', async () => {
+  const release = join(tempDirectory(), 'release')
+  const source = waiting(release).replace("asked.includes('break this')", "!asked.includes('second one')")
+  const { send, press, sees, plain } = await screen(source, (project) => {
+    const branch = Bun.spawnSync(['git', 'branch', '--show-current'], { cwd: project }).stdout.toString().trim()
+    const task = { title: 'do x', specs: [1], files: ['a.ts'], commit: 'feat: x', checks: [] }
+    const plan = { title: 'X', objective: 'x', specs: ['does x'], checks: [], tasks: [task] } as unknown as Parameters<typeof renderDocument>[0]['plan']
+    write(project, 'odd/tasks/x.md', renderDocument({ plan, branch, request: 'x', tests: [], risks: [], decisions: [], date: '2026-01-01' }))
+    for (const args of [['config', 'user.name', 't'], ['config', 'user.email', 't@t'], ['add', '--all'], ['commit', '--quiet', '-m', 'doc']]) git(project, ...args)
+  })
+
+  await send('/resume x')
+  await sees('Continue with T1')
+  await send('typed for the message')
+  expect(plain()).not.toContain('Working on')
+  expect(plain()).not.toContain('worker ·')
+  await Bun.sleep(1_100)
+  await press('\r')
+  await sees('worker ·')
+  await send('second one')
+  writeFileSync(release, '')
+  await sees('Tokens:')
+  await Bun.sleep(300)
+
+  expect(plain()).not.toContain('> second one')
 }, 30_000)
 
 test('on the screen a job that ends by itself is told in one line', async () => {

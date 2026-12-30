@@ -62,14 +62,15 @@ const HELP = `
 ${LISTED}
 
 Enter sends, Alt+Enter adds a line and the up arrow brings back an earlier message.
+While it works, Enter queues the message, which is sent when the turn ends.
 A slash lists the commands, and Tab completes the one pointed at.
 Ctrl+O shows everything the agents did, with what each tool gave, or only the last of it.
 Alt+A opens /agents and Alt+J /jobs, also while one works.
 A message that holds what looks like a key of Amazon Bedrock is not sent: use /login.
 Anything else is a message: it calls Bedrock and spends tokens. It is remembered until
 /new or leaving. A large task is offered as a plan in tasks before anything is changed.
-Esc stops it, or cancels a question. Ctrl-C clears the text, leaves when there
-is none, and quits while xsidian-shell works.
+Esc stops it and puts the queued messages back, or cancels a question. Ctrl-C
+clears the text first: with none it leaves, or quits while xsidian-shell works.
 Explorers it leaves in the background go on while you converse. Each report starts a
 turn by itself, which spends tokens, once nothing is written or asked. Esc stops
 your message and not them: in /agents, s stops the one pointed at. /new or leaving
@@ -105,12 +106,17 @@ async function answer(input: Input, print: Screen['print'], actions: Actions): P
 }
 
 /** Ends when the person leaves. A message that fails does not end it. */
-export async function runSession({ read, print }: Pick<Screen, 'read' | 'print'>, actions: Actions): Promise<void> {
+export async function runSession({ read, print, giveBack }: Pick<Screen, 'read' | 'print' | 'giveBack'>, actions: Actions): Promise<void> {
+  // What was queued meanwhile was written for a turn that was to go well.
+  const failed = (error: unknown) => {
+    print(`\n${formatError(error)}`)
+    giveBack()
+  }
   for (;;) {
     const message = await read(actions.reports?.due)
     if (message === undefined) return
     if (message === WOKEN) {
-      await actions.reports!.go().catch((error: unknown) => print(`\n${formatError(error)}`))
+      await actions.reports!.go().catch(failed)
       continue
     }
     if (holdsKey(message)) {
@@ -125,7 +131,7 @@ export async function runSession({ read, print }: Pick<Screen, 'read' | 'print'>
     try {
       await answer(input, print, actions)
     } catch (error) {
-      print(`\n${formatError(error)}`)
+      failed(error)
     }
   }
 }

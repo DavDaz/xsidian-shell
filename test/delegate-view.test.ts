@@ -243,3 +243,21 @@ test('three explorers that fail out of order do not clear the scrollback of a sm
   held.resolve()
   await running
 })
+
+test('while several work the message being written is shown once something is typed', async () => {
+  const { terminal, screen } = open(80)
+  const held = Promise.withResolvers<void>()
+  let watches: RunWatch[] = []
+  const running = screen.interruptible(async () => {
+    watches = ['one', 'two'].map((label) => screen.watch('explore', MODEL, label))
+    await held.promise
+  })
+  await terminal.type('next one')
+  expect(terminal.onScreen()).toContain('next one')
+  await terminal.press('\r')
+
+  for (const watch of watches) watch.end(done)
+  held.resolve()
+  await running
+  expect(await screen.read()).toBe('next one')
+})
