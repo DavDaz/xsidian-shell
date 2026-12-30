@@ -144,6 +144,8 @@ export function createChat({ conversation, project, workspace, history, tasks, j
   /** The ones of them that had other changes first. */
   const theirs = new Set<string>()
   const byChecks = new Set<string>()
+  /** The risks named by whom the agent delegated to, until something is reviewed for them. */
+  let delegated: Triage['risks'] = []
   /** The last change, which decides whether there is something to commit. */
   let last: { outcome: Outcome; request: string } | undefined
   /** What a review blocks, until a later one finds it fixed. */
@@ -153,6 +155,7 @@ export function createChat({ conversation, project, workspace, history, tasks, j
     await workspace.checkpoint()
     const changes = await workspace.changes()
     for (const set of [pending, theirs, byChecks]) for (const file of set) if (!changes.includes(file)) set.delete(file)
+    if (pending.size === 0) delegated = []
     // Undone by hand or committed, there is nothing left to block.
     if (blocked && ![...blocked.files].some((file) => changes.includes(file))) blocked = undefined
     return changes
@@ -224,8 +227,6 @@ export function createChat({ conversation, project, workspace, history, tasks, j
     let found: ChatTurn['large']
     /** The risks the agent named for what it changed. Undefined until it answers. */
     let named: Triage['risks'] | undefined
-    /** The ones named by whom it delegated to, in any attempt of this message. */
-    const delegated: Triage['risks'] = []
     const worker: AgentRunner = {
       async run(request) {
         const response = await conversation.run(request)
@@ -292,6 +293,8 @@ export function createChat({ conversation, project, workspace, history, tasks, j
         ;[wanted, decided] = [[], []]
       }
 
+      // One that could not conclude leaves them for the next.
+      if (outcome.review && outcome.review.status !== 'inconclusive') delegated = []
       if (outcome.review?.status === 'rejected') {
         blocked = { files: new Set([...(blocked?.files ?? []), ...outcome.files]), problems: problems(outcome.review) }
       } else if (outcome.review?.status === 'approved') blocked = undefined

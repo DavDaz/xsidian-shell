@@ -16,6 +16,7 @@ import { createCodingTools } from '../src/adapters/strands/coding-tools/index.ts
 import { createTodoList } from '../src/adapters/strands/coding-tools/todo.ts'
 import type { RunEnd } from '../src/core/agent-runner.ts'
 import { createChat, type ChatRun } from '../src/core/chat.ts'
+import { fakeRunner } from './fake-runner.ts'
 import { ScriptedModel, type Call } from './scripted-model.ts'
 import { git, tempRepo } from './temp-repo.ts'
 
@@ -311,10 +312,13 @@ test('what a worker that failed half way changed is checked, and counts as test 
     calls: [worker, answer({ red: 'sh test.sh', checks: ['sh test.sh'] })],
     delegated: (_, turn) => testFirst[turn - 1] ?? { name: '', input: {}, text: 'no answer' },
   })
+  const { runner, requests } = fakeRunner({ requirements: [{ id: 'R1', verdict: 'met', reason: 'seen' }], findings: [] })
 
-  const { reply } = await message()
+  const { reply } = await message({ verifier: { runner, maxTurns: 3 } })
 
   expect(reply).toMatchObject({ status: 'verified', files: ['a.ts', 'test.sh'], testFirst: { command: 'sh test.sh' } })
+  // It named no risk, so it is reviewed.
+  expect(requests).toHaveLength(1)
 })
 
 test('a high-risk item a worker named is reviewed, also when the answer leaves it out or a later attempt follows', async () => {

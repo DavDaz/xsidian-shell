@@ -151,10 +151,12 @@ export function createStrandsConversation(
       const { instructions, prompt, schema, maxTurns, signal } = request
       actions.edits = 0
       actions.commands = []
-      actions.risks = []
       const seen = watch?.(request)
       const response = await watched(seen, signal, () => session.send({ instructions: withSkills(instructions, skills), prompt, schema, maxTurns, signal, watch: seen }))
-      return { ...response, ...actions }
+      // Those of a run that failed are given with the next one, as what it changed is still there.
+      const { risks = [] } = actions
+      actions.risks = []
+      return { ...response, ...actions, risks }
     },
     context: () => session.context(),
     compact: (focus) => session.compact(focus),

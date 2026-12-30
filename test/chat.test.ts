@@ -22,8 +22,9 @@ const refusal = { requirements: [{ id: 'R1', verdict: 'met', reason: 'seen' }], 
 const answer = (summary: string, extra: object = {}) => ({ done: true, summary, checks: [], risks: [], ...extra })
 const risk = { risks: [{ item: 2, reason: 'permissions' }] }
 
-/** What the agent does with one message: change files, then answer. */
-type Turn = (root: string, request: AgentRequest<z.ZodType>) => object
+/** What the agent does with one message: change files, then answer. `delegated`: the risks a worker of its own named. */
+type Turn = (root: string, request: AgentRequest<z.ZodType>) => object & { delegated?: Risks }
+type Risks = { item: number; reason: string }[]
 
 async function setup({
   turns = [] as Turn[],
@@ -49,7 +50,8 @@ async function setup({
     async run(request) {
       requests.push(request)
       const turn = turns[Math.min(requests.length, turns.length) - 1]!
-      return { data: request.schema.parse(turn(root, request)) as never, tokens: FAKE_TOKENS, turns: 2 }
+      const { delegated, ...said } = turn(root, request)
+      return { data: request.schema.parse(said) as never, tokens: FAKE_TOKENS, turns: 2, ...(delegated ? { risks: delegated } : {}) }
     },
     context: () => ({ used: 0, window: 1, summaryAt: 1 }),
     compact: async () => undefined,
@@ -207,6 +209,33 @@ test('says which risks the agent named for its change', async () => {
 
   expect((await say('only the owner may read them')).risks).toEqual(risk.risks)
   expect((await say('and b')).risks).toEqual([])
+})
+
+test('a risk a worker named is kept until something is reviewed for it', async () => {
+  const delegated = [{ item: 1, reason: 'stored data' }]
+  const stopped: Turn = (root) => {
+    write(root, 'a.ts', '2\n')
+    throw new AgentError('Out of turns', FAKE_TOKENS, 2)
+  }
+  const { say, reviews } = await setup({
+    turns: [stopped, () => answer('What was left.', { delegated }), changing('b.ts', '2\n'), changing('b.ts', '3\n'), changing('b.ts', '4\n')],
+    // The first one says nothing of the requirement, so it does not conclude.
+    reviews: [{ requirements: [], findings: [] }, approval],
+  })
+
+  await say('do it')
+  await say('what happened?')
+  expect(reviews).toHaveLength(0)
+
+  expect((await say('go on')).risks).toEqual(delegated)
+  expect(reviews).toHaveLength(1)
+  expect(reviews[0]!.prompt).toContain('item 1 (stored data)')
+
+  expect((await say('and that')).risks).toEqual(delegated)
+  expect(reviews).toHaveLength(2)
+
+  expect((await say('and this')).risks).toEqual([])
+  expect(reviews).toHaveLength(2)
 })
 
 test('a fix of a failed check does not take away a risk already named', async () => {

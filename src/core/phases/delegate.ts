@@ -92,6 +92,9 @@ async function explore(delegates: Delegates, tasks: DelegatedTask[], signal?: Ab
   }
 }
 
+/** In doubt, it is reviewed. */
+const UNKNOWN_RISK = { item: 6, reason: 'a delegated worker changed files and failed before it said which risks apply' }
+
 /** What a worker did goes where the actions of the one that delegated are, after what that one had done. */
 function append(actions: Actions, { edits, commands }: Actions): void {
   actions.commands.push(...commands.map((run) => ({ ...run, edits: actions.edits + run.edits })))
@@ -137,9 +140,10 @@ async function change(delegates: Delegates, task: DelegatedTask, actions: Action
 
   // Also when it failed: its edits are in the tree.
   append(actions, own)
-  // Carried by the code: a review must not depend on the other agent repeating them.
-  if (data && data.risks.length > 0) actions.risks = [...(actions.risks ?? []), ...data.risks]
   const files = differences(before, await snapshot(workspace))
+  // Carried by the code: a review must not depend on the other agent repeating them.
+  const risks = data ? data.risks : files.length > 0 ? [UNKNOWN_RISK] : []
+  if (risks.length > 0) actions.risks = [...(actions.risks ?? []), ...risks]
   const changed =
     files.length > 0 ? `Files it changed: ${files.join(', ')}. Read them again before you rely on what you remember of them.` : 'It changed no files.'
   // Before what it wrote, which is what is cut when it is too long.

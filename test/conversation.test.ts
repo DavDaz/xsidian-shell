@@ -441,3 +441,24 @@ test('goes on with another model, which is not given the reasoning of the one be
   expect(second.turns).toBe(2)
   expect(history(second.sent.at(-1)!)).not.toContain('first message')
 })
+
+test('the risks a delegate named are not lost with a run that fails, and are given once', async () => {
+  const risk = { item: 1, reason: 'stored data' }
+  let run = 0
+  const named = (actions: Actions) =>
+    tool({ name: 'add', description: 'Adds.', inputSchema: z.object({}), callback: () => ((actions.risks = [...(actions.risks ?? []), risk]), 'ok') }) as InvokableTool<never, unknown>
+  const { say } = converse(
+    new ScriptedModel((model) => {
+      if (run === 1 && model.results.length === 0) return add
+      if (run === 1) throw new Error('the model broke')
+      return report
+    }),
+    (actions) => [named(actions)],
+  )
+
+  run = 1
+  expect(await say('one').catch((error) => error)).toBeInstanceOf(AgentError)
+  run = 2
+  expect((await say('two')).risks).toEqual([risk])
+  expect((await say('three')).risks).toEqual([])
+})

@@ -173,6 +173,7 @@ test.each([
       { command: 'first', exitCode: 1, edits: 3 },
       { command: 'second', exitCode: 0, edits: 5 },
     ],
+    ...(fails ? { risks: [expect.objectContaining({ item: 6 })] } : {}),
   })
   expect(sections[0]).toContain('Files it changed: a.ts.')
   if (fails) expect(sections[0]).toStartWith('## worker: add the store\nFAILED: Out of turns\n')
@@ -226,4 +227,20 @@ test('the signal reaches every explorer', async () => {
   await run([explorer('the store'), explorer('the routes')], stop.signal)
 
   expect(requests.map((one) => one.signal)).toEqual([stop.signal, stop.signal])
+})
+
+test('a worker that failed after it changed something leaves a risk to review, and none when it changed nothing', async () => {
+  const half = setup((_, own) => {
+    write(half.root, 'a.ts', '2\n')
+    own.edits = 1
+    throw failed('Out of turns')
+  })
+  await half.run([worker()])
+  expect(half.actions.risks).toEqual([{ item: 6, reason: 'a delegated worker changed files and failed before it said which risks apply' }])
+
+  const none = setup(() => {
+    throw failed('Out of turns')
+  })
+  await none.run([worker()])
+  expect(none.actions.risks ?? []).toEqual([])
 })
