@@ -147,7 +147,7 @@ export function createChat({ conversation, project, workspace, history, tasks, j
   const byChecks = new Set<string>()
   /** The risks named by whom the agent delegated to, until something is reviewed for them. */
   let delegated: Triage['risks'] = []
-  /** The files changed since then, which that review has to see. */
+  /** The files changed since then, which that review has to see, and those of a message that broke. */
   const unreviewed = new Set<string>()
   /** The last message that changed files broke before it could be judged. */
   let broken = false
@@ -303,9 +303,9 @@ export function createChat({ conversation, project, workspace, history, tasks, j
         // Such as a reviewer that broke: what it had to see is still there.
         const files = await since(workspace, tree).changes()
         changed(files)
-        broken = files.length > 0
+        broken ||= files.length > 0
         if (named) delegated = named
-        if (delegated.length > 0) for (const file of files) unreviewed.add(file)
+        for (const file of files) unreviewed.add(file)
         throw error
       })
       broken = false
@@ -319,10 +319,9 @@ export function createChat({ conversation, project, workspace, history, tasks, j
       }
 
       // One that could not conclude leaves them for the next.
-      if (outcome.review && outcome.review.status !== 'inconclusive') {
-        delegated = []
-        unreviewed.clear()
-      } else if (delegated.length > 0) for (const file of outcome.files) unreviewed.add(file)
+      if (outcome.review && outcome.review.status !== 'inconclusive') delegated = []
+      if (delegated.length > 0) for (const file of outcome.files) unreviewed.add(file)
+      else unreviewed.clear()
       if (outcome.review?.status === 'rejected') {
         blocked = { files: new Set([...(blocked?.files ?? []), ...outcome.files]), problems: problems(outcome.review) }
       } else if (outcome.review?.status === 'approved') blocked = undefined

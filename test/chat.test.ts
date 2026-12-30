@@ -286,6 +286,34 @@ test.each([
   expect(asked[0]).toContain('b.ts')
 })
 
+test('a second message that breaks, and changes nothing, does not let the first be committed', async () => {
+  const breaks = () => {
+    throw new TypeError('broken')
+  }
+  const { say, commit } = await setup({
+    turns: [
+      changing('b.ts', '2\n'),
+      (root) => {
+        write(root, 'a.ts', '2\n')
+        return breaks()
+      },
+      breaks,
+      talking,
+    ],
+  })
+  await say('first')
+  await say('second').catch(() => {})
+  expect((await commit()).status).toBe('unavailable')
+  await say('third').catch(() => {})
+
+  expect((await commit()).status).toBe('unavailable')
+
+  // Judged now, once.
+  expect(await say('what happened?')).toMatchObject({ files: ['a.ts'] })
+  expect((await say('and now?')).files).toEqual([])
+  expect((await commit()).status).toBe('committed')
+})
+
 test('a large task is still offered as a plan with something left to review', async () => {
   const { say, offered } = await setup({ turns: [stopped, big] })
   await say('do it')
