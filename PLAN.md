@@ -1096,7 +1096,7 @@ David asked to see the context and the cost all the time, and what is loaded as 
 - **The line is at the bottom, not at the top** (`tui/status.ts`). On the main screen of the terminal a line at the top scrolls away, and changing it clears the scrollback. Keeping it there needs the alternate screen, which has no scrollback of its own.
 - What the session spends is added up where every run of an agent ends (`RunWatch.end`), so failed runs, the planner and the reviewers count. `/compact` has no run and is added apart.
 - A run without a known price takes the cost off for the rest of the session: a partial sum would read as the whole.
-- The notes are named with whether they were cut: the `CLAUDE.md` of this repository was over the limit by 19 characters and nothing said so.
+- The notes are named with whether they were cut: the `CLAUDE.md` of this repository was over the limit by 19 characters and nothing said so. It was shortened on 2026-12-30, and it is read whole.
 - **Known limits.** The context and the cost change when a run ends, not during it. The notes are read again with each message, and named only as the screen opens.
 - Tried without tokens on a real pseudo-terminal, with a scripted model: opening, `/doctor`, a run that failed (counted), yellow at 86% and `/new`. With Bedrock, see the next section.
 

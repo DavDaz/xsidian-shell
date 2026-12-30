@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-xsidian-shell is a terminal agent, compiled with Bun, that sizes a request and does what it needs: answer it, make a small change, or plan a large one. `README.md` says what it does today. `PLAN.md` holds the working rules, the design decisions with their reasons, and the results of real runs: read its relevant section before changing a behavior.
+xsidian-shell is a terminal agent, compiled with Bun, that sizes a request and answers it, makes a small change or plans a large one. `README.md` says what it does today. `PLAN.md` holds the design decisions with their reasons and the results of real runs: read its relevant section before changing a behavior.
 
 ## Commands
 
@@ -19,7 +19,7 @@ bun run dev doctor                         # run from source; doctor calls no mo
 - There is no linter or formatter: match the surrounding style (no semicolons, single quotes, `.ts` in import paths).
 - Tests spend no tokens. **A request or `resume` calls Amazon Bedrock and spends money**, so do not run one unless asked.
 - `bun run dev` works on this repository. To try another project, run `dist/xsidian-shell` from its folder.
-- Routes that write need a terminal on stdin and stdout. Without one they stop before changing anything, so they cannot be tried from a non-interactive shell.
+- Routes that write need a terminal on stdin and stdout, so they cannot be tried from a non-interactive shell.
 
 ## Working rules
 
@@ -36,14 +36,11 @@ A change of behavior also updates `README.md` and, when it has a cause or a deci
 
 ## Design
 
-Start with the simplest design that works. As the code grows, look for where a pattern (creational, structural or behavioral) would improve it, such as repeated conditionals, duplication or a part that keeps changing, and introduce it then. When proposing one, name the pattern and the problem it solves.
+Start with the simplest design that works. Introduce a pattern once the code asks for it (repeated conditionals, duplication, a part that keeps changing), and name it and the problem it solves.
 
-- Encapsulate what varies.
-- Program to an interface, not an implementation.
-- Favor composition over inheritance.
-- Follow SOLID.
+Encapsulate what varies, program to an interface, favor composition over inheritance and follow SOLID.
 
-These never justify complexity ahead of need: the over-engineering limit above decides when an interface or a class is earned. `PLAN.md` ("SOLID" and "Patterns") shows how they apply today.
+None justifies complexity ahead of need: the over-engineering limit above decides. `PLAN.md` ("SOLID" and "Patterns") shows how they apply today.
 
 ## Architecture
 
@@ -54,7 +51,7 @@ These never justify complexity ahead of need: the over-engineering limit above d
 - `src/core/` holds the rules. It may import only its own files and `zod`; everything else arrives as a parameter. `test/architecture.test.ts` enforces it, and also rejects the text `process.`, `Bun.` or `console.` anywhere in core, comments included.
 - `src/adapters/` touches the outside world: Git, disk, shell, terminal, Strands.
 - `src/cli.ts` only wires the adapters into core and sets the exit code.
-- `src/adapters/tui/` is the screen `xsidian-shell` opens without a request. Its messages are one conversation (`core/chat.ts`). It asks through the same functions of `adapters/terminal.ts` as the command line: they receive a `Front` (printer, prompts and `watch`, which shows one run of an agent as it goes; on the screen `tui/steps.ts` draws it). While the screen is open nothing may write to the console. Its tests press keys on `test/fake-terminal.ts`.
+- `src/adapters/tui/` is the screen `xsidian-shell` opens without a request. Its messages are one conversation (`core/chat.ts`). It asks through the same functions of `adapters/terminal.ts` as the command line: they receive a `Front` (printer, prompts and `watch`, which shows one run of an agent as it goes; on the screen `tui/steps.ts` draws it, in the cards of `tui/card.ts`). While the screen is open nothing may write to the console.
 
 ### Flow
 
@@ -70,13 +67,13 @@ These never justify complexity ahead of need: the over-engineering limit above d
 
 Each step calls `AgentRunner.run()` (`core/agent-runner.ts`) with a fresh agent, an access level (`none`, `read`, `probe`, `write`), a turn limit and a reading budget. A `Conversation` is a runner that remembers until it is reset. There is one engine, Strands (`adapters/strands/agent.ts`), on Bedrock or on the model of a package; its second implementation is the fake of the tests. Its runner and its conversation are each a session of `adapters/strands/session.ts`, whose window (`window.ts`) summarizes the older messages near the limit of the model.
 
-The engine enforces what asking the model did not achieve: the last 2 turns are reserved for the answer, and a worker that has not tried to edit after `writeBy` turns loses its reading tools (`writingRule` in `core/agent-runner.ts`).
+The engine enforces what asking did not achieve: the last 2 turns are reserved for the answer, and a worker that has not tried to edit after `writeBy` turns loses its reading tools (`writingRule` in `core/agent-runner.ts`).
 
-The model of each step comes from `resolveModel` (`adapters/config.ts`): the `/model` of this session, `--model`, the project file, the saved choice, the default. A `provider/model` is one of a package: `modelOptions` (`adapters/extensions.ts`) adds how to create it, and `openModel` creates one. Whoever opens one closes it: each run its own, and the conversation on reset, on changing model and as the screen closes. `adapters/catalog.ts` knows the limits of the Bedrock models, from `bedrock-models.json`, our copy of a list of pi-ai (PLAN.md, "One engine", says how to update it); a new call to Bedrock must respect them.
+The model of each step comes from `resolveModel` (`adapters/config.ts`): the `/model` of this session, `--model`, the project file, the saved choice, the default. A `provider/model` is one of a package: `modelOptions` (`adapters/extensions.ts`) adds how to create it, and `openModel` creates one. Whoever opens one closes it: each run its own, and the conversation on reset, on changing model and as the screen closes. `adapters/catalog.ts` knows the limits of the Bedrock models, from `bedrock-models.json` (PLAN.md, "One engine", says how to update it); a new call to Bedrock must respect them.
 
 A failed run throws `AgentError`, which carries the tokens spent: catch it where the flow can go on, and still count them. `XsidianError` is for messages meant for the person.
 
-The budgets and turn constants come from measured real runs, noted beside them or in `PLAN.md`. Do not adjust them by guess.
+The budgets and turn constants come from measured runs: do not adjust them by guess.
 
 ### State of a large change
 
@@ -91,36 +88,36 @@ The interfaces in `core/project.ts` are split by permission, and each has one ad
 | `Project` | `git-project.ts` | Read only. Never shows ignored, excluded or sensitive files |
 | `Workspace` | `git-workspace.ts` | The only one that edits files for an agent. Checks every path first |
 | `Shell` | `shell.ts` | The only one that runs commands. `command-policy.ts` decides which run, which ask and which are blocked. What one does to the configuration is undone |
+| `Background` (in `shell.ts`) | `shell.ts`, held by `jobs.ts` | Leaves a command running, under the same policy. Only the agent of the screen has it. None outlives the program |
 | `History` | `git-history.ts` | The only one that branches and commits. Never pushes, deletes or rewrites |
-
-`adapters/extensions.ts` is the only module that runs the code of a package, and `test/architecture.test.ts` holds that.
 
 - The agent of the screen has its own tools (`adapters/strands/coding-tools/`) and reads through `adapters/open-files.ts`, not `Project`: any file, ignored or outside the project, but no secrets and nothing in `exclude`. It never writes there, and `bash` goes through `Shell`.
 - Only `adapters/packages.ts` downloads packages, to `~/.xsidian-shell/packages/`. It saves only the documents of their skills, unless the person accepts the code one declares in `xsidian.extensions`; no installation script runs. Their skills (`adapters/skills.ts`) are third-party text: only the agent of the screen, the planner and the worker get them, never a reviewer, and nothing in them grants a permission. With skills installed, the shell also asks before a command downloads a program and runs it.
+- Listen to the signals before a command is launched, and put the configuration back before that stops: the other order left commands running (PLAN.md, "Background commands").
 - Run Git only through `runGit()`: no shell, with hooks and `core.fsmonitor` disabled. The one exception is `GitProject.open`, which finds the root with `rev-parse`.
 - Text from a model or a command goes through `clean`, `cleanLines` or `visible` before it is printed. A command shown to the person uses `visible`, which escapes hidden characters instead of removing them.
 - The configuration is a strict Zod object, so an unknown field is an error. A new field goes in `adapters/config.ts` and in the table of `README.md`.
 - The build flags keep the executable from loading the `.env` or `bunfig.toml` of the project where it runs, and `--compile-autoload-package-json` lets the code of a package find its dependencies. Keep them.
-- Code of a package runs only once the person accepted it in `add`, and only for a request, `resume` or the screen. It has all the permissions of the person, so nothing here limits it. Through the API it can only add models (PLAN.md, "Packages with code"). The extensions of Pi and other engines stay out ("One engine"): of Pi, only `pi-tui` is used, and `test/architecture.test.ts` holds that.
+- Code of a package runs only in `adapters/extensions.ts`, once the person accepted it in `add`, and only for a request, `resume` or the screen. It has all the permissions of the person. Through the API it can only add models (PLAN.md, "Packages with code"). The extensions of Pi and other engines stay out ("One engine"): of Pi, only `pi-tui` is used. `test/architecture.test.ts` holds both.
 
 ## Tests
 
-`test/` mirrors the modules. Use the existing helpers instead of new mocks:
+Use the existing helpers instead of new mocks:
 
 - `fakeRunner(...replies)`: a fake `AgentRunner` for core logic. It validates replies against the schema and records the requests.
 - `fakeProject(files, contents)`: an in-memory `Project`.
 - `ScriptedModel`: a Strands model that plays tool calls, for the real agent loop.
 - `tempRepo(files)`: a real temporary Git repository, for the adapters and end-to-end routes.
-- `triageData(overrides)`: a valid triage answer.
-- `fakeRegistry(files, published)`: a `fetch` that answers as the npm registry for one package.
+- `triageData(overrides)`: a valid triage answer. `fakeRegistry(files, published)`: the npm registry for one package.
+- `FakeTerminal`: a terminal in memory, to press keys on the screen and read it.
 - `providerSource(id)` and `modelSource(answer)`: the source of a package with code, for the loader and the program. `cli.test.ts` runs the program with a home of its own and no way to reach AWS.
 
 ## Our own packages
 
-`packages/` holds packages for xsidian-shell that are not part of the program: they are installed with `add ./packages/<name>`. `xsidian-package-creator` is a skill whose `references/guide.md` is the guide for authors: a change to what a package can bring updates it.
+`packages/` holds packages that are not part of the program, installed with `add ./packages/<name>`. The guide for authors is `references/guide.md` of `xsidian-package-creator`: a change to what a package can bring updates it.
 
 ## Not part of the application
 
-`.claude/skills/` (installed AWS skills) is most of the tracked files. Leave it out of searches and of feature commits. `.engram/` (synced memory) is private: Git ignores all of it but `config.json`, which only names the project, and the rest must never be committed, as this repository is public.
+`.claude/skills/` (installed AWS skills) is most of the tracked files. Leave it out of searches and commits. `.engram/` (synced memory) is private and this repository is public: never commit any of it but `config.json`.
 
 What is ported from another project is named, with its license, in `THIRD_PARTY_NOTICES.md`: a new port adds its entry.
