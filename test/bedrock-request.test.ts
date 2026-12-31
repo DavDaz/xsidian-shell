@@ -141,7 +141,7 @@ test.each([
   expect(sent.some((input) => 'additionalModelRequestFields' in input)).toBe(false)
 })
 
-const adaptive = (effort: string) => ({ thinking: { type: 'adaptive' }, output_config: { effort } })
+const adaptive = (effort: string) => ({ thinking: { type: 'adaptive', display: 'summarized' }, output_config: { effort } })
 const budget = (tokens: number) => ({ thinking: { type: 'enabled', budget_tokens: tokens }, anthropic_beta: ['interleaved-thinking-2025-05-14'] })
 
 test.each([

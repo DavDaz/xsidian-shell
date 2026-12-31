@@ -1246,6 +1246,16 @@ David asked for the opening of the screen to look as that of Pi: `[Context]`, `[
 - The titles without content are left out, except `[Context]`: a project without notes is worth knowing. That the code of the extensions runs with all the permissions of the person is still said.
 - The warnings come after the three parts, not between them.
 
+### The thoughts of the agents (2026-12-31, branch `feat/show-thinking`)
+
+David asked to see what the agent thinks. Decided by David: always whole, as in gentle-shell, in italics and with a color, for every agent.
+
+- **Where:** those of the conversation go to its history. Those of the other agents are in their card once opened with Ctrl+O, and in `/agents`: a closed card shows only steps. The command line shows none, as it shows no words between tools either.
+- **Each thought is told when it is whole**, not word by word, and at once: unlike the words of a turn, it can never be the answer.
+- **Claude from 4.6 is asked for `display: 'summarized'`.** Without it the newer ones send the block empty. Taken from pi-ai, which leaves it out on GovCloud, where it is refused. **Known limit:** the catalog has no Claude of GovCloud (`us-gov.`), so none gets an effort, but an id without a region, used with an effort in a GovCloud region, would be refused.
+- They are text of a model, so they are cleaned like the rest.
+- **Tried on Bedrock** (approved by David): one run each with a tool. Kimi K3.1 and gpt-oss-120b, with `low`, gave their thoughts; Ergo gave none. Then the real screen on a pseudo-terminal with Kimi K3.1 and no effort, about 0.05 USD: the thoughts of the conversation were in the history, and those of the explorer it delegated to in its card with Ctrl+O. **Not tried:** Claude, which the account does not have.
+
 ## Resume a document in gentle-shell
 
 `gentle-shell` runs apart from Pi, in `~/.gentle-shell`, and uses the AWS credentials of the terminal.

@@ -88,6 +88,8 @@ export interface Summarized {
 export interface RunWatch {
   /** What the model said before asking for a tool. */
   text(text: string): void
+  /** What the model reasoned, told as soon as it is whole. Not every model gives it. */
+  thought?(text: string): void
   call(call: ToolCall): void
   result(result: ToolResult): void
   summarized?(summary: Summarized): void

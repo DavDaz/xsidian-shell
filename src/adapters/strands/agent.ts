@@ -216,7 +216,7 @@ export function logWarningsTo(write: (text: string) => void): void {
 /** The tokens of thought of an older Claude, which takes no level. */
 const BUDGETS: Partial<Record<Effort, number>> = { low: 2_048, medium: 8_192, high: 16_384 }
 
-type EffortFields = Record<string, JSONValue> & { thinking?: { type: string; budget_tokens?: number } }
+type EffortFields = Record<string, JSONValue> & { thinking?: { type: string; display?: string; budget_tokens?: number } }
 
 /** What asks a model of Bedrock for that effort, in the shape its family takes. */
 function effortFields(model: string, effort: Effort): EffortFields | undefined {
@@ -224,7 +224,8 @@ function effortFields(model: string, effort: Effort): EffortFields | undefined {
   const id = model.replace(/^(us-gov|us|eu|apac|au|jp|ca|in|global)\./, '')
   if (id.startsWith('anthropic.')) {
     const [, major, minor = 0] = /claude-[a-z]+-(\d)(?:-(\d)(?!\d))?/.exec(id) ?? []
-    if (Number(major) * 10 + Number(minor) >= 46) return { thinking: { type: 'adaptive' }, output_config: { effort } }
+    // The newer ones think without giving the text unless asked for it.
+    if (Number(major) * 10 + Number(minor) >= 46) return { thinking: { type: 'adaptive', display: 'summarized' }, output_config: { effort } }
     const budget = BUDGETS[effort]
     return budget ? { thinking: { type: 'enabled', budget_tokens: budget }, anthropic_beta: ['interleaved-thinking-2025-05-14'] } : undefined
   }
