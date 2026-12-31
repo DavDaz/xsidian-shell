@@ -5,6 +5,7 @@ import { z } from 'zod'
 import type { Actions } from '../../../core/agent-runner.ts'
 import type { Shell } from '../../../core/project.ts'
 import type { Jobs, JobStart } from '../../jobs.ts'
+import { NotRun } from '../tools.ts'
 import { printed } from './jobs.ts'
 import { collectOutput } from './output.ts'
 import { MAX_BYTES, MAX_LINES } from './truncate.ts'
@@ -15,8 +16,8 @@ const MAX_TIMEOUT_MS = 2 ** 31 - 1
 const after = (text: string, status: string) => (text ? `${text}\n\n${status}` : status)
 
 function refused({ blocked }: { blocked?: string }): Error {
-  if (blocked) return new Error(`Blocked, so it did not run: ${blocked}. Do not try it another way.`)
-  return new Error('The person refused to run it. Do not ask for it again.')
+  if (blocked) return new NotRun(`Blocked, so it did not run: ${blocked}. Do not try it another way.`)
+  return new NotRun('The person refused to run it. Do not ask for it again.')
 }
 
 /** What is said of a command started in the background: it may have ended already. */

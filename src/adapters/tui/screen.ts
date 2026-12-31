@@ -17,6 +17,7 @@ import {
   type EditorTheme,
   truncateToWidth,
   type Terminal,
+  type TerminalColors,
 } from '@earendil-works/pi-tui'
 import type { RunWatch } from '../../core/agent-runner.ts'
 import { mayHoldKey } from '../arguments.ts'
@@ -24,13 +25,14 @@ import type { Phase } from '../config.ts'
 import { cleanLines, formatElapsed } from '../report.ts'
 import type { Front } from '../terminal.ts'
 import { createAgentsView } from './agents.ts'
+import { fillFor, type Fill } from './block.ts'
 import { createCompletion, type Completion } from './complete.ts'
 import { CoveringScreen } from './covering.ts'
 import type { ShownJobs } from './jobs.ts'
 import { markdown } from './markdown.ts'
-import { dim, paint } from './paint.ts'
+import { cyan, dim, italic, paint } from './paint.ts'
 import { createPrompts, type Hold, type Open, type ScreenPrompts } from './prompts.ts'
-import { agentName, agentWindow, speaking, type ShownRun } from './steps.ts'
+import { agentName, agentWindow, speaking, type Seen, type ShownRun } from './steps.ts'
 
 /** What `read` gives when a turn is to start by itself, with no message of the person. */
 export const WOKEN = Symbol('woken')
@@ -163,7 +165,24 @@ export function createScreen(
   const working = new Set<{ name: string; since: number }>()
   /** Moves the time on the spinner while any works. */
   let clock: ReturnType<typeof setInterval> | undefined
-  const seen = { open: () => expanded, changed: () => tui.requestRender(), crowded: () => working.size > 1 }
+  /** How long questions were open, and since when one is. */
+  let answering = 0
+  let askedAt: number | undefined
+  /** The background of the terminal is asked for as the screen opens, and few say it late. */
+  let fill: Fill | undefined
+  /** The model of the conversation is being waited for. */
+  let thinking = false
+  const seen: Seen = {
+    open: () => expanded,
+    changed: () => tui.requestRender(),
+    crowded: () => working.size > 1,
+    now: () => (askedAt ?? performance.now()) - answering,
+    fill: (state) => fill?.(state),
+    waiting: (on) => {
+      thinking = on
+      tui.requestRender()
+    },
+  }
   /** Ends the read in course with WOKEN, when nothing is in the way. */
   let wake: (() => void) | undefined
   // Later, so the key being answered has done all it does.
@@ -192,6 +211,12 @@ export function createScreen(
       if (queue.length > QUEUE_ROWS) rows.push(`+${queue.length - QUEUE_ROWS} more`)
       return rows.map((row) => dim(truncateToWidth(row, width, '…')))
     },
+    invalidate: () => {},
+  }
+
+  /** Under the history and not in it, so nothing is left of it. */
+  const pondering: Component = {
+    render: (width) => (thinking ? [truncateToWidth(italic(cyan('Thinking...')), width, '…')] : []),
     invalidate: () => {},
   }
 
@@ -235,7 +260,7 @@ export function createScreen(
   function draw(): void {
     const asked = layers.at(-1)
     // The spinner changes all the time: under a tall message it would be above what is in sight, and clear the scrollback.
-    const own = base === 'idle' ? [] : base === 'working' ? [waiting, field, spinner] : [editor]
+    const own = base === 'idle' ? [] : base === 'working' ? [pondering, waiting, field, spinner] : [editor]
     const current: Component[] = asked ? [...asked.parts, ...(unread() > 0 ? [notYet] : [])] : own
     spin(current.includes(spinner))
 
@@ -280,6 +305,11 @@ export function createScreen(
 
   /** Something was opened or closed, so the keys may go somewhere else. */
   function arrange(): void {
+    if (layers.length > 0) askedAt ??= performance.now()
+    else if (askedAt !== undefined) {
+      answering += performance.now() - askedAt
+      askedAt = undefined
+    }
     if (layers.length === 0) for (const part of held.splice(0)) history.addChild(part)
     draw()
     tui.setFocus(layers.at(-1)?.focus ?? (base === 'idle' ? null : editor))
@@ -473,6 +503,11 @@ export function createScreen(
   tui.addChild(history)
   tui.addChild(below)
   tui.start()
+  const learn = ({ background }: TerminalColors) => {
+    fill = fillFor(background)
+    if (fill && !stopped) tui.requestRender()
+  }
+  void tui.queryTerminalColors({ timeoutMs: 200, onLateReply: learn }).then(learn)
 
   return {
     interactive: true,

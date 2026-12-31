@@ -9,6 +9,8 @@ export interface Call {
   say?: string
   /** Reasons with this before anything else. */
   think?: string
+  /** Thinks without letting it be read, as a provider that hides it. */
+  hides?: boolean
   /** The answer is cut at the output limit, so its tool calls must not run. */
   cut?: boolean
   /** What the model says it was given, 100 by default. Strands measures the context from it. */
@@ -56,12 +58,12 @@ export class ScriptedModel extends Model {
       this.results.push(block.content.map((part) => (part.type === 'textBlock' ? part.text : '')).join(''))
     }
 
-    const { name, input, cut, text, say, think, inputTokens } = this.next(this)
-    const thinking = think === undefined
+    const { name, input, cut, text, say, think, hides, inputTokens } = this.next(this)
+    const thinking = think === undefined && !hides
       ? []
       : [
           { type: 'modelContentBlockStartEvent' },
-          { type: 'modelContentBlockDeltaEvent', delta: { type: 'reasoningContentDelta', text: think } },
+          { type: 'modelContentBlockDeltaEvent', delta: { type: 'reasoningContentDelta', ...(hides ? { redactedContent: new Uint8Array([1, 2]) } : { text: think }) } },
           { type: 'modelContentBlockStopEvent' },
         ]
     if (text !== undefined) {

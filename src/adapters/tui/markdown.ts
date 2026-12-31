@@ -26,6 +26,9 @@ const THEME: MarkdownTheme = {
 /** What the agent reasons, told apart from what it says. */
 export const thought = (text: string) => markdown(text, { color: cyan, italic: true })
 
+/** Said of a thought its provider does not let be read. */
+export const hiddenThought = (): Component => new Text(italic(cyan('[Reasoning redacted]')), 0, 0)
+
 export function markdown(text: string, look?: DefaultTextStyle): Component {
   const safe = cleanLines(text)
   // Without the other two a `$NAME` is read as a formula, and a list numbered 1 and 3 comes out as 1 and 2.

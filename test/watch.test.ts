@@ -71,6 +71,24 @@ test('tells what the model thinks as it does, also before the answer, and nothin
   expect(said).toEqual(['thought: I must add.', 'text: Looking.', 'call', 'result', 'call', 'result', 'thought: It is three.'])
 })
 
+test('tells of a thought that is hidden, once a turn, and each time the model is waited for', async () => {
+  const told: string[] = []
+  const watch: RunWatch = {
+    text: () => {},
+    thought: () => told.push('thought'),
+    hidden: () => told.push('hidden'),
+    waiting: () => told.push('waiting'),
+    call: () => told.push('call'),
+    result: () => told.push('result'),
+    end: () => told.push('end'),
+  }
+  const model = playing({ ...add, hides: true }, add, { ...report, think: ' ' })
+
+  await createStrandsConversation({ model: 'unused' }, () => [echo()], model, () => watch).run(request)
+
+  expect(told).toEqual(['waiting', 'hidden', 'call', 'result', 'waiting', 'call', 'result', 'waiting', 'end'])
+})
+
 test('says what the run is about to whoever makes its watch', async () => {
   const { about, run } = converse(playing())
 

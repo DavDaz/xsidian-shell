@@ -40,6 +40,9 @@ const RUN_IN_COPY = 'Runs a shell command at the root of a temporary copy of the
 /** How `run_command` starts what a command that passed gave. */
 const PASSED = 'Exit code 0\n'
 
+/** Thrown by a tool that was not let run. */
+export class NotRun extends Error {}
+
 /**
  * Whether a call did what it was asked, for whoever shows it. `run_command` answers in words also when the command
  * fails or does not run, as the model is to read why and go on.
