@@ -26,7 +26,7 @@ Branch `feat/save-conversation`. No push nor merge without asking. No paid run w
 - [x] T2 Messages and task list (S5, S6). Route: worker. Risk: none. Commit: 40f229e.
 - [x] T3 Files, limits and the closed folder (S7-S9, and the setting of S12). Route: worker. Risk: items 1 and 2. Commit: 6d14623.
 - [x] T4 Screen, command line and documents (S10-S13). Route: worker. Risk: items 1, 2, 3 and 4. Commit: a38db43.
-- [x] T5 S14 on the built program, two independent verifications and the native review. The paid trial with Bedrock is left to the user.
+- [x] T5 S14 on the built program, two independent verifications and the native review. The paid trial passed, see L14.
 
 ## Log
 
@@ -44,3 +44,4 @@ Branch `feat/save-conversation`. No push nor merge without asking. No paid run w
 - **L11 (decision)** The native review goes over the final code in parts by area, on commits of a temporary worktree with the same content, as the commits in order hold defects already fixed.
 - **L12 (evidence, native review)** Final code of 96557dd in parts: the chat (risk, reliability), the files (risk, resilience, reliability) and the screen (the same three) approved, 12 notes, none blocking. Messages and task list: not due. Documents: not sent. The notes worth fixing are in ba1c42b, test first, but for the sync to the disk, which has no test; others are limits in PLAN.md. `bun run build`: 2780 pass, 0 fail.
 - **L13 (evidence)** The review of ba1c42b blocked it: a deletion whose write failed left the program on another conversation, which the next save would write over. Fixed test first in 08ddde9, validated and approved. `bun run build`: 2781 pass, 0 fail. Left for the user: the paid trial with Bedrock, and push or merge.
+- **L14 (user, 2026-12-31)** "si y si has el push si sale bien", to the paid trial with a cap of 0.50 USD and the merge. It passed with Kimi K3.1 for about 0.10 USD; what was done is in PLAN.md.
