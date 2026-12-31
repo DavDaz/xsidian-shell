@@ -206,7 +206,7 @@ export async function login(to: string | undefined, { print, prompts }: Asked, d
   flags.login = { key, saved: today }
   const accepted = result.kind === 'accepted' ? 'Amazon Bedrock accepted the key. ' : ''
   print(`\n${accepted}Saved in ~/.xsidian-shell, in a file only your user can read.\n${inUse()}`)
-  if (result.kind === 'accepted') print(`\n${await deps.ready(resolveModel(config, flags, 'chat'))}`)
+  print(`\n${result.kind === 'accepted' ? await deps.ready(resolveModel(config, flags, 'chat')) : 'Whether the model can be used was not checked either.'}`)
   return true
 }
 

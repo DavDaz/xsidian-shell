@@ -13,7 +13,7 @@ export interface Offer {
   enabled: boolean
 }
 
-export type Offered = (options: ModelOptions) => Promise<Offer[]>
+export type Offered = (options: ModelOptions, signal?: AbortSignal) => Promise<Offer[]>
 
 /** How many models are asked about at once. */
 const AT_ONCE = 10
@@ -43,16 +43,16 @@ export async function checkKey(options: ModelOptions & { apiKey: string }): Prom
 }
 
 /** The inference profiles of the region, and the models that are called without one. */
-export const offeredByAws: Offered = async (options) => {
+export const offeredByAws: Offered = async (options, abortSignal) => {
   const client = await controlPlane(options)
   /** The id to call, and the model behind it: several profiles share one. */
   const found: { id: string; model: string }[] = []
-  for await (const page of paginateListInferenceProfiles({ client }, {})) {
+  for await (const page of paginateListInferenceProfiles({ client }, {}, { abortSignal })) {
     for (const { inferenceProfileId: id, models } of page.inferenceProfileSummaries ?? []) {
       found.push({ id: id!, model: models?.[0]?.modelArn?.split('/').at(-1) ?? id! })
     }
   }
-  const { modelSummaries = [] } = await client.send(new ListFoundationModelsCommand({ byOutputModality: 'TEXT' }))
+  const { modelSummaries = [] } = await client.send(new ListFoundationModelsCommand({ byOutputModality: 'TEXT' }), { abortSignal })
   for (const { modelId, inferenceTypesSupported } of modelSummaries) {
     if (inferenceTypesSupported?.includes('ON_DEMAND')) found.push({ id: modelId!, model: modelId! })
   }
@@ -63,7 +63,7 @@ export const offeredByAws: Offered = async (options) => {
   for (let from = 0; from < models.length; from += AT_ONCE) {
     await Promise.all(
       models.slice(from, from + AT_ONCE).map(async (modelId) => {
-        const answer = await client.send(new GetFoundationModelAvailabilityCommand({ modelId })).catch(() => undefined)
+        const answer = await client.send(new GetFoundationModelAvailabilityCommand({ modelId }), { abortSignal }).catch(() => undefined)
         if (answer?.agreementAvailability?.status === 'NOT_AVAILABLE') refused.add(modelId)
       }),
     )
@@ -76,11 +76,18 @@ export async function readiness(options: ModelOptions, offered: Offered = offere
   const model = clean(options.model)
   if (namesProvider(options.model)) return `The conversation uses ${model}, of a package: /model on the screen chooses one of Amazon Bedrock.`
   const region = await bedrockRegion(options)
+  // What is asked is stopped too: left open, it would keep the program from ending.
+  const asking = new AbortController()
   let timer: Timer | undefined
-  const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error('AWS took too long to answer.')), ms)))
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error('AWS took too long to answer.'))
+      asking.abort()
+    }, ms)
+  })
   try {
     // Not by the catalog, as one it does not know can be used too.
-    const found = (await Promise.race([offersFrom(options, offered), late])).find(({ id }) => id === options.model)
+    const found = (await Promise.race([offersFrom(options, offered, asking.signal), late])).find(({ id }) => id === options.model)
     const name = catalogModel(options.model)?.name ?? model
     if (found?.enabled) return `Ready: ${name} can be used in ${region}.`
     const missing = found
@@ -94,8 +101,8 @@ export async function readiness(options: ModelOptions, offered: Offered = offere
   }
 }
 
-const offersFrom = (options: ModelOptions, offered: Offered): Promise<Offer[]> =>
-  offered(options).catch((thrown: unknown) => {
+const offersFrom = (options: ModelOptions, offered: Offered, signal?: AbortSignal): Promise<Offer[]> =>
+  offered(options, signal).catch((thrown: unknown) => {
     const error = bedrockError(thrown, options.apiKey) as Error
     throw new XsidianError(`AWS did not list the models: ${clean(`${error.name}: ${error.message}`)}`)
   })

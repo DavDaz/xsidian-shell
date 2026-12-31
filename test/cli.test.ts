@@ -1068,6 +1068,41 @@ test('login ends when aws does, though the browser it opened keeps its error str
   expect(performance.now() - started).toBeLessThan(8_000)
 }, 30_000)
 
+test.each([
+  ['signing in to AWS', ['login'], 0],
+  ['saving a key', ['login', 'bedrock'], 0],
+])('login ends though AWS never answers, %s', async (_, args, code) => {
+  const home = tempDirectory()
+  const project = tempRepo({ 'xsidian-shell.config.json': DEV })
+  const hung = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    idleTimeout: 0,
+    fetch: (request) => (new URL(request.url).pathname.startsWith('/inference-profiles') ? new Promise<Response>(() => {}) : Response.json({ modelSummaries: [] })),
+  })
+  try {
+    const { child, press, sees } = terminal(home, project, args, { ...fakeAws(home), AWS_ENDPOINT_URL_BEDROCK: `http://127.0.0.1:${hung.port}` })
+    if (args.length === 1) {
+      await sees('Log in to what?')
+      await press('\r')
+      await sees('Where is your browser?')
+      await press('\r')
+      await sees('Code: ')
+      await press('good\r')
+    } else {
+      await sees('Amazon Bedrock API key (not shown)')
+      await press(KEY)
+      await press('\r')
+    }
+    await Bun.sleep(10_000)
+    await sees('AWS took too long to answer.')
+
+    expect(await Promise.race([child.exited, Bun.sleep(3_000).then(() => 'alive')])).toBe(code)
+  } finally {
+    await hung.stop(true)
+  }
+}, 40_000)
+
 test('login on the command line asks in a hidden field, and logout removes the key', async () => {
   const home = tempDirectory()
   const project = tempRepo({ 'a.ts': 'a\n' })

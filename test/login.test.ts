@@ -162,6 +162,7 @@ test.each([
   expect(asked[1]).toMatchObject({ kind: 'confirm', message: 'Save it anyway?', initialValue: false })
   expect((await loadKey(deps.home)) !== undefined).toBe(saved)
   expect(said()).not.toContain('accepted the key')
+  expect(said().includes('Whether the model can be used was not checked either.')).toBe(saved)
   // It could not be asked about a moment ago.
   expect(said()).not.toContain('Ready with')
 })
