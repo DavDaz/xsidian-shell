@@ -96,16 +96,22 @@ export interface LensReading {
 export async function runLenses(runners: Record<Lens, AgentRunner>, lenses: Lens[], given: Reading, signal?: AbortSignal): Promise<LensReading> {
   const done: { run?: ReviewRun; data?: LensReport; error?: string }[] = []
   let next = 0
+  let broken = false
   const reader = async () => {
-    while (next < lenses.length) {
+    while (!broken && next < lenses.length) {
       const index = next++
       const lens = lenses[index]!
       done[index] = signal?.aborted
         ? { error: STOPPED }
-        : await read(runners[lens], `review-${lens}`, lensInstructions(lens, given.maxTurns), LensReport, given)
+        : await read(runners[lens], `review-${lens}`, lensInstructions(lens, given.maxTurns), LensReport, given).catch((error: unknown) => {
+            broken = true
+            throw error
+          })
     }
   }
-  await Promise.all(Array.from({ length: Math.min(AT_ONCE, lenses.length) }, reader))
+  // An error that is not of a run ends the review, once no lens is left at work: it would outlive the copy and the request.
+  const readers = await Promise.allSettled(Array.from({ length: Math.min(AT_ONCE, lenses.length) }, reader))
+  for (const one of readers) if (one.status === 'rejected') throw one.reason
 
   // In the order they were chosen, not the one they ended in.
   return {

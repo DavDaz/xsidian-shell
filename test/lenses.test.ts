@@ -522,3 +522,32 @@ test('a validator that fails leaves the blocker and its tokens are counted', asy
   expect(names(result)).toEqual(['review-validator'])
   expect(result.tokens).toEqual(spent(1))
 })
+
+test('after a lens that breaks no other starts, and the review ends once those at work do', async () => {
+  let release = () => {}
+  let ended = false
+  const slow: AgentRunner = {
+    async run(request) {
+      await new Promise<void>((done) => (release = done))
+      ended = true
+      return { data: request.schema.parse({ findings: [] }) as never, tokens: FAKE_TOKENS, turns: 1 }
+    },
+  }
+  const fake = reviewers({ verify: choosing(...LENSES) })
+  fake.verifier.lenses!.risk = {
+    async run() {
+      throw new Error('a bug')
+    },
+  }
+  fake.verifier.lenses!.resilience = slow
+
+  const result = review(fake.verifier).then(
+    () => 'ended',
+    (error: Error) => `${error.message}, ended: ${ended}`,
+  )
+  await Bun.sleep(5)
+  release()
+
+  expect(await result).toBe('a bug, ended: true')
+  expect(fake.fakes.reliability.requests).toHaveLength(0)
+})
