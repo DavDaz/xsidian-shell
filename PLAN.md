@@ -1291,6 +1291,59 @@ Phase 3 of "Models and profiles", after the skill of gentle-shell with the same 
   - The change of "The thoughts of the agents" (20,000 characters of diff, no checks): `APPROVED`, with one advisory note from each judge, both the limit of GovCloud that section tells. Two lenses had called it a blocker. 0.40 USD, 0.19 and 0.21 each, and 8 minutes, as judge A took 8m09s and judge B 2m15s.
   - Not tried: a second round, two different models, a large diff.
 
+### Saving the conversation (2026-12-31, branch `feat/save-conversation`)
+
+David asked to use more of what Strands gives instead of copying gentle-shell, and took saving a conversation out of "Out of scope for now". He approved this plan and its decisions the same day. What is said of the SDK was read in 1.29.0 and not run.
+
+**The rule for the pieces of Strands.** The mechanisms are of Strands; permissions, flow and verdicts are ours. Something new looks first at what Strands has. Something that works is replaced only if that deletes code and loses no guarantee. By that rule:
+
+| Piece | Decision | Why |
+|---|---|---|
+| `takeSnapshot` and `loadSnapshot` of the agent | Use | They turn the messages into JSON and back, summaries included |
+| `SessionManager` | No | As an agent starts it puts the saved messages over the ones given to it, and `use` and `summarizeAt` open a new agent with the history of the last one. It also writes a file apart from our state, and the two could disagree |
+| `HumanInTheLoop` | No, as before | `verify` commands do not pass through Strands, and its question shows the input without `visible` |
+| `makeSubagent` | No | `phases/delegate.ts` exists. The child gets no hooks of ours, and the tool gives it no turn limit of its own |
+| `Todos`, `AgentSkills`, `GoalLoop` | No | They do less than ours: no `blocked`, `dropped` or notes; `disable-model-invocation` ignored; no checks from before the change |
+
+**What is saved,** in one file for each conversation, with a version and a strict Zod schema:
+
+- The messages, from `takeSnapshot({ include: ['messages'] })`. Not the system prompt, which each message sets again.
+- The tokens they take of the window, and the model.
+- The task list.
+- Of `core/chat.ts`: what the person said, `lastMessage`, `wanted`, `decided`, `note`, `pending`, `theirs`, `byChecks`, `unjudged`, `unreviewed`, `broken`, `blocked`, and of `last` only what `/commit` reads.
+- The commit of `HEAD`, the branch and a hash of the diff of each uncommitted file, to know if the project moved.
+
+**What is not saved:** approvals, which are asked again; the result of the checks, which run again; background commands and explorers, which end with the program. The agent is told that those ended.
+
+**Where:** `~/.xsidian-shell/conversations/<hash of the project root>/<id>.json`, outside the project so that it is never committed. Written to a temporary file and renamed, 0600, in folders 0700, and a link is not followed, as `credentials.ts`. One adapter alone touches them.
+
+**When:** after each message, also a stopped or failed one, once `close()` has repaired the history; and after `/commit`, `/compact`, `/judge` and a large change. A save that fails is said and does not stop the conversation. If the file is no longer the one last written, because another terminal has the same conversation, it goes on in a new file.
+
+**Going on with one:** `/resume` is already for large changes, so `/continue` lists the conversations of this project, newest first, and `--continue` opens the last one. `/new` starts another file and keeps the old one.
+
+- **The project is as it was:** everything goes on, `/commit` included.
+- **It moved** (another commit or branch, or a file with another hash): the agent is told which files to read again. A changed file that was pending counts as unreviewed, and `/commit` refuses until a message has it checked.
+- **What a review blocked stays blocked** in both cases, by the same rule as today: until a review finds it fixed or its files have no changes.
+- **Another model:** the thoughts are left out, as `/model` does. A model of a package that keeps the conversation on its side cannot go on with it, and that is said.
+- **A file that is broken or of another version** is said, not opened and not overwritten.
+
+**Safety.** The file holds in clear what the agent read and what commands printed, so a secret printed by a command may be in it. The tools of the agent and `command-policy.ts` refuse the folder, as they do `credentials.json`: otherwise the agent could read other projects or remove a block. The same known limit holds: the policy is not a sandbox. A text with the shape of a key is taken out before it is written. Nothing in the file grants a permission.
+
+**Decided by David:**
+
+1. Saved by default, said on opening, with a setting to turn it off: its main use is a terminal that closed without warning.
+2. Kept 30 days, and at most 20 for each project, deleted as the screen opens. `/continue` can also delete one.
+3. The names are `/continue` and `--continue`.
+
+**Slices,** each test first and with its commit:
+
+1. The state of `chat.ts` and of the task list out and back in, in core, with the rule for a project that moved.
+2. The messages out and back in, in `strands/session.ts`, with a summary, a failed run and a change of model.
+3. The adapter of the files, and the folder closed to the agent.
+4. `/continue`, `--continue`, the setting, the deleting, and `README.md`.
+
+**Done when** the program is killed after a review blocked a change, opened again with `--continue`, and `/commit` still refuses, with the task list and the history in place.
+
 ## Resume a document in gentle-shell
 
 `gentle-shell` runs apart from Pi, in `~/.gentle-shell`, and uses the AWS credentials of the terminal.
@@ -1306,7 +1359,7 @@ Then ask: `Resume the feature in odd/tasks/<feature>.md`. It spends tokens.
 
 ## Out of scope for now
 
-Saving a conversation, parallel writers, an HTML canvas for screens, a terminal UI beyond the simple screen and its status line, memory across sessions, MCP, the themes and prompts of packages, the tools and commands they could add ("Packages with code" adds models only), the extensions of Pi (see "One engine"), providers of models built in besides Amazon Bedrock, and AWS deployment.
+Parallel writers, an HTML canvas for screens, a terminal UI beyond the simple screen and its status line, memory across sessions, MCP, the themes and prompts of packages, the tools and commands they could add ("Packages with code" adds models only), the extensions of Pi (see "One engine"), providers of models built in besides Amazon Bedrock, and AWS deployment.
 
 ## Technical decisions
 
