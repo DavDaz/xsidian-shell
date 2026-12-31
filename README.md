@@ -112,6 +112,7 @@ Nothing needs to be done to go on with your AWS credentials. To use an API key o
 | `/login [bedrock]` | [Saves an API key](#signing-in-with-an-api-key) of Amazon Bedrock, pasted where it is not shown |
 | `/logout` | Removes the saved key |
 | `/commit` | Commits what xsidian-shell changed |
+| `/judge [from]` | Has two judges look at a change, and corrects what blocks it if you say so. [Judging a change](#judging-a-change) |
 | `/doctor` | Checks Git, the configuration, the visible files and which credential would be used; calls no model |
 | `/resume [feature]` | Continues a large change |
 | `/exit` | Leaves |
@@ -228,6 +229,9 @@ Each agent may have a model and an effort, kept as profiles in `~/.xsidian-shell
 │   review-reliability  inherit → global.amazon.ergo-1.0                  –              │
 │   review-refuter      inherit → global.amazon.ergo-1.0                  –              │
 │   review-validator    inherit → global.amazon.ergo-1.0                  –              │
+│   judge-a             inherit → global.amazon.ergo-1.0                  –              │
+│   judge-b             inherit → global.amazon.ergo-1.0                  –              │
+│   judge-fix           inherit → global.amazon.ergo-1.0                  –              │
 │                                                                                        │
 │ The agent of the screen: it converses with you, edits and delegates.                   │
 │ Model: global.anthropic.claude-sonnet-5-5                                              │
@@ -236,7 +240,7 @@ Each agent may have a model and an effort, kept as profiles in `~/.xsidian-shell
 ╰────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
-The tabs are the profiles. Each row of the table is an agent: `orchestrator` is the agent of the screen (`chat` in the file), `xsidian-ai-worker` makes the changes (`work`), and `explore`, `plan`, `triage` and `verify` are the others. The six `review-…` ones are those of [a review](#lenses-refuter-and-validator), with the same name in the file: **one left empty takes the model and the effort of `verify`**. **The line of the columns, `Agent ▾`, can be pointed at too**: it stands for every agent, the orchestrator included. An empty row says `inherit` and what it comes to.
+The tabs are the profiles. Each row of the table is an agent: `orchestrator` is the agent of the screen (`chat` in the file), `xsidian-ai-worker` makes the changes (`work`), and `explore`, `plan`, `triage` and `verify` are the others. The six `review-…` ones are those of [a review](#lenses-refuter-and-validator), with the same name in the file: **one left empty takes the model and the effort of `verify`**. The three `judge-…` ones are those of [`/judge`](#judging-a-change): left empty, the judges follow `verify` and `judge-fix` follows `work`. **The line of the columns, `Agent ▾`, can be pointed at too**: it stands for every agent, the orchestrator included. An empty row says `inherit` and what it comes to.
 
 Enter and `e` open a small window over the table, titled with what it changes and for whom. Enter picks and Esc closes only the window:
 
@@ -390,6 +394,22 @@ The reviewer proposes up to 5 test files, 20,000 characters in all. The program 
 - **rejected**, and you agree to the correction: the worker that corrects gets them, and the ones it adds are run with the checks. A second correction is given only the ones not in the project yet. One that failed and that the reviewer marks as showing an advisory finding is left out and only listed, as `failed, advisory`: it may ask for what contradicts your tests. If the check of a correction approves, the new ones it proposes and that passed are added as after an approval.
 - Otherwise they are only listed, as the change may be dropped.
 
+### Judging a change
+
+`/judge`, on the screen, has a change looked at by two agents, whatever its risk. It never starts by itself.
+
+- **What is judged:** what is not committed or, with nothing, everything your branch did since it left the default one. `/judge main` or `/judge HEAD~3` judges from there, what is not committed included. A diff over 150,000 characters is not judged, and nothing is spent.
+- **The checks** of the project run first, once, and the judges are told what they gave.
+- **Two judges** read it at once with the same task. Neither knows of the other, and they change nothing. What one of them calls a blocker is enough.
+- **The correction:** you are asked once. An agent fixes only what blocks, and the checks run again. Advisory findings are shown and left to you.
+- **The second look:** both judges say of each blocker whether it still happens. It is solved only when both say so. What still blocks gets one more correction, and there is no third.
+
+It ends as `APPROVED`, when nothing blocks and every check passed, or as `ESCALATED`, with the reason: something still blocks, you refused the correction, a judge or a check failed, files changed while they read, or you stopped it. With no command to check the project it can be approved, and says that no check was run.
+
+It commits nothing. `/commit` commits what was corrected, whatever the verdict, unless the correction itself ended badly. Esc stops it all.
+
+**It spends tokens on two agents, and on three more for each correction.** Give `judge-a` and `judge-b` different models in [Models and profiles](#models-and-efforts-of-each-agent) so that they do not miss the same things.
+
 ### Lenses, refuter and validator
 
 As in gentle-shell, more agents look at a risky change after the reviewer. They only read, and see what the reviewer saw, not its answer.
@@ -511,13 +531,13 @@ xsidian-shell does not run the extensions of Pi (`pi.extensions`), which are wri
 | Field | Purpose | Default |
 |---|---|---|
 | `aws` | Region and profile. A [saved API key](#signing-in-with-an-api-key) is used instead of the profile | Your AWS environment |
-| `models` | Model for each step, a Bedrock ID or the [`<provider>/<model>`](#code-that-adds-models) of a package; `chat` is the agent of the screen. `review-risk`, `review-resilience`, `review-readability`, `review-reliability`, `review-refuter` and `review-validator` are those of [a review](#lenses-refuter-and-validator), and take that of `verify` when left out | That of the [default profile](#models-and-efforts-of-each-agent), or `global.amazon.ergo-1.0` |
+| `models` | Model for each step, a Bedrock ID or the [`<provider>/<model>`](#code-that-adds-models) of a package; `chat` is the agent of the screen. `review-risk`, `review-resilience`, `review-readability`, `review-reliability`, `review-refuter` and `review-validator` are those of [a review](#lenses-refuter-and-validator), and take that of `verify` when left out. `judge-a`, `judge-b` and `judge-fix` are those of [`/judge`](#judging-a-change) | That of the [default profile](#models-and-efforts-of-each-agent), or `global.amazon.ergo-1.0` |
 | `verify` | Commands that check a change. They run without asking, unless one is delicate | None: the worker proposes them on a small change, the planner on a large one |
 | `format` | A command that takes file names, run on the changed files before the checks | None: nothing is formatted |
 | `exclude` | Folders or files xsidian-shell never reads. A name matches at any depth; a value with `/` is a path from the root. It replaces the default list | `.agents`, `.claude`, `.engram`, `.codegraph` |
 | `contextWindow` | Tokens an agent keeps in mind. Near that size its older messages are summarized. Each call sends all of it again, so a smaller one costs less | The window of the model, about a million for Ergo |
 | `compactAt` | Tokens at which the conversation of the screen is summarized, from 20,000. Its window, and so the room for an answer, stays as it is, and the other agents are not touched. Each later call costs less, and detail of the older messages is lost sooner | What was chosen with `/autocompact`, or near the end of the window |
-| `limits` | Maximum model turns per agent | `triageTurns` 4, `exploreTurns` 15, `planTurns` 8, `workTurns` 40, `verifyTurns` 12 (a review that only reads, each lens and the refuter), `probeTurns` 20 (a review that runs things in its copy), `chatTurns` 100 (each message of the screen) |
+| `limits` | Maximum model turns per agent | `triageTurns` 4, `exploreTurns` 15, `planTurns` 8, `workTurns` 40, `verifyTurns` 12 (a review that only reads, each lens, the refuter and each judge), `probeTurns` 20 (a review that runs things in its copy), `chatTurns` 100 (each message of the screen) |
 
 A terminal option wins over this file, which wins over the [default profile](#models-and-efforts-of-each-agent) and over what was chosen with `/autocompact`, which win over the default. What you choose in a session goes over that until you leave: a profile used with `u` or `d` wins over `--model` and this file, `/model` wins over all for the conversation, and `/autocompact` wins over `compactAt`. For credentials the order is [another](#signing-in-with-an-api-key): the key of `/login` wins over `aws.profile`, and `--profile` wins over the key. Never put credentials here.
 

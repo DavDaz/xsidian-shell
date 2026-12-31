@@ -1,15 +1,16 @@
 // The conversation of the screen: each message goes to an agent that remembers, and what it changed is checked like
 // any other change. Nothing is committed until the person asks.
 import type { Background, Report } from './background.ts'
-import { AgentError } from './errors.ts'
+import { AgentError, XsidianError } from './errors.ts'
 import { addTokens, toolTurns, type AgentRunner, type Conversation, type Tokens } from './agent-runner.ts'
 import { commitSmall, type CommitDependencies, type Committed } from './commit.ts'
 import { projectContext } from './context.ts'
 import type { Step } from './flow.ts'
 import type { LargeInput, LargeResult } from './large.ts'
 import { baseline, settle, type Check, type NewCommand } from './phases/checks.ts'
+import type { Judgment } from './phases/judgment.ts'
 import type { Answer } from './phases/triage.ts'
-import { differences, snapshot } from './phases/verify.ts'
+import { blocks, differences, snapshot } from './phases/verify.ts'
 import { problems, TEST_CASES, UPDATE_DOCS, work, type Author, type Outcome, type WorkDependencies } from './phases/work.ts'
 import type { History, Project, Shell, Workspace } from './project.ts'
 import { ChatTurn, DOUBTFUL_RISK, HIGH_RISKS, REPLY_LANGUAGE, type Triage } from './schemas.ts'
@@ -99,6 +100,18 @@ function largeNote({ status, reason, path, tasks }: LargeResult): string {
     ? `Since your last message the program worked on a large change planned in ${path}, which you can read. It ended as ${status}${reason ? `: ${reason}` : '.'}`
     : `Since your last message the program tried to work on a large change and did not: ${reason}`
   return [what, ...tasks.map((task) => `- ${task.id} ${task.status}: ${task.title}`), READ_AGAIN].join('\n')
+}
+
+/** What the agent is told of a judgment, which it did not see. */
+function judgmentNote({ status, reason, findings, files }: Judgment): string {
+  const standing = findings.filter((finding) => blocks(finding) && !finding.solved)
+  return [
+    `Since your last message two judges looked at a change, as the person asked. It ended as ${status}${reason ? `: ${reason}` : '.'}`,
+    ...standing.map(({ id, file, line, problem }) => `- ${id} ${file}${line ? `:${line}` : ''}: ${problem}`),
+    files.length > 0 && `A correction changed these files: ${files.join(', ')}. ${READ_AGAIN}`,
+  ]
+    .filter(Boolean)
+    .join('\n')
 }
 
 /** What the commands did the last time, and the tree they did it on. */
@@ -199,6 +212,43 @@ export function createChat({ conversation, project, workspace, history, tasks, j
     }
   }
 
+  /** Notes the files as changed by xsidian-shell since `tree`, and which had other changes first. */
+  function changed(files: string[], tree: Map<string, string>): void {
+    for (const file of files) {
+      if (tree.has(file) && !pending.has(file)) theirs.add(file)
+      pending.add(file)
+    }
+  }
+
+  /**
+   * Has a change judged, and takes what was corrected as changed by xsidian-shell, for `commit`. `ref`: from where. Without
+   * it, what is not committed or, with nothing, what the branch did.
+   */
+  async function judge(ref: string | undefined, run: (from?: string) => Promise<Judgment>): Promise<Judgment> {
+    const dirty = await uncommitted()
+    const from = ref !== undefined || dirty.length === 0 ? await history.forkOf(ref) : undefined
+    if (ref !== undefined && from === undefined) throw new XsidianError(`${ref} is not a commit or a branch of this project.`)
+
+    const tree = await snapshot(workspace)
+    // Those of the agent that are not committed yet, whose message covers them all.
+    const earlier = pending.size > 0 ? last?.commit : undefined
+    const result = await run(from).catch(async (error: unknown) => {
+      const files = await since(workspace, tree).changes()
+      changed(files, tree)
+      broken ||= files.length > 0
+      throw error
+    })
+
+    if (result.status !== 'not_judged') note = [note, judgmentNote(result)].filter(Boolean).join('\n\n')
+    const correction = result.corrections.at(-1)
+    if (!correction || result.files.length === 0) return result
+    known = undefined
+    changed(result.files, tree)
+    for (const file of result.corrections.flatMap((one) => one.checkFiles ?? [])) byChecks.add(file)
+    last = { ...correction, commit: earlier ?? result.corrections.find((one) => one.commit)?.commit }
+    return result
+  }
+
   /** Has a large change worked on, here or with /resume, and keeps what the agent has to be told of it. */
   async function large(run: () => Promise<LargeResult>): Promise<LargeResult> {
     // Its commits can leave the tree as clean as it was, with other code in it.
@@ -282,14 +332,6 @@ export function createChat({ conversation, project, workspace, history, tasks, j
       },
     }
 
-    /** Notes the files as changed by the agent, and which had other changes first. */
-    function changed(files: string[]): void {
-      for (const file of files) {
-        if (tree.has(file) && !pending.has(file)) theirs.add(file)
-        pending.add(file)
-      }
-    }
-
     /** Has the agent work on `prompt`, and notes what it changed. */
     async function send(prompt: string): Promise<Outcome & { tokens: Tokens; risks?: Triage['risks'] }> {
       const open = tasks()
@@ -315,7 +357,7 @@ export function createChat({ conversation, project, workspace, history, tasks, j
       ).catch(async (error: unknown) => {
         // Such as a reviewer that broke: what it had to see is still there.
         const files = await since(workspace, tree).changes()
-        changed(files)
+        changed(files, tree)
         broken ||= files.length > 0
         if (named) unjudged = named
         for (const file of files) unreviewed.add(file)
@@ -324,7 +366,7 @@ export function createChat({ conversation, project, workspace, history, tasks, j
       broken = false
 
       await remember(outcome, signal)
-      changed(outcome.files)
+      changed(outcome.files, tree)
       for (const file of outcome.checkFiles ?? []) byChecks.add(file)
       if (outcome.files.length > 0) {
         last = outcome
@@ -414,6 +456,7 @@ export function createChat({ conversation, project, workspace, history, tasks, j
     report,
     commit,
     large,
+    judge,
     /** An answer to a question of the agent, which is something the person said too. */
     answered(question: string, answer: string) {
       said.push(`${question} ${answer}`)

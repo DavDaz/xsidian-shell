@@ -50,6 +50,15 @@ export class GitHistory implements History {
     return (await this.ask(['rev-parse', '--verify', '--quiet', `${added}^`])) || added
   }
 
+  async forkOf(ref?: string): Promise<string | undefined> {
+    for (const name of ref === undefined ? ['refs/remotes/origin/HEAD', 'refs/heads/main', 'refs/heads/master'] : [ref]) {
+      // It would be read as an option.
+      if (name.startsWith('-')) continue
+      const commit = await this.ask(['rev-parse', '--verify', '--quiet', `${name}^{commit}`])
+      if (commit) return (await this.ask(['merge-base', commit, 'HEAD'])) || undefined
+    }
+  }
+
   async commit(paths: string[], message: string, body: string): Promise<void> {
     const secret = paths.filter(isSensitive)
     if (secret.length > 0) throw new XsidianError(`Not committed, as these files may hold secrets: ${secret.join(', ')}`)

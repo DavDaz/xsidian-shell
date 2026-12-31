@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { colorsOnly, formatBaseline, formatCall, formatChange, formatCodeWarning, formatCommit, formatCompactAt, formatContext, formatError, formatExtensions, formatExtensionsSection, formatFinal, formatHeader, formatInstalled, formatJobEnded, formatNotes, formatLarge, formatOffered, formatPackages, formatReply, formatReport, formatSkillsSection, formatSpent, formatStep, formatTask, formatTokens } from '../src/adapters/report.ts'
+import { colorsOnly, formatBaseline, formatCall, formatChange, formatCodeWarning, formatCommit, formatCompactAt, formatContext, formatError, formatExtensions, formatExtensionsSection, formatFinal, formatHeader, formatJudgment, formatInstalled, formatJobEnded, formatNotes, formatLarge, formatOffered, formatPackages, formatReply, formatReport, formatSkillsSection, formatSpent, formatStep, formatTask, formatTokens } from '../src/adapters/report.ts'
 import type { Skill } from '../src/adapters/skills.ts'
 import { AgentError, XsidianError } from '../src/core/errors.ts'
 import type { FlowResult } from '../src/core/flow.ts'
@@ -830,4 +830,34 @@ test('lenses that never started are not listed as run', () => {
 
   expect(report).not.toContain('Lenses:')
   expect(report).toContain('The risk lens did not finish: Stopped.')
+})
+
+test('a judgment says its verdict last, and who found each problem', () => {
+  const found = { file: 'a.ts', line: 3, problem: 'No owner check', failingCase: 'Anyone reads them', severity: 'blocker' as const, exists: true }
+  const judgment = {
+    status: 'escalated' as const,
+    reason: 'Still blocking after 2 rounds: B1.',
+    findings: [
+      { ...found, id: 'A1', judge: 'judge-a' as const, solved: true as const },
+      { ...found, id: 'B1', judge: 'judge-b' as const, after: 'judge-a: corroborated, still there' },
+    ],
+    checks: [{ command: 'bun test', status: 'passed' as const }],
+    rounds: 2,
+    files: ['a.ts'],
+    corrections: [],
+    moved: [],
+    tokens: { input: 0, output: 0, total: 0, cached: 0, cacheWrite: 0 },
+  }
+
+  const text = formatJudgment(judgment)
+
+  expect(text).toContain('- A1 blocker, solved a.ts:3: No owner check. Fails when: Anyone reads them')
+  expect(text).toContain('- B1 blocker a.ts:3: No owner check. Fails when: Anyone reads them. After the correction: judge-a: corroborated, still there')
+  expect(text).toContain('- passed: bun test')
+  expect(text).toContain('Corrected in 2 rounds: a.ts. /commit commits it.')
+  expect(text.endsWith('JUDGMENT: ESCALATED\nStill blocking after 2 rounds: B1.')).toBe(true)
+  expect(formatJudgment({ ...judgment, status: 'approved', reason: undefined, findings: [], checks: [], rounds: 0, files: [], unchecked: true })).toBe(
+    'The judges found nothing.\n\nJUDGMENT: APPROVED\nNo check was run: there is no command to check it.',
+  )
+  expect(formatJudgment({ ...judgment, status: 'not_judged', reason: 'There is no change to judge.' })).toBe('There is no change to judge.')
 })

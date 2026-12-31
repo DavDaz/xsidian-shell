@@ -11,6 +11,8 @@ export interface Actions {
   say(text: string): Promise<unknown>
   /** Commits what the conversation changed. */
   commit(): Promise<unknown>
+  /** Has two judges look at what changed since `from`, or at what is not committed. */
+  judge(from: string | undefined): Promise<unknown>
   /** Summarizes the older messages, minding `focus`. */
   compact(focus: string | undefined): Promise<unknown>
   /** Chooses where they are summarized by themselves, or says it when nothing was written after the command. */
@@ -47,6 +49,7 @@ const COMMANDS: Record<(typeof SCREEN_COMMANDS)[number], { argument?: string; de
   autocompact: { argument: '[size]', description: 'summarizes the older messages by itself from that size, such as 150k; off goes back' },
   jobs: { description: 'shows the commands left running in the background, and stops them' },
   commit: { description: 'commits what xsidian-shell changed' },
+  judge: { argument: '[from]', description: 'two judges look for what blocks a change, and what does is corrected if you say so' },
   doctor: { description: 'checks Git, the configuration and the visible files; calls no model' },
   resume: { argument: '[name]', description: 'continues the large change of this branch, or changes it' },
   exit: { description: 'leaves' },
@@ -72,6 +75,8 @@ Alt+A opens /agents and Alt+J /jobs, also while one works.
 A message that holds what looks like a key of Amazon Bedrock is not sent: use /login.
 Anything else is a message: it calls Bedrock and spends tokens. It is remembered until
 /new or leaving. A large task is offered as a plan in tasks before anything is changed.
+/judge looks at what is not committed or, with nothing, at the whole branch; /judge main or
+/judge HEAD~3 from there. It spends tokens on two agents, and commits nothing.
 Esc stops it and puts the queued messages back, or cancels a question. Ctrl-C
 clears the text first: with none it leaves, or quits while xsidian-shell works.
 Explorers it leaves in the background go on while you converse. Each report starts a
@@ -90,6 +95,7 @@ async function answer(input: Input, print: Screen['print'], actions: Actions): P
   if (input.name === 'request') await actions.say(input.request)
   else if (input.name === 'short') await oneWord(input.input, print, actions)
   else if (input.name === 'commit') await actions.commit()
+  else if (input.name === 'judge') await actions.judge(input.from)
   else if (input.name === 'compact') await actions.compact(input.focus)
   else if (input.name === 'autocompact') await actions.autocompact(input.at)
   else if (input.name === 'model') await actions.model(input.query)

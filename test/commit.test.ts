@@ -28,6 +28,7 @@ function setup({
     blocker: async () => blocked,
     isCommitted: async () => false,
     startOf: async () => undefined,
+    forkOf: async () => undefined,
     commit: async (paths, message, body) => {
       if (fails) throw new XsidianError('git commit failed')
       state.commits.push({ paths, message, body })

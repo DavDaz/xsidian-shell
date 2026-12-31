@@ -6,6 +6,7 @@ import type { FlowResult, Step } from '../core/flow.ts'
 import type { LargeResult } from '../core/large.ts'
 import type { FinalReview } from '../core/phases/final.ts'
 import type { Exploration } from '../core/phases/explore.ts'
+import type { JudgedFinding, Judgment } from '../core/phases/judgment.ts'
 import type { CheckedFinding, CheckedRequirement, Verdict } from '../core/phases/verify.ts'
 import type { Check } from '../core/phases/checks.ts'
 import type { Outcome } from '../core/phases/work.ts'
@@ -238,12 +239,12 @@ function requirementLine({ id, verdict, text, reason }: CheckedRequirement): str
   return `- ${clean(id)} ${verdict.replace('_', ' ')}: ${clean(text)} (${clean(reason)})`
 }
 
-function findingLine({ severity, file, line, problem, failingCase, exists, after, lens, refuted }: CheckedFinding): string {
+function findingLine({ severity, file, line, problem, failingCase, exists, after, lens, refuted }: CheckedFinding, id?: string, solved?: boolean): string {
   const at = line ? `:${line}` : ''
   const found = lens ? ` (${lens})` : ''
   const later = [after && `. After the correction: ${clean(after)}`, refuted !== undefined && `. Refuted: ${clean(refuted)}`].filter(Boolean).join('')
   const missing = exists ? '' : ' (NOT FOUND, so it does not block)'
-  return `- ${severity}${found} ${clean(file)}${at}: ${clean(problem).replace(/\.+$/, '')}. Fails when: ${clean(failingCase)}${later}${missing}`
+  return `- ${id ? `${id} ` : ''}${severity}${solved ? ', solved' : ''}${found} ${clean(file)}${at}: ${clean(problem).replace(/\.+$/, '')}. Fails when: ${clean(failingCase)}${later}${missing}`
 }
 
 /** Which lenses read the change and why, and those that did not finish. */
@@ -261,7 +262,7 @@ function lensLines({ lenses, unrefuted }: Verdict): string[] {
 export function blockers({ requirements, findings }: Verdict): string[] {
   return [
     ...requirements.filter((one) => one.verdict === 'unmet').map(requirementLine),
-    ...findings.filter((finding) => finding.severity === 'blocker' && finding.exists).map(findingLine),
+    ...findings.filter((finding) => finding.severity === 'blocker' && finding.exists).map((finding) => findingLine(finding)),
   ]
 }
 
@@ -283,7 +284,7 @@ function reviewed(verdict: Verdict): string {
     `Review: ${status}`,
     ...lensLines(verdict),
     ...requirements.map(requirementLine),
-    ...findings.map(findingLine),
+    ...findings.map((finding) => findingLine(finding)),
     ...(error ? [`The reviewer failed: ${clean(error)}`] : []),
     ...(cut ? ['The diff was too large to review whole.'] : []),
     ...probes(verdict),
@@ -369,6 +370,26 @@ export function formatTask(task: Task, work: Outcome): string {
 export function formatFinal({ verdict, correction, twice }: FinalReview): string {
   const corrected = correction ? [twice ? 'Two corrections:' : 'One correction:', ...worked(correction)] : []
   return ['Final review of the whole feature', ...corrected, reviewed(verdict)].join('\n\n')
+}
+
+/** What the judges found, each with its id: A1 is of judge A. */
+export const judgedLines = (findings: JudgedFinding[]) => findings.map((finding) => findingLine(finding, finding.id, finding.solved)).join('\n')
+
+/** What came of /judge. */
+export function formatJudgment({ status, reason, findings, checks, unchecked, rounds, files, corrections }: Judgment): string {
+  if (status === 'not_judged') return clean(reason!)
+
+  const last = corrections.at(-1)
+  const committable = !last || last.status === 'verified' || last.status === 'unverified'
+  const why = [reason && clean(reason), unchecked && 'No check was run: there is no command to check it.'].filter(Boolean)
+  return [
+    // A judge that failed or was stopped found nothing either, and that is no clean bill.
+    ...(findings.length > 0 ? [judgedLines(findings)] : status === 'approved' ? ['The judges found nothing.'] : []),
+    ...corrections.map(({ summary, diff }) => [`Correction: ${cleanLines(summary)}`, ...(diff ? [`Diff:\n${cleanLines(diff.trimEnd())}`] : [])].join('\n')),
+    ...(checks.length > 0 ? [checks.map(checked).join('\n')] : []),
+    ...(files.length > 0 ? [`Corrected in ${rounds} round${rounds === 1 ? '' : 's'}: ${files.map(clean).join(', ')}.${committable ? ' /commit commits it.' : ' Review it before keeping it.'}`] : []),
+    [`JUDGMENT: ${status.toUpperCase()}`, ...why].join('\n'),
+  ].join('\n\n')
 }
 
 /** The checks of the run that did not pass, whose output was shown when they ran. */

@@ -1273,6 +1273,19 @@ David asked to see what the agent thinks. Decided by David: always whole, as in 
 - They are text of a model, so they are cleaned like the rest.
 - **Tried on Bedrock** (approved by David): one run each with a tool. Kimi K3.1 and gpt-oss-120b, with `low`, gave their thoughts; Ergo gave none. Then the real screen on a pseudo-terminal with Kimi K3.1 and no effort, about 0.05 USD: the thoughts of the conversation were in the history, and those of the explorer it delegated to in its card with Ctrl+O. **Not tried:** Claude, which the account does not have.
 
+### Judgment day (2026-12-31, branch `feat/judgment-day`)
+
+Phase 3 of "Models and profiles", after the skill of gentle-shell with the same name. David approved the plan with its three recommendations: only on the screen, the correction asked about once, and judges that only read.
+
+- **Apart from the review.** `/judge` runs for any change, risky or not, and only when it is written. It neither uses nor replaces the verdict of a review, and does not change what `/commit` allows.
+- **Two blind judges and no refuter**, as gentle-shell. One blocker of one judge is enough, and they are not matched: two that say the same are both listed, each with its id. Severities are ours, `blocker` for its BLOCKER and CRITICAL and `advisory` for the rest.
+- **The second look adds no findings.** What a correction broke is said as `regression` of the blocker it was made for. A blocker is solved only when both judges answer `verified`; one left out stands.
+- **`regression` in round 1 of something already solved in it** goes unseen in round 2, which looks only at what stands. As in gentle-shell.
+- **The change is read again after the checks**, as one may rewrite files. The files a check makes are left out.
+- **From where:** always the commit shared with what is named, so that what the default branch got meanwhile is not taken for a part of the change.
+- **Known limits.** `since` works by whole files, so when a corrected file already had changes the second look gets them mixed with the correction. Two judges with the same model tend to miss the same: the rows are there to give them different ones. A `profiles.json` with one of the new rows is refused by an older xsidian-shell.
+- **Not tried yet with a real model.**
+
 ## Resume a document in gentle-shell
 
 `gentle-shell` runs apart from Pi, in `~/.gentle-shell`, and uses the AWS credentials of the terminal.
