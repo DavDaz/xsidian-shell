@@ -189,8 +189,9 @@ export function createSavedSession({ home, store, chat, conversation, todo, jobs
   }
 
   /** Writes the conversation in course, unless saving is off. False when it could not. */
-  async function save(work = write): Promise<boolean> {
-    if (!on) return true
+  const save = async (): Promise<boolean> => !on || attempt(write)
+
+  async function attempt(work: () => Promise<void>): Promise<boolean> {
     let saved = true
     // Also before the next message, as it takes a checkpoint of the tree.
     await ending.holding(async () => {
@@ -328,7 +329,8 @@ export function createSavedSession({ home, store, chat, conversation, todo, jobs
         if (prompts.isCancel(sure) || sure !== true) return
         await store.remove(picked.id)
         // What /commit goes by is of the project, so it does not go with the file. The one in course is not brought back.
-        await save(picked.id === current ? carry : write)
+        // With saving off too: only that is written, and nothing of what was said.
+        await attempt(on && picked.id !== current ? write : carry)
         return print(picked.id === current && on ? '\nDeleted. This conversation goes on, and is saved again with your next message.' : '\nDeleted.')
       }
 
@@ -356,7 +358,12 @@ export function createSavedSession({ home, store, chat, conversation, todo, jobs
       }
       if (goOn) {
         try {
-          if (await continueLast(found)) return
+          if (await continueLast(found)) {
+            const { files, held } = await chat.waiting()
+            // What it would refuse is among the lines of the conversation.
+            if (files.length > 0 && held === undefined) print(`\n${formatWaiting(files, false)}`)
+            return
+          }
         } catch (error) {
           print(`\n${formatError(error)}`)
         }

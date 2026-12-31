@@ -757,3 +757,54 @@ test('deleting the only conversation keeps what /commit goes by and none of what
   await next.session.open(false)
   expect(await next.commit()).toEqual(blockedByReview)
 })
+
+test('a verified change is not refused for the outcome of files already committed', async () => {
+  const home = tempDirectory()
+  const root = repository()
+  const turns = (path: string, extra: object = {}): Call[] => [{ name: 'edit', input: { path, edits: [{ oldText: '1', newText: '2' }] } }, answer(`Changed ${path}.`, extra)]
+  const mine = await program({ root, home, turns: turns('b.ts') })
+  const other = await program({ root, home, turns: turns('a.ts', { done: false }) })
+  await mine.say('change b')
+  await other.say('change a')
+  git(root, 'commit', '--quiet', '-m', 'by hand', '--', 'a.ts')
+
+  mine.answers.push((options: { value: string; label: string }[]) => options.find((one) => one.label === 'change a')!.value, 'open')
+  await mine.session.continueMenu()
+
+  expect(await mine.chat.refusal()).toBeUndefined()
+})
+
+test('deleting with saving off does not lose what a review blocked', async () => {
+  const home = tempDirectory()
+  const root = repository()
+  const risk = answer('Changed a.ts.', { risks: [{ item: 2, reason: 'permissions' }] })
+  const first = await program({ root, home, turns: [editing, answer('Changed a.ts.')] })
+  await first.say('one')
+  const second = await program({ root, home, turns: [{ name: 'edit', input: { path: 'a.ts', edits: [{ oldText: '2', newText: '3' }] } }, risk] })
+  await second.session.open(false)
+  await second.say('two')
+  expect(await second.chat.refusal()).toContain('the review blocks')
+
+  const off = await program({ root, home, saving: false })
+  await off.session.open(false)
+  off.answers.push((options: { value: string; label: string }[]) => options.find((one) => one.label === 'two')!.value, 'delete', true)
+  await off.session.continueMenu()
+
+  const next = await program({ root, home, turns: [answer('Nothing to do.')], reviews: [{ requirements: [{ id: 'R1', verdict: 'met', reason: 'seen' }], findings: [] }] })
+  await next.session.open(false)
+  await next.say('how are you')
+
+  expect(await next.chat.refusal()).toContain('the review blocks')
+})
+
+test('--continue also says what is left to commit', async () => {
+  const home = tempDirectory()
+  const root = repository()
+  const first = await program({ root, home, turns: [editing, answer('Changed a.ts.')] })
+  await first.say('change a')
+
+  const next = await program({ root, home })
+  await next.session.open(true)
+
+  expect(next.said()).toContain('Left to commit from before: a.ts.')
+})

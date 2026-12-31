@@ -551,11 +551,13 @@ export function createChat({ conversation, project, workspace, history, tasks, j
     const inUse = [...pending].filter((file) => now.has(file))
     const unknown = other.pending.filter((file) => !pending.has(file))
     const theirLast = other.last && outcomeOf(other.last)
+    // How a change ended says nothing once its files are committed or undone.
+    const stands = other.pending.some((file) => now.has(file))
 
     if (inUse.length === 0) {
       if (unknown.length > 0) last = theirLast
     } else {
-      if (theirLast && committable(last?.status) && !committable(theirLast.status)) last = theirLast
+      if (stands && theirLast && committable(last?.status) && !committable(theirLast.status)) last = theirLast
       // Neither message covers what the other changed.
       if (last && unknown.some((file) => now.has(file))) last = { ...last, commit: undefined }
     }
@@ -565,7 +567,7 @@ export function createChat({ conversation, project, workspace, history, tasks, j
     for (const file of other.byChecks) byChecks.add(file)
     for (const file of other.unreviewed) unreviewed.add(file)
     moved ||= other.moved
-    broken ||= other.broken
+    broken ||= stands && other.broken
     if (other.blocked) {
       blocked = {
         files: new Set([...(blocked?.files ?? []), ...other.blocked.files]),
