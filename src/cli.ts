@@ -3,7 +3,7 @@ import { homedir } from 'node:os'
 import { parseArgs } from 'node:util'
 import { parseCommand, type Command } from './adapters/arguments.ts'
 import { holdsKey, KEY_NOT_TAKEN } from './adapters/bedrock-auth.ts'
-import { compactAtOf, CONFIG_FILE, defaultConfig, isReview, loadConfig, namesProvider, PHASES, readCompactAt, resolveModel, type Config, type ModelFlags, type Phase } from './adapters/config.ts'
+import { compactAtOf, CONFIG_FILE, defaultConfig, followed, loadConfig, namesProvider, PHASES, readCompactAt, resolveModel, type Config, type ModelFlags, type Phase } from './adapters/config.ts'
 import { loadKey, type SavedKey } from './adapters/credentials.ts'
 import { GitHistory } from './adapters/git-history.ts'
 import { GitProject } from './adapters/git-project.ts'
@@ -204,8 +204,9 @@ function noteProfile(config: Config, flags: ModelFlags, loaded: Loaded, phases: 
   const changed = new Map<string, Phase[]>()
   for (const phase of phases) {
     const model = used(flags, phase)
-    // One of a review that runs as the verifier is not worth a word.
-    if (isReview(phase) && model === used(flags, 'verify')) continue
+    // One that runs as the one it follows is not worth a word.
+    const other = followed(phase)
+    if (other && model === used(flags, other)) continue
     if (model !== used({ ...flags, defaults: undefined }, phase)) changed.set(model, [...(changed.get(model) ?? []), phase])
   }
   if (!flags.defaults || changed.size === 0) return

@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { XsidianError } from '../core/errors.ts'
-import { REVIEW_PHASES, type ReviewPhase } from '../core/schemas.ts'
+import { JUDGE_PHASES, REVIEW_PHASES } from '../core/schemas.ts'
 import type { SavedKey } from './credentials.ts'
 
 export const CONFIG_FILE = 'xsidian-shell.config.json'
@@ -19,7 +19,7 @@ const turns = (fallback: number) => z.number().int().positive().default(fallback
 export const CompactAt = z.number().int().min(20_000)
 
 /** The steps that have a model of their own. */
-export const PHASES = ['triage', 'explore', 'plan', 'work', 'verify', 'chat', ...REVIEW_PHASES] as const
+export const PHASES = ['triage', 'explore', 'plan', 'work', 'verify', 'chat', ...REVIEW_PHASES, ...JUDGE_PHASES] as const
 export type Phase = (typeof PHASES)[number]
 
 /** How much a model is asked to think. */
@@ -34,17 +34,28 @@ export interface Row {
 
 export type Profile = Partial<Record<Phase, Row>>
 
-/** A review agent that says nothing takes what the verifier has. */
-export const isReview = (phase: Phase): phase is ReviewPhase => (REVIEW_PHASES as readonly Phase[]).includes(phase)
+const FOLLOWS: Partial<Record<Phase, Phase>> = {
+  ...Object.fromEntries(REVIEW_PHASES.map((phase) => [phase, 'verify'])),
+  'judge-a': 'verify',
+  'judge-b': 'verify',
+  'judge-fix': 'work',
+}
+
+/** Whom an agent that says nothing takes it from, if from any. */
+export const followed = (phase: Phase): Phase | undefined => FOLLOWS[phase]
 
 /** What a profile says for an agent. */
 function rowOf(rows: Profile | undefined, phase: Phase): Row | undefined {
   const own = rows?.[phase]
-  return isReview(phase) && !own?.model && !own?.effort ? rows?.verify : own
+  const other = followed(phase)
+  return other && !own?.model && !own?.effort ? rows?.[other] : own
 }
 
-/** A review row with only an effort leaves the model to the verifier's. */
-const modelIn = (rows: Profile | undefined, phase: Phase) => rows?.[phase]?.model ?? (isReview(phase) ? rows?.verify?.model : undefined)
+/** A row with only an effort leaves the model to the followed one. */
+function modelIn(rows: Profile | undefined, phase: Phase): string | undefined {
+  const other = followed(phase)
+  return rows?.[phase]?.model ?? (other && rows?.[other]?.model)
+}
 
 export const sameRows = (a: Profile, b: Profile) => PHASES.every((phase) => a[phase]?.model === b[phase]?.model && a[phase]?.effort === b[phase]?.effort)
 
@@ -170,14 +181,15 @@ export function compactAtOf(config: Config, { pickedCompactAt: picked, savedComp
  * What was just chosen wins over a terminal flag, which wins over the config file, then the default profile, then the
  * default. A profile used in the session takes the place of the default one, above the flag. The effort of a row counts
  * for the model it names, or for whichever is used when it names none.
- * At each of those a review agent that says nothing takes what `verify` has.
+ * At each of those an agent that says nothing takes what the one it follows has.
  * A saved key is used over the profile of the configuration, as it was given later and on purpose, and not over --profile.
  */
 export function resolveModel(config: Config, flags: ModelFlags, phase: Phase = 'triage') {
   const compactAt = phase === 'chat' ? compactAtOf(config, flags).at : undefined
   const row = rowOf((flags.used ?? flags.defaults)?.rows, phase)
   const picked = phase === 'chat' ? flags.picked : undefined
-  const project = config.models[phase] ?? (isReview(phase) ? config.models.verify : undefined)
+  const other = followed(phase)
+  const project = config.models[phase] ?? (other && config.models[other])
   const model = picked ?? modelIn(flags.used?.rows, phase) ?? flags.model ?? project ?? (flags.used ? undefined : modelIn(flags.defaults?.rows, phase)) ?? DEFAULT_MODEL
   const effort = row && (!row.model || row.model === model) ? row.effort : undefined
   return {

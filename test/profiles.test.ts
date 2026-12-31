@@ -10,8 +10,8 @@ const FILE = '.xsidian-shell/profiles.json'
 const SETTINGS = '.xsidian-shell/settings.json'
 const read = (home: string, path = FILE) => readFileSync(join(home, path), 'utf8')
 const stored = (home: string) => JSON.parse(read(home))
-/** Every agent but those of a review, which follow the verifier. */
-const everywhere = (model: string) => Object.fromEntries(PHASES.filter((phase) => !phase.startsWith('review-')).map((phase) => [phase, { model }]))
+/** Every agent but those that follow another: of a review and of /judge. */
+const everywhere = (model: string) => Object.fromEntries(PHASES.filter((phase) => !/^(review|judge)-/.test(phase)).map((phase) => [phase, { model }]))
 
 /** A home whose file has a default profile and another. */
 function withFile(content: unknown = { default: 'one', profiles: { one: { work: { model: 'a', effort: 'high' } }, two: {} } }) {
@@ -190,4 +190,14 @@ test('a file saved before the review agents still loads, and takes their rows', 
   expect((await loadProfiles(home)).profiles.one).toEqual(six)
   await saveProfile(home, 'one', { ...six, 'review-risk': { model: 'c' }, 'review-validator': { effort: 'low' } })
   expect((await loadProfiles(home)).profiles.one).toMatchObject({ 'review-risk': { model: 'c' }, 'review-validator': { effort: 'low' } })
+})
+
+test('a file saved before the agents of /judge still loads, and takes their rows', async () => {
+  const before = { work: { model: 'a' }, verify: { model: 'b' }, 'review-validator': { effort: 'low' as const } }
+  const home = withFile({ default: 'one', profiles: { one: before } })
+  const judges = { 'judge-a': { model: 'c' }, 'judge-b': { effort: 'high' as const }, 'judge-fix': { model: 'd' } }
+
+  expect((await loadProfiles(home)).profiles.one).toEqual(before)
+  await saveProfile(home, 'one', { ...before, ...judges })
+  expect((await loadProfiles(home)).profiles.one).toEqual({ ...before, ...judges })
 })

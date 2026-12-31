@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { compactAtOf, CONFIG_FILE, DEFAULT_MODEL, loadConfig, namesProvider, PHASES, readCompactAt, resolveModel, type ModelFlags, type NamedProfile, type Row } from '../src/adapters/config.ts'
-import { REVIEW_PHASES } from '../src/core/schemas.ts'
+import { JUDGE_PHASES, REVIEW_PHASES } from '../src/core/schemas.ts'
 import { tempDirectory, write } from './temp-repo.ts'
 
 function directoryWith(config: string): string {
@@ -35,7 +35,7 @@ test('reads the new file when the old one is still there', async () => {
 test('fills what a partial file leaves out', async () => {
   const { config } = await loadConfig(directoryWith('{"models":{"triage":"small"},"limits":{"workTurns":5}}'))
 
-  expect(PHASES.map((phase) => resolveModel(config, {}, phase).model)).toEqual(['small', ...Array(11).fill(DEFAULT_MODEL)])
+  expect(PHASES.map((phase) => resolveModel(config, {}, phase).model)).toEqual(['small', ...Array(14).fill(DEFAULT_MODEL)])
   expect(config.limits.workTurns).toBe(5)
   expect(config.limits.exploreTurns).toBe(15)
 })
@@ -90,7 +90,7 @@ test('what /model picked is for the conversation alone', async () => {
   const { config } = await loadConfig(tempDirectory())
   const flags: ModelFlags = { picked: 'picked', defaults: everywhere('mine', { model: 'default-profile' }) }
 
-  expect(PHASES.map((phase) => resolveModel(config, flags, phase).model)).toEqual([...Array(5).fill('default-profile'), 'picked', ...Array(6).fill('default-profile')])
+  expect(PHASES.map((phase) => resolveModel(config, flags, phase).model)).toEqual([...Array(5).fill('default-profile'), 'picked', ...Array(9).fill('default-profile')])
 })
 
 test('a profile used in the session replaces the default one, also where it names nothing', async () => {
@@ -200,7 +200,7 @@ test.each(['19999', '19k', '0', '-150k', '150.000', '1.5m', 'on', '150k now', '9
 })
 
 test('the review agents come after the others, each with a model the project may name', async () => {
-  expect(PHASES.slice(6)).toEqual(['review-risk', 'review-resilience', 'review-readability', 'review-reliability', 'review-refuter', 'review-validator'])
+  expect(PHASES.slice(6, 12)).toEqual(['review-risk', 'review-resilience', 'review-readability', 'review-reliability', 'review-refuter', 'review-validator'])
   for (const phase of REVIEW_PHASES) {
     const { config } = await loadConfig(directoryWith(JSON.stringify({ models: { [phase]: 'mine', verify: 'other' } })))
     expect(resolveModel(config, {}, phase).model).toBe('mine')
@@ -270,4 +270,43 @@ test('the whole row of verify is taken, so its effort counts only for its model'
 
   expect(resolved.model).toBe('other')
   expect(resolved).not.toHaveProperty('effort')
+})
+
+test('the agents of /judge come after those of a review, each with a model the project may name', async () => {
+  expect(PHASES.slice(12)).toEqual(['judge-a', 'judge-b', 'judge-fix'])
+  for (const phase of JUDGE_PHASES) {
+    const { config } = await loadConfig(directoryWith(JSON.stringify({ models: { verify: 'other', work: 'other', [phase]: 'mine' } })))
+    expect(resolveModel(config, {}, phase).model).toBe('mine')
+    expect(resolveModel(config, {}, 'verify').model).toBe('other')
+    expect(resolveModel(config, {}, 'work').model).toBe('other')
+  }
+})
+
+const FOLLOWED = [['judge-a', 'verify'], ['judge-b', 'verify'], ['judge-fix', 'work']] as const
+
+test.each(FOLLOWED)('%s that says nothing takes what %s has, at each level of the precedence', async (phase, followed) => {
+  const project = (await loadConfig(directoryWith(`{"models":{"${followed}":"project"}}`))).config
+  const none = (await loadConfig(tempDirectory())).config
+  const used = named({ [followed]: { model: 'used', effort: 'low' } })
+  const defaults = named({ [followed]: { model: 'default-profile', effort: 'high' } })
+
+  for (const [config, flags] of [
+    [project, { used, model: 'flag', defaults }],
+    [project, { model: 'flag', defaults }],
+    [project, { defaults }],
+    [none, { defaults }],
+    [none, { used: named({}), defaults }],
+    [none, { used: named({ [followed]: { effort: 'max' } }), model: 'flag' }],
+    [none, {}],
+  ] as const) {
+    expect(resolveModel(config, flags, phase)).toEqual(resolveModel(config, flags, followed))
+  }
+  expect(resolveModel(none, { defaults }, phase)).toMatchObject({ model: 'default-profile', effort: 'high' })
+})
+
+test.each(FOLLOWED)('a %s row with only an effort uses the model of %s with that effort', async (phase, followed) => {
+  const none = (await loadConfig(tempDirectory())).config
+  const defaults = named({ [followed]: { model: 'shared', effort: 'high' }, [phase]: { effort: 'low' } })
+
+  expect(resolveModel(none, { defaults }, phase)).toMatchObject({ model: 'shared', effort: 'low' })
 })

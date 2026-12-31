@@ -41,6 +41,10 @@ export type Lens = (typeof LENSES)[number]
 export const REVIEW_PHASES = ['review-risk', 'review-resilience', 'review-readability', 'review-reliability', 'review-refuter', 'review-validator'] as const
 export type ReviewPhase = (typeof REVIEW_PHASES)[number]
 
+/** The agents of /judge, each with a model of its own: two that judge and one that corrects. */
+export const JUDGE_PHASES = ['judge-a', 'judge-b', 'judge-fix'] as const
+export type JudgePhase = (typeof JUDGE_PHASES)[number]
+
 /** For the agents that mark the risks. */
 export const DOUBTFUL_RISK = 'Count a doubtful case only when a short look cannot tell whether one of 1 to 5 applies.'
 
@@ -230,6 +234,17 @@ export type Review = z.infer<typeof Review>
 export const LensReport = z.object({ findings: Review.shape.findings })
 
 export type LensReport = z.infer<typeof LensReport>
+
+/** What a judge answers after a correction, about the blockers it is given. */
+export const SecondLook = z.object({
+  outcomes: z.array(
+    z.object({
+      id: z.string().describe('The id of the problem, as given'),
+      outcome: z.enum(['verified', 'corroborated', 'regression']),
+      reason: z.string().describe('What shows it, in one sentence'),
+    }),
+  ),
+})
 
 /** What the refuter answers about the blockers it is given. */
 export const Refutation = z.object({
