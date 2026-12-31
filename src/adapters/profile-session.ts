@@ -1,5 +1,5 @@
 // What the view of the profiles does to their file and to the models of the session.
-import { namesProvider, PHASES, resolveModel, sameRows, type Config, type ModelFlags, type NamedProfile, type Phase, type Profile } from './config.ts'
+import { isReview, namesProvider, PHASES, resolveModel, sameRows, type Config, type ModelFlags, type NamedProfile, type Phase, type Profile } from './config.ts'
 import { modelsOf, sentEffort, type Loaded } from './extensions.ts'
 import { catalogModel, type ModelEntry } from './catalog.ts'
 import { listedModels, listModels, type Offered } from './models.ts'
@@ -89,14 +89,17 @@ export function profileActions({ home, config, flags, loaded, apply, offered }: 
       const found = modelsOf(loaded).find((one) => one.id === model)
       return found && (found.efforts ?? [])
     },
-    current: () =>
-      Object.fromEntries(
-        PHASES.map((phase) => {
-          const resolved = resolveModel(config, flags, phase)
-          const effort = sentEffort(loaded, resolved)
-          return [phase, { model: resolved.model, ...(effort ? { effort } : {}) }]
-        }),
-      ) as Profile,
+    current: () => {
+      const now = (phase: Phase) => {
+        const resolved = resolveModel(config, flags, phase)
+        const effort = sentEffort(loaded, resolved)
+        return { model: resolved.model, ...(effort ? { effort } : {}) }
+      }
+      const verify = now('verify')
+      // One of a review that runs as the verifier is left out, so that it goes on following it.
+      const follows = (phase: Phase) => isReview(phase) && now(phase).model === verify.model && now(phase).effort === verify.effort
+      return Object.fromEntries(PHASES.filter((phase) => !follows(phase)).map((phase) => [phase, now(phase)])) as Profile
+    },
     models: async (current) => {
       const asked = (found ??= search())
       const forget = () => void (found === asked && (found = undefined))

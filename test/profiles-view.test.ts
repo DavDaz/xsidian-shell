@@ -54,7 +54,7 @@ function fakeActions(saved: Profiles, overrides: Partial<ProfileActions> = {}) {
   const actions: ProfileActions = {
     inUse: () => inUse,
     sessionHas: ({ name, rows }) => name === inUse && same(rows, session),
-    resolve: (profile: NamedProfile, phase: Phase) => profile.rows[phase]?.model ?? ERGO,
+    resolve: (profile: NamedProfile, phase: Phase) => profile.rows[phase]?.model ?? (phase.startsWith('review-') ? profile.rows.verify?.model : undefined) ?? ERGO,
     efforts: (model) => EFFORTS_OF[model],
     current: () => Object.fromEntries(PHASES.map((phase) => [phase, { model: ERGO }])),
     models: async () => copy(MODELS),
@@ -146,7 +146,7 @@ async function open({ columns = 100, rows = 30, saved = SAVED, overrides }: Size
 const lineWith = (screen: string, text: string) => screen.split('\n').find((line) => line.includes(text)) ?? ''
 
 /** The rows: the first is the line of the columns, which stands for every agent. */
-const AGENTS = ['Agent ▾', 'orchestrator', 'xsidian-ai-explore', 'xsidian-ai-plan', 'xsidian-ai-triage', 'xsidian-ai-verify', 'xsidian-ai-worker']
+const AGENTS = ['Agent ▾', 'orchestrator', 'xsidian-ai-explore', 'xsidian-ai-plan', 'xsidian-ai-triage', 'xsidian-ai-verify', 'xsidian-ai-worker', 'review-risk', 'review-resilience', 'review-readability', 'review-reliability', 'review-refuter', 'review-validator']
 
 /** Moves to a row, from the one the view opens on, the orchestrator. */
 const to = (agent: string) => {
@@ -1024,4 +1024,43 @@ test.each([ENTER, 'e'])('the window of %j changes no character or color of the t
     const outside = (cells: string[]) => (row < top || row > bottom ? cells : [...cells.slice(0, left), ...cells.slice(right + 1)])
     expect(outside(line)).toEqual(outside(before[row]!))
   })
+})
+
+const FOLLOWING: Profiles = {
+  default: 'one',
+  profiles: {
+    one: {
+      verify: { model: SONNET, effort: 'high' },
+      'review-refuter': { model: LITE },
+      'review-validator': { effort: 'low' },
+    },
+  },
+}
+
+test('a review row that says nothing shows the model and the effort it takes from verify, and one that says something its own', async () => {
+  const { seen } = await open({ saved: FOLLOWING })
+
+  expect(lineWith(seen(), 'review-risk')).toContain(`inherit → ${SONNET}`)
+  expect(lineWith(seen(), 'review-risk')).toMatch(/→ high +│/)
+  expect(lineWith(seen(), 'review-refuter')).toContain(LITE)
+  expect(lineWith(seen(), 'review-refuter')).not.toContain('high')
+  expect(lineWith(seen(), 'review-validator')).toContain(`inherit → ${SONNET}`)
+  expect(lineWith(seen(), 'review-validator')).toMatch(/ low +│/)
+})
+
+test('an effort of verify that is not sent is not shown as taken', async () => {
+  // As --model or the project can name another model than the one verify names.
+  const { seen } = await open({ saved: FOLLOWING, overrides: { resolve: () => LITE } })
+
+  expect(lineWith(seen(), 'review-risk')).not.toContain('high')
+})
+
+test('the review rows say what each does, and a short terminal reaches the last', async () => {
+  const { terminal, seen } = await open({ columns: 60, rows: 12 })
+
+  await terminal.press(...to('review-risk'))
+  expect(seen()).toContain('expose, lose')
+  await terminal.press(...Array.from({ length: 5 }, () => DOWN))
+  expect(lineWith(seen(), 'review-validator')).toContain('›')
+  expect(seen()).toContain('correction')
 })

@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { XsidianError } from '../core/errors.ts'
+import { REVIEW_PHASES, type ReviewPhase } from '../core/schemas.ts'
 import type { SavedKey } from './credentials.ts'
 
 export const CONFIG_FILE = 'xsidian-shell.config.json'
@@ -18,7 +19,7 @@ const turns = (fallback: number) => z.number().int().positive().default(fallback
 export const CompactAt = z.number().int().min(20_000)
 
 /** The steps that have a model of their own. */
-export const PHASES = ['triage', 'explore', 'plan', 'work', 'verify', 'chat'] as const
+export const PHASES = ['triage', 'explore', 'plan', 'work', 'verify', 'chat', ...REVIEW_PHASES] as const
 export type Phase = (typeof PHASES)[number]
 
 /** How much a model is asked to think. */
@@ -33,6 +34,18 @@ export interface Row {
 
 export type Profile = Partial<Record<Phase, Row>>
 
+/** A review agent that says nothing takes what the verifier has. */
+export const isReview = (phase: Phase): phase is ReviewPhase => (REVIEW_PHASES as readonly Phase[]).includes(phase)
+
+/** What a profile says for an agent. */
+function rowOf(rows: Profile | undefined, phase: Phase): Row | undefined {
+  const own = rows?.[phase]
+  return isReview(phase) && !own?.model && !own?.effort ? rows?.verify : own
+}
+
+/** A review row with only an effort leaves the model to the verifier's. */
+const modelIn = (rows: Profile | undefined, phase: Phase) => rows?.[phase]?.model ?? (isReview(phase) ? rows?.verify?.model : undefined)
+
 export const sameRows = (a: Profile, b: Profile) => PHASES.every((phase) => a[phase]?.model === b[phase]?.model && a[phase]?.effort === b[phase]?.effort)
 
 export interface NamedProfile {
@@ -43,7 +56,7 @@ export interface NamedProfile {
 // Strict objects: a typo or a pasted credential is reported instead of ignored.
 const Config = z.strictObject({
   aws: z.strictObject({ region: text.optional(), profile: text.optional() }).prefault({}),
-  models: z.strictObject({ triage: model, explore: model, plan: model, work: model, verify: model, chat: model }).prefault({}),
+  models: z.strictObject(Object.fromEntries(PHASES.map((phase) => [phase, model])) as Record<Phase, typeof model>).prefault({}),
   verify: z.array(text).default([]),
   /** Run on the changed files before the checks. */
   format: text.optional(),
@@ -157,13 +170,15 @@ export function compactAtOf(config: Config, { pickedCompactAt: picked, savedComp
  * What was just chosen wins over a terminal flag, which wins over the config file, then the default profile, then the
  * default. A profile used in the session takes the place of the default one, above the flag. The effort of a row counts
  * for the model it names, or for whichever is used when it names none.
+ * At each of those a review agent that says nothing takes what `verify` has.
  * A saved key is used over the profile of the configuration, as it was given later and on purpose, and not over --profile.
  */
 export function resolveModel(config: Config, flags: ModelFlags, phase: Phase = 'triage') {
   const compactAt = phase === 'chat' ? compactAtOf(config, flags).at : undefined
-  const row = (flags.used ?? flags.defaults)?.rows[phase]
+  const row = rowOf((flags.used ?? flags.defaults)?.rows, phase)
   const picked = phase === 'chat' ? flags.picked : undefined
-  const model = picked ?? flags.used?.rows[phase]?.model ?? flags.model ?? config.models[phase] ?? (flags.used ? undefined : row?.model) ?? DEFAULT_MODEL
+  const project = config.models[phase] ?? (isReview(phase) ? config.models.verify : undefined)
+  const model = picked ?? modelIn(flags.used?.rows, phase) ?? flags.model ?? project ?? (flags.used ? undefined : modelIn(flags.defaults?.rows, phase)) ?? DEFAULT_MODEL
   const effort = row && (!row.model || row.model === model) ? row.effort : undefined
   return {
     model,

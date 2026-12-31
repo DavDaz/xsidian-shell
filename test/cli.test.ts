@@ -2,6 +2,7 @@
 import { afterEach, expect, test } from 'bun:test'
 import { chmodSync, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { PHASES } from '../src/adapters/config.ts'
 import { renderDocument } from '../src/core/task-document.ts'
 import { fakeBedrock, REFUSED_KEY, type Answers } from './fake-bedrock.ts'
 import { modelEntry, modelSource } from './package-source.ts'
@@ -506,7 +507,7 @@ test('on the screen a profile used reaches the conversation, which keeps what wa
 
 test('on the screen the view edits, saves and keeps profiles, and makes one the default', async () => {
   const { send, press, sees, commands, stored, file, child } = await profiled({ mine: { chat: { model: 'demo/one' } }, other: {} })
-  const all = (row: object) => Object.fromEntries(['chat', 'explore', 'plan', 'triage', 'verify', 'work'].map((phase) => [phase, row]))
+  const all = (row: object) => Object.fromEntries(PHASES.map((phase) => [phase, row]))
   const before = file()
 
   await commands()

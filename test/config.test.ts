@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 import { compactAtOf, CONFIG_FILE, DEFAULT_MODEL, loadConfig, namesProvider, PHASES, readCompactAt, resolveModel, type ModelFlags, type NamedProfile, type Row } from '../src/adapters/config.ts'
+import { REVIEW_PHASES } from '../src/core/schemas.ts'
 import { tempDirectory, write } from './temp-repo.ts'
 
 function directoryWith(config: string): string {
@@ -34,7 +35,7 @@ test('reads the new file when the old one is still there', async () => {
 test('fills what a partial file leaves out', async () => {
   const { config } = await loadConfig(directoryWith('{"models":{"triage":"small"},"limits":{"workTurns":5}}'))
 
-  expect(PHASES.map((phase) => resolveModel(config, {}, phase).model)).toEqual(['small', DEFAULT_MODEL, DEFAULT_MODEL, DEFAULT_MODEL, DEFAULT_MODEL, DEFAULT_MODEL])
+  expect(PHASES.map((phase) => resolveModel(config, {}, phase).model)).toEqual(['small', ...Array(11).fill(DEFAULT_MODEL)])
   expect(config.limits.workTurns).toBe(5)
   expect(config.limits.exploreTurns).toBe(15)
 })
@@ -89,7 +90,7 @@ test('what /model picked is for the conversation alone', async () => {
   const { config } = await loadConfig(tempDirectory())
   const flags: ModelFlags = { picked: 'picked', defaults: everywhere('mine', { model: 'default-profile' }) }
 
-  expect(PHASES.map((phase) => resolveModel(config, flags, phase).model)).toEqual([...Array(5).fill('default-profile'), 'picked'])
+  expect(PHASES.map((phase) => resolveModel(config, flags, phase).model)).toEqual([...Array(5).fill('default-profile'), 'picked', ...Array(6).fill('default-profile')])
 })
 
 test('a profile used in the session replaces the default one, also where it names nothing', async () => {
@@ -196,4 +197,77 @@ test.each([
 
 test.each(['19999', '19k', '0', '-150k', '150.000', '1.5m', 'on', '150k now', '9'.repeat(30)])('/autocompact does not take %p', (text) => {
   expect(() => readCompactAt(text)).toThrow('/autocompact 150k')
+})
+
+test('the review agents come after the others, each with a model the project may name', async () => {
+  expect(PHASES.slice(6)).toEqual(['review-risk', 'review-resilience', 'review-readability', 'review-reliability', 'review-refuter', 'review-validator'])
+  for (const phase of REVIEW_PHASES) {
+    const { config } = await loadConfig(directoryWith(JSON.stringify({ models: { [phase]: 'mine', verify: 'other' } })))
+    expect(resolveModel(config, {}, phase).model).toBe('mine')
+    expect(resolveModel(config, {}, 'verify').model).toBe('other')
+  }
+})
+
+/** A profile with these rows. */
+const named = (rows: NamedProfile['rows']): NamedProfile => ({ name: 'mine', rows })
+
+test.each(REVIEW_PHASES)('%s that says nothing takes what verify has, at each level of the precedence', async (phase) => {
+  const project = (await loadConfig(directoryWith('{"models":{"verify":"project"}}'))).config
+  const none = (await loadConfig(tempDirectory())).config
+  const used = named({ verify: { model: 'used', effort: 'low' } })
+  const defaults = named({ verify: { model: 'default-profile', effort: 'high' } })
+
+  for (const [config, flags] of [
+    [project, { used, model: 'flag', defaults }],
+    [project, { model: 'flag', defaults }],
+    [project, { defaults }],
+    [none, { defaults }],
+    [none, { used: named({}), defaults }],
+    [none, { used: named({ verify: { effort: 'max' } }), model: 'flag' }],
+    [none, {}],
+  ] as const) {
+    expect(resolveModel(config, flags, phase)).toEqual(resolveModel(config, flags, 'verify'))
+  }
+  expect(resolveModel(none, { defaults }, phase)).toMatchObject({ model: 'default-profile', effort: 'high' })
+  // What /model picked is still for the conversation alone.
+  expect(resolveModel(none, { picked: 'picked', defaults }, phase).model).toBe('default-profile')
+})
+
+test('what verify has at a higher level comes before the own model of a review agent at a lower one', async () => {
+  const none = (await loadConfig(tempDirectory())).config
+  const verify = (await loadConfig(directoryWith('{"models":{"verify":"project"}}'))).config
+  const lens = (await loadConfig(directoryWith('{"models":{"verify":"project","review-risk":"project-risk"}}'))).config
+  const defaults = named({ 'review-risk': { model: 'own' } })
+
+  expect(resolveModel(none, { defaults }, 'review-risk').model).toBe('own')
+  expect(resolveModel(verify, { defaults }, 'review-risk').model).toBe('project')
+  expect(resolveModel(none, { defaults, model: 'flag' }, 'review-risk').model).toBe('flag')
+  expect(resolveModel(lens, { defaults }, 'review-risk').model).toBe('project-risk')
+  expect(resolveModel(lens, { used: named({ verify: { model: 'used' } }) }, 'review-risk').model).toBe('used')
+})
+
+test('a review agent with a model of its own never takes the effort of verify', async () => {
+  const none = (await loadConfig(tempDirectory())).config
+  const verify = { model: 'same', effort: 'high' } as const
+
+  expect(resolveModel(none, { defaults: named({ verify, 'review-risk': { model: 'same' } }) }, 'review-risk')).not.toHaveProperty('effort')
+  expect(resolveModel(none, { defaults: named({ verify, 'review-risk': { model: 'own' } }) }, 'review-risk')).not.toHaveProperty('effort')
+  expect(resolveModel(none, { defaults: named({ verify, 'review-risk': { model: 'own', effort: 'low' } }) }, 'review-risk')).toMatchObject({ model: 'own', effort: 'low' })
+})
+
+test('a review row with only an effort uses the model of verify with that effort', async () => {
+  const none = (await loadConfig(tempDirectory())).config
+  const defaults = named({ verify: { model: 'shared', effort: 'high' }, 'review-refuter': { effort: 'low' } })
+
+  expect(resolveModel(none, { defaults }, 'review-refuter')).toMatchObject({ model: 'shared', effort: 'low' })
+  expect(resolveModel(none, { defaults, model: 'flag' }, 'review-refuter')).toMatchObject({ model: 'flag', effort: 'low' })
+})
+
+test('the whole row of verify is taken, so its effort counts only for its model', async () => {
+  const project = (await loadConfig(directoryWith('{"models":{"review-validator":"other"}}'))).config
+
+  const resolved = resolveModel(project, { defaults: named({ verify: { model: 'shared', effort: 'high' } }) }, 'review-validator')
+
+  expect(resolved.model).toBe('other')
+  expect(resolved).not.toHaveProperty('effort')
 })

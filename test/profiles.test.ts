@@ -10,7 +10,8 @@ const FILE = '.xsidian-shell/profiles.json'
 const SETTINGS = '.xsidian-shell/settings.json'
 const read = (home: string, path = FILE) => readFileSync(join(home, path), 'utf8')
 const stored = (home: string) => JSON.parse(read(home))
-const everywhere = (model: string) => Object.fromEntries(PHASES.map((phase) => [phase, { model }]))
+/** Every agent but those of a review, which follow the verifier. */
+const everywhere = (model: string) => Object.fromEntries(PHASES.filter((phase) => !phase.startsWith('review-')).map((phase) => [phase, { model }]))
 
 /** A home whose file has a default profile and another. */
 function withFile(content: unknown = { default: 'one', profiles: { one: { work: { model: 'a', effort: 'high' } }, two: {} } }) {
@@ -180,4 +181,13 @@ test('writes nothing into a folder that is a link', async () => {
 
   await expect(createProfile(home, 'new', {})).rejects.toThrow('not a folder')
   expect(readdirSync(elsewhere)).toEqual([])
+})
+
+test('a file saved before the review agents still loads, and takes their rows', async () => {
+  const six = { triage: { model: 'a' }, explore: {}, plan: {}, work: {}, verify: { model: 'b', effort: 'high' as const }, chat: {} }
+  const home = withFile({ default: 'one', profiles: { one: six } })
+
+  expect((await loadProfiles(home)).profiles.one).toEqual(six)
+  await saveProfile(home, 'one', { ...six, 'review-risk': { model: 'c' }, 'review-validator': { effort: 'low' } })
+  expect((await loadProfiles(home)).profiles.one).toMatchObject({ 'review-risk': { model: 'c' }, 'review-validator': { effort: 'low' } })
 })

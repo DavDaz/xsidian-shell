@@ -4,7 +4,7 @@ import { readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { XsidianError } from '../core/errors.ts'
-import { EFFORTS, PHASES, type Phase, type Profile } from './config.ts'
+import { EFFORTS, isReview, PHASES, type Phase, type Profile } from './config.ts'
 import { visible } from './report.ts'
 import { changeSettings, loadSettings } from './settings.ts'
 import { DATA_FOLDER, folder } from './task-store.ts'
@@ -61,10 +61,10 @@ async function readProfiles(home: string): Promise<Profiles | undefined> {
   return result.data
 }
 
-/** What there is before the file: one profile, with the model the old /model saved for every agent. */
+/** What there is before the file: one profile, with the model the old /model saved for every agent. Those of a review follow the verifier. */
 async function firstProfiles(home: string): Promise<Profiles> {
   const { model } = await loadSettings(home)
-  const rows: Profile = model ? Object.fromEntries(PHASES.map((phase) => [phase, { model }])) : {}
+  const rows: Profile = model ? Object.fromEntries(PHASES.filter((phase) => !isReview(phase)).map((phase) => [phase, { model }])) : {}
   return { default: FIRST, profiles: { [FIRST]: rows } }
 }
 
