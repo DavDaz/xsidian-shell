@@ -11,6 +11,7 @@ import {
   Message,
   TextBlock,
   type InvokableTool,
+  type JSONValue,
   type Model,
 } from '@strands-agents/sdk'
 import type { z } from 'zod'
@@ -33,6 +34,14 @@ export interface Session {
   compact(focus?: string): Promise<Tokens | undefined>
   /** The messages so far, for another session to go on from. */
   history(): Message[]
+  /** The messages so far as data, which `readMessages` reads back. */
+  save(): SavedSnapshot
+}
+
+/** The messages as a snapshot of Strands has them, and the version it reads them by. */
+export interface SavedSnapshot {
+  schemaVersion: string
+  messages: JSONValue
 }
 
 export interface SessionOptions {
@@ -127,6 +136,19 @@ const ANSWERED = '(end of that answer)'
 const UNFINISHED = '(that did not finish)'
 const STOPPED = 'Stopped.'
 
+/**
+ * Read by an agent of their own: loading one empties its messages before it reads them, and keeps the blocks it does
+ * not know, which no model would take. Throws when they cannot be read whole.
+ */
+export function readMessages(model: Model, { schemaVersion, messages }: SavedSnapshot): Message[] {
+  const agent = new Agent({ model, printer: false })
+  agent.loadSnapshot({ scope: 'agent', schemaVersion, createdAt: new Date().toISOString(), data: { messages }, appData: {} })
+  const blocks = agent.messages.flatMap((message) => message.content)
+  const parts = blocks.flatMap((block) => (block.type === 'toolResultBlock' ? block.content : []))
+  if ([...blocks, ...parts].some((block) => block.type === 'unknownBlock')) throw new Error('they hold content this version does not know')
+  return agent.messages
+}
+
 export function openSession(model: Model, tools: InvokableTool<never, unknown>[], { sequential, history, compactAt }: SessionOptions = {}): Session {
   const window = createWindow(model, (summary) => run?.watch?.summarized?.(summary), compactAt)
   const summarized = summariesOf(model)
@@ -182,6 +204,12 @@ export function openSession(model: Model, tools: InvokableTool<never, unknown>[]
   return {
     context: () => ({ used, window: window.size, summaryAt: window.summaryAt }),
     history: () => agent.messages,
+
+    save() {
+      const { schemaVersion, data } = agent.takeSnapshot({ include: ['messages'] })
+      // A copy of plain data: the snapshot shares the inputs of the calls with the messages in use.
+      return { schemaVersion, messages: JSON.parse(JSON.stringify(data['messages'])) as JSONValue }
+    },
 
     async compact(focus) {
       const from = summarized.length

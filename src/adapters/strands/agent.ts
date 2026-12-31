@@ -2,7 +2,7 @@
 // packages, and ends them.
 import { BedrockRuntimeClient } from '@aws-sdk/client-bedrock-runtime'
 import { BedrockModel, configureLogging, Message, Model, TextBlock, type InvokableTool, type JSONValue } from '@strands-agents/sdk'
-import type { z } from 'zod'
+import { z } from 'zod'
 import { addTokens, type Access, type Actions, type AgentRequest, type AgentResponse, type AgentRunner, type Conversation, type RunWatch } from '../../core/agent-runner.ts'
 import { AgentError, XsidianError } from '../../core/errors.ts'
 import type { Project } from '../../core/project.ts'
@@ -10,7 +10,7 @@ import { bedrockError, keyAuth } from '../bedrock-auth.ts'
 import { catalogModel } from '../catalog.ts'
 import { namesProvider, type Effort } from '../config.ts'
 import { clean, visible } from '../report.ts'
-import { openSession } from './session.ts'
+import { openSession, readMessages } from './session.ts'
 import { withSkills, type Skill } from '../skills.ts'
 import { createTools, type Writer } from './tools.ts'
 import { answerRoom, DEFAULT_WINDOW, MAX_OUTPUT_TOKENS } from './window.ts'
@@ -110,12 +110,27 @@ export async function closeModel(model: Model, ms = CLOSE_MS): Promise<void> {
   }
 }
 
+/** The messages of a conversation as data, for them to outlive the program. */
+export const SavedMessages = z.strictObject({
+  messages: z.array(z.looseObject({ role: z.enum(['user', 'assistant']), content: z.array(z.json()) })),
+  /** The tokens they take of the window. */
+  used: z.number().nonnegative(),
+  model: z.string(),
+  /** Of the snapshot of Strands, which refuses one it would misread. */
+  schemaVersion: z.string(),
+})
+export type SavedMessages = z.infer<typeof SavedMessages>
+
 /** A conversation that can go on with another model. What was said stays. */
 export interface StrandsConversation extends Conversation {
   /** Tests pass their own model. */
   use(options: ModelOptions, model?: Model): Promise<void>
   /** Where it is summarized from now on. Without `tokens`, near the end of the window. */
   summarizeAt(tokens: number | undefined): void
+  /** What was said, or undefined when nothing was. */
+  save(): SavedMessages | undefined
+  /** Goes on from saved messages, with its own tools and model. An XsidianError leaves it as it was. */
+  restore(saved: SavedMessages): void
   /** Ends its model. */
   close(): Promise<void>
 }
@@ -128,6 +143,24 @@ function withoutReasoning(messages: Message[]): Message[] {
     // A message cannot be empty.
     return new Message({ role: message.role, content: content.length > 0 ? content : [new TextBlock('(no answer)')] })
   })
+}
+
+/** Strands does not summarize such a conversation, so it can neither be held here nor go on. */
+function refuseStateful(model: Model, name: string, owned: boolean): void {
+  if (!model.stateful) return
+  if (owned) void closeModel(model)
+  throw new XsidianError(`${visible(name)} keeps the conversation on its side, so xsidian-shell cannot go on with it: choose another model`)
+}
+
+function savedMessages(model: Model, saved: SavedMessages): Message[] {
+  const unreadable = (why: string) => new XsidianError(`The saved conversation cannot be opened: ${clean(why).slice(0, 300)}`)
+  const checked = SavedMessages.safeParse(saved)
+  if (!checked.success) throw unreadable(z.prettifyError(checked.error))
+  try {
+    return readMessages(model, checked.data as Parameters<typeof readMessages>[1])
+  } catch (error) {
+    throw unreadable(error instanceof Error ? error.message : String(error))
+  }
 }
 
 /** An AgentRunner that remembers: one session until it is reset. Its tools say in `actions` what they did. */
@@ -144,6 +177,7 @@ export function createStrandsConversation(
   let current = model ?? openModel(options)
   /** Whether it is one of a package opened here, so it is ended here. */
   let owned = !model && options.create !== undefined
+  refuseStateful(current, options.model, owned)
   let closing: Promise<unknown> = Promise.resolve()
   const release = () => {
     if (owned) closing = Promise.all([closing, closeModel(current)])
@@ -188,6 +222,7 @@ export function createStrandsConversation(
     // With the same tools, as the conversation goes on.
     use: async (options, given) => {
       const next = given ?? openModel(options)
+      refuseStateful(next, options.model, !given && options.create !== undefined)
       const history = { messages: withoutReasoning(session.history()), used: session.context().used }
       release()
       current = next
@@ -199,6 +234,11 @@ export function createStrandsConversation(
     summarizeAt: (tokens) => {
       chosen = { ...chosen, compactAt: tokens }
       session = open({ messages: session.history(), used: session.context().used })
+    },
+    save: () => (session.history().length === 0 ? undefined : { ...(session.save() as Pick<SavedMessages, 'messages' | 'schemaVersion'>), used: session.context().used, model: chosen.model }),
+    restore: (saved) => {
+      const messages = savedMessages(current, saved)
+      session = open({ messages: saved.model === chosen.model ? messages : withoutReasoning(messages), used: saved.used })
     },
     close: async () => {
       release()
