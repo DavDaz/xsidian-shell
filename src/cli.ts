@@ -661,7 +661,7 @@ async function judgeChange({ chat, packages }: Open, ref: string | undefined, fl
       ),
     ),
   )
-  print(`\n${formatJudgment(result)}`)
+  print(`\n${formatJudgment(result, await chat.refusal())}`)
   if (result.status === 'not_judged') return
   if (result.status === 'escalated') front.giveBack()
   print(`\nTokens:   ${formatTokens(result.tokens, meter.total())}`)

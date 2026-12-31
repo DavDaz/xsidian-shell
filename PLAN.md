@@ -1284,6 +1284,7 @@ Phase 3 of "Models and profiles", after the skill of gentle-shell with the same 
 - **The change is read again after the checks**, as one may rewrite files. The files a check makes are left out.
 - **From where:** always the commit shared with what is named, so that what the default branch got meanwhile is not taken for a part of the change.
 - **Known limits.** `since` works by whole files, so when a corrected file already had changes the second look gets them mixed with the correction. Two judges with the same model tend to miss the same: the rows are there to give them different ones. A `profiles.json` with one of the new rows is refused by an older xsidian-shell.
+- **Known limit:** when a judgment breaks with an unexpected error, a file that a check had rewritten is taken for an unfinished change, and `/commit` refuses it.
 - **Not tried yet with a real model.**
 
 ## Resume a document in gentle-shell

@@ -426,20 +426,25 @@ export function createChat({ conversation, project, workspace, history, tasks, j
     return handing(undefined, run, signal)
   }
 
-  async function commit({ offer, confirm }: Pick<CommitDependencies, 'offer' | 'confirm'>): Promise<Committed> {
-    const changes = await uncommitted()
-    const files = changes.filter((file) => pending.has(file))
-    const not = (reason: string): Committed => ({ status: 'unavailable', reason })
-
-    if (broken && files.length > 0) return not('Not committed: the last change broke before it was checked whole. Ask to go on with it, or commit it yourself.')
-    if (files.length === 0 || !last) return not('There is nothing xsidian-shell changed to commit.')
+  /** Why what xsidian-shell changed cannot be committed, if so. */
+  function refusalOf(files: string[]): string | undefined {
+    if (broken && files.length > 0) return 'Not committed: the last change broke before it was checked whole. Ask to go on with it, or commit it yourself.'
+    if (files.length === 0 || !last) return 'There is nothing xsidian-shell changed to commit.'
     if (blocked && files.some((file) => blocked!.files.has(file))) {
-      return not('Not committed: the review blocks what was changed. Ask to have it fixed, or commit it yourself.')
+      return 'Not committed: the review blocks what was changed. Ask to have it fixed, or commit it yourself.'
     }
     const { status } = last
     if (status !== 'verified' && status !== 'unverified') {
-      return not(`Not committed: the last change ended as ${status}. Ask to have it finished, or commit it yourself.`)
+      return `Not committed: the last change ended as ${status}. Ask to have it finished, or commit it yourself.`
     }
+  }
+
+  const changedFiles = async () => (await uncommitted()).filter((file) => pending.has(file))
+
+  async function commit({ offer, confirm }: Pick<CommitDependencies, 'offer' | 'confirm'>): Promise<Committed> {
+    const files = await changedFiles()
+    const reason = refusalOf(files)
+    if (reason !== undefined) return { status: 'unavailable', reason }
 
     const mixed = files.filter((file) => theirs.has(file))
     if (mixed.length > 0 && !(await confirm(`These files had changes before xsidian-shell touched them: ${mixed.join(', ')}. Commit them whole?`, false))) {
@@ -447,8 +452,8 @@ export function createChat({ conversation, project, workspace, history, tasks, j
     }
 
     const checkFiles = files.filter((file) => byChecks.has(file))
-    const committed = await commitSmall({ history, offer, confirm }, { ...last, files, checkFiles })
-    if (!committed) return not('There is nothing xsidian-shell changed to commit.')
+    const committed = await commitSmall({ history, offer, confirm }, { ...last!, files, checkFiles })
+    if (!committed) return { status: 'unavailable', reason: 'There is nothing xsidian-shell changed to commit.' }
     if (committed.status === 'committed') {
       for (const file of files.filter((one) => !committed.left.includes(one))) for (const set of [pending, unreviewed]) set.delete(file)
       known = undefined
@@ -460,6 +465,8 @@ export function createChat({ conversation, project, workspace, history, tasks, j
     say: (message: string, run: ChatRun, signal?: AbortSignal) => handing(message, run, signal),
     report,
     commit,
+    /** Why `commit` would refuse now, if so. */
+    refusal: async () => refusalOf(await changedFiles()),
     large,
     judge,
     /** An answer to a question of the agent, which is something the person said too. */

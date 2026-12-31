@@ -859,6 +859,9 @@ test('a judgment says its verdict last, and who found each problem', () => {
   expect(formatJudgment({ ...judgment, status: 'approved', reason: undefined, findings: [], checks: [], rounds: 0, files: [], unchecked: true })).toBe(
     'The judges found nothing.\n\nJUDGMENT: APPROVED\nNo check was run: there is no command to check it.',
   )
+  const refused = formatJudgment(judgment, 'Not committed: the last change ended as failed.')
+  expect(refused).toContain('Corrected in 2 rounds: a.ts. Not committed: the last change ended as failed.')
+  expect(refused).not.toContain('/commit commits it')
   expect(formatJudgment({ ...judgment, reason: 'a\u202eb failed' })).toContain('a\\u{202e}b failed')
   expect(formatJudgment({ ...judgment, status: 'not_judged', reason: 'There is no change to judge.' })).toBe('There is no change to judge.')
 })

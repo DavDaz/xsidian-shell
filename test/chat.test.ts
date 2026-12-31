@@ -1003,7 +1003,9 @@ test.each([
     return judgment({ rounds: 1, files: ['a.ts'], corrections: [fixedBy(['a.ts'], { status: 'unverified' })] })
   })
 
-  expect(await commit()).toMatchObject({ status: 'unavailable', reason: expect.stringContaining(`ended as ${status}`) })
+  const refused = await chat.refusal()
+  expect(refused).toContain(`ended as ${status}`)
+  expect(await commit()).toEqual({ status: 'unavailable', reason: refused! })
 })
 
 test('a correction can be committed when the next one changed nothing', async () => {
@@ -1014,6 +1016,7 @@ test('a correction can be committed when the next one changed nothing', async ()
     return judgment({ status: 'escalated', reason: 'no', rounds: 2, files: ['a.ts'], corrections: [fixedBy(['a.ts']), second] })
   })
 
+  expect(await chat.refusal()).toBeUndefined()
   expect((await commit()).status).toBe('committed')
   expect(log()).toBe('fix: check the owner\n\na.ts')
 })

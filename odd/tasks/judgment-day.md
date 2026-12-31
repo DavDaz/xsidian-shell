@@ -20,7 +20,7 @@ Branch `feat/judgment-day`. No push nor merge without asking.
 - [x] T1 Phases, models and rows (S8). Route: worker. Risk: item 3 (`resolveModel`). Commit: 5e28c03.
 - [x] T2 Judges, rounds and verdict (S2-S6). Route: worker. Risk: item 2 (what can approve). Commit: ceb5be2.
 - [x] T3 Command, target, report and hand over to `/commit` (S1, S7). Route: parent. Risk: item 3 (`chat.ts`). Commit: 299dcd1.
-- [ ] T4 Documents (S9), independent verification and native review. Commit:
+- [x] T4 Documents (S9), independent verification and native review. Commits: 299dcd1, 39e0130 and the one after it.
 - [ ] T5 Paid trial with a spend cap, only with approval of the user.
 
 ## Log
@@ -29,3 +29,4 @@ Branch `feat/judgment-day`. No push nor merge without asking.
 - **L2 (decision)** T1 and T2 go to two workers at once, on files that do not overlap, as the context of the parent passed its backstop. Their shared types were written first in `schemas.ts`.
 - **L3 (evidence, T1-T3)** Test first in the three. Found by the parent on reading T2 and fixed: the diff was taken before the checks, which may rewrite files. `bun run build`: 2533 pass, 0 fail, executable compiled.
 - **L4 (evidence, independent verification)** S1-S6, S8 and S9 met; `resolveModel` compared with main in 60,000 cases, no difference. S7 unmet: after a correction, `/commit` took a change that had ended `failed` or `incomplete`. Fixed test first, with these notes: a round that changes nothing no longer hides the one before; a file changed while the correction is asked about, or a check that undoes the change or makes it too large, escalates; clearer messages when the default branch is not known. Left as it is: a blocker on a file that is not there does not block, as in reviews.
+- **L5 (evidence, native review)** The four commits up to 39e0130 approved by risk, resilience and reliability; `bun run build` there: 2540 pass, 0 fail. Of its three notes, two were the same and are fixed, test first, in the commit after it: the report said `/commit commits it` when it would refuse. The third is a known limit in PLAN.md. T5 waits for the user.

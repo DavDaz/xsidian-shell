@@ -375,19 +375,17 @@ export function formatFinal({ verdict, correction, twice }: FinalReview): string
 /** What the judges found, each with its id: A1 is of judge A. */
 export const judgedLines = (findings: JudgedFinding[]) => findings.map((finding) => findingLine(finding, finding.id, finding.solved)).join('\n')
 
-/** What came of /judge. */
-export function formatJudgment({ status, reason, findings, checks, unchecked, rounds, files, corrections }: Judgment): string {
+/** What came of /judge. `refused`: why /commit would not take what was corrected. */
+export function formatJudgment({ status, reason, findings, checks, unchecked, rounds, files, corrections }: Judgment, refused?: string): string {
   if (status === 'not_judged') return clean(reason!)
 
-  const last = corrections.findLast((one) => one.files.length > 0)
-  const committable = !last || last.status === 'verified' || last.status === 'unverified'
   const why = [reason && visible(reason).replace(/\s+/g, ' '), unchecked && 'No check was run: there is no command to check it.'].filter(Boolean)
   return [
     // A judge that failed or was stopped found nothing either, and that is no clean bill.
     ...(findings.length > 0 ? [judgedLines(findings)] : status === 'approved' ? ['The judges found nothing.'] : []),
     ...corrections.map(({ summary, diff }) => [`Correction: ${cleanLines(summary)}`, ...(diff ? [`Diff:\n${cleanLines(diff.trimEnd())}`] : [])].join('\n')),
     ...(checks.length > 0 ? [checks.map(checked).join('\n')] : []),
-    ...(files.length > 0 ? [`Corrected in ${rounds} round${rounds === 1 ? '' : 's'}: ${files.map(clean).join(', ')}.${committable ? ' /commit commits it.' : ' Review it before keeping it.'}`] : []),
+    ...(files.length > 0 ? [`Corrected in ${rounds} round${rounds === 1 ? '' : 's'}: ${files.map(clean).join(', ')}.${refused ? ` ${clean(refused)}` : ' /commit commits it.'}`] : []),
     [`JUDGMENT: ${status.toUpperCase()}`, ...why].join('\n'),
   ].join('\n\n')
 }
