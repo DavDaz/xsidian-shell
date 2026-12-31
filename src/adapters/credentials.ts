@@ -89,23 +89,28 @@ export async function loadKey(home: string): Promise<SavedKey | undefined> {
   return result.data.bedrock
 }
 
-/** Never with a wider mode than it ends with, and never through what is at the path: it is written apart and renamed. */
-export async function saveKey(home: string, key: string, saved: string): Promise<void> {
-  const data = join(home, DATA_FOLDER)
-  const made = await mkdir(data, { mode: 0o700 }).then(
+/** A folder of the person's: made for them alone, never a link, and one others can write to loses that permission. */
+export async function privateFolder(path: string, then: string): Promise<void> {
+  const made = await mkdir(path, { mode: 0o700 }).then(
     () => true,
     () => false,
   )
   // A strict umask may have taken from the owner too.
-  if (made) await chmod(data, 0o700)
-  await folder(data)
+  if (made) await chmod(path, 0o700)
+  await folder(path)
   // Who may write in the folder may swap the file. Taken away rather than refused, as a umask of 002 makes such folders.
-  const { mode } = await lstat(data)
+  const { mode } = await lstat(path)
   if (mode & 0o022) {
-    await chmod(data, mode & 0o7755).catch(() => {
-      throw new XsidianError(`Others can write to ${data}: run chmod go-w on it, then log in again`)
+    await chmod(path, mode & 0o7755).catch(() => {
+      throw new XsidianError(`Others can write to ${path}: run chmod go-w on it, then ${then}`)
     })
   }
+}
+
+/** Never with a wider mode than it ends with, and never through what is at the path: it is written apart and renamed. */
+export async function saveKey(home: string, key: string, saved: string): Promise<void> {
+  const data = join(home, DATA_FOLDER)
+  await privateFolder(data, 'log in again')
   await removeLeft(data, LEFT_MS)
 
   // Named so that the agent reads it no more than the file, should the program end before it is renamed.

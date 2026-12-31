@@ -37,3 +37,15 @@ test.each(['{', '{"modle":"x"}', '{"model":""}', '{"compactAt":19999}'])('says w
 
   await expect(loadSettings(home)).rejects.toThrow('settings.json')
 })
+
+test('saving conversations can be turned off, and nothing said leaves it on', async () => {
+  const home = tempDirectory()
+  write(home, '.xsidian-shell/settings.json', '{"model":"demo/one"}')
+  expect((await loadSettings(home)).saveConversations).toBeUndefined()
+
+  await changeSettings(home, { saveConversations: false })
+  expect(await loadSettings(home)).toEqual({ model: 'demo/one', saveConversations: false })
+
+  write(home, '.xsidian-shell/settings.json', '{"saveConversations":"no"}')
+  await expect(loadSettings(home)).rejects.toThrow('settings.json')
+})

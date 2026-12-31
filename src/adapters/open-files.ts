@@ -4,12 +4,16 @@ import { lstat, open, readdir, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { XsidianError } from '../core/errors.ts'
+import { CONVERSATIONS } from './conversations.ts'
 import { isExcluded, isOutside, isSensitive, runGit } from './git-project.ts'
 import { DATA_FOLDER } from './task-store.ts'
 
 const MAX_FILE_BYTES = 10_000_000
 const MAX_WALKED = 200_000
 const NEVER_WALKED = new Set(['.git', 'node_modules'])
+
+/** The conversations saved by the screen, and nothing else of that folder. */
+const SAVED = new RegExp(`(^|/)\\${DATA_FOLDER}/${CONVERSATIONS}(/|$)`)
 
 /** What `isSensitive` does not name and gentle-shell also denies, and the environment of a process. */
 const MORE_SECRETS = [
@@ -22,6 +26,7 @@ const MORE_SECRETS = [
   /(^|\/)\.envrc(\/|$)/,
   /(^|\/)auth\.json$/,
   /^\/proc\/.*\/environ$/,
+  SAVED,
 ]
 
 export function isSecret(path: string, folder: boolean): boolean {
@@ -83,7 +88,8 @@ export function createOpenFiles(root: string, loadExclusions: (root: string) => 
   function denial(full: string, folder: boolean, exclusions: readonly string[]): string | undefined {
     const name = inside(full)
     // A project is judged by the names inside it, wherever it is.
-    if (isSecret(name ?? full, folder)) return 'it may hold secrets'
+    // Those are closed by their full path, as the project may be one of their folders.
+    if (isSecret(name ?? full, folder) || SAVED.test(full.toLowerCase())) return 'it may hold secrets'
     if (name === undefined) return undefined
     if (name.toLowerCase().split(sep)[0] === DATA_FOLDER) return `${DATA_FOLDER} belongs to xsidian-shell`
     if (name && isExcluded(name, exclusions)) return 'it is excluded'
