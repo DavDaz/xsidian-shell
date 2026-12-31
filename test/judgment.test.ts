@@ -610,3 +610,28 @@ test('the judges are given the change as the checks leave it, without the files 
     expect(requests[0]!.prompt).not.toContain('coverage.txt')
   }
 })
+
+test('a file changed while the correction is asked about is not corrected over, nor approved', async () => {
+  const run = setup({ a: [found(blocker), looked(['A1', 'verified'])], b: [nothing, looked(['A1', 'verified'])] })
+  run.dependencies.correct = async () => (write(run.root, 'src/mine.ts', 'by the person\n'), true)
+
+  const result = await run.judge()
+
+  expect(result).toMatchObject({ status: 'escalated', moved: ['src/mine.ts'], rounds: 0 })
+  expect(result.reason).toContain('src/mine.ts')
+  expect(run.fixer.requests).toHaveLength(0)
+})
+
+test.each([
+  ['undo the change', 'one\n', 'The checks left no change to judge.'],
+  ['make it too large', 'x'.repeat(150_001), 'over the limit of 150,000'],
+])('no judge runs when the checks %s', async (_, content, reason) => {
+  const run = setup()
+  run.dependencies.shell = { run: async () => (write(run.root, 'src/a.ts', content), passed) }
+
+  const result = await run.judge()
+
+  expect(result.status).toBe('escalated')
+  expect(result.reason).toContain(reason)
+  expect(agents(run)).toEqual([0, 0, 0])
+})

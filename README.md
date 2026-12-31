@@ -406,7 +406,7 @@ The reviewer proposes up to 5 test files, 20,000 characters in all. The program 
 
 It ends as `APPROVED`, when nothing blocks and every check passed, or as `ESCALATED`, with the reason: something still blocks, you refused the correction, a judge or a check failed, files changed while they read, or you stopped it. With no command to check the project it can be approved, and says that no check was run.
 
-It commits nothing. `/commit` commits what was corrected, whatever the verdict, unless the correction itself ended badly. Esc stops it all.
+It commits nothing. `/commit` commits what was corrected, whatever the verdict. It still refuses when the correction ended badly, and what it refused before: a change that did not end well, or one a review blocks. Esc stops it all.
 
 **It spends tokens on two agents, and on three more for each correction.** Give `judge-a` and `judge-b` different models in [Models and profiles](#models-and-efforts-of-each-agent) so that they do not miss the same things.
 

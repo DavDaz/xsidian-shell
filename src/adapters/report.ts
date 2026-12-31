@@ -379,9 +379,9 @@ export const judgedLines = (findings: JudgedFinding[]) => findings.map((finding)
 export function formatJudgment({ status, reason, findings, checks, unchecked, rounds, files, corrections }: Judgment): string {
   if (status === 'not_judged') return clean(reason!)
 
-  const last = corrections.at(-1)
+  const last = corrections.findLast((one) => one.files.length > 0)
   const committable = !last || last.status === 'verified' || last.status === 'unverified'
-  const why = [reason && clean(reason), unchecked && 'No check was run: there is no command to check it.'].filter(Boolean)
+  const why = [reason && visible(reason).replace(/\s+/g, ' '), unchecked && 'No check was run: there is no command to check it.'].filter(Boolean)
   return [
     // A judge that failed or was stopped found nothing either, and that is no clean bill.
     ...(findings.length > 0 ? [judgedLines(findings)] : status === 'approved' ? ['The judges found nothing.'] : []),

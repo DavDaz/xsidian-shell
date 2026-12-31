@@ -227,11 +227,14 @@ export function createChat({ conversation, project, workspace, history, tasks, j
   async function judge(ref: string | undefined, run: (from?: string) => Promise<Judgment>): Promise<Judgment> {
     const dirty = await uncommitted()
     const from = ref !== undefined || dirty.length === 0 ? await history.forkOf(ref) : undefined
-    if (ref !== undefined && from === undefined) throw new XsidianError(`${ref} is not a commit or a branch of this project.`)
+    if (ref !== undefined && from === undefined) throw new XsidianError(`${ref} is not a commit or a branch that shares history with this one.`)
+    if (dirty.length === 0 && from === undefined) {
+      throw new XsidianError('Nothing is uncommitted and the default branch is not known. Say from where, such as /judge HEAD~1.')
+    }
 
     const tree = await snapshot(workspace)
     // Those of the agent that are not committed yet, whose message covers them all.
-    const earlier = pending.size > 0 ? last?.commit : undefined
+    const earlier = pending.size > 0 ? last : undefined
     const result = await run(from).catch(async (error: unknown) => {
       const files = await since(workspace, tree).changes()
       changed(files, tree)
@@ -240,12 +243,14 @@ export function createChat({ conversation, project, workspace, history, tasks, j
     })
 
     if (result.status !== 'not_judged') note = [note, judgmentNote(result)].filter(Boolean).join('\n\n')
-    const correction = result.corrections.at(-1)
+    const correction = result.corrections.findLast((one) => one.files.length > 0)
     if (!correction || result.files.length === 0) return result
     known = undefined
     changed(result.files, tree)
     for (const file of result.corrections.flatMap((one) => one.checkFiles ?? [])) byChecks.add(file)
-    last = { ...correction, commit: earlier ?? result.corrections.find((one) => one.commit)?.commit }
+    // A correction does not finish what the agent left unfinished, so that one still decides.
+    const unfinished = earlier && earlier.status !== 'verified' && earlier.status !== 'unverified'
+    if (!unfinished) last = { ...correction, commit: earlier?.commit ?? result.corrections.find((one) => one.commit)?.commit }
     return result
   }
 

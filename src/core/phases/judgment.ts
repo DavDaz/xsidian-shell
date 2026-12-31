@@ -96,6 +96,11 @@ export interface Judgment {
   tokens: Tokens
 }
 
+function tooLarge(diff: string): string {
+  const [length, limit] = [diff.length, MAX_DIFF].map((one) => one.toLocaleString('en-US'))
+  return `The diff is ${length} characters, over the limit of ${limit}: judge a smaller change.`
+}
+
 const movedReason = (moved: string[]) => moved.length > 0 && `Files changed while the judges read: ${moved.join(', ')}`
 
 function unpassed(check: Check): string {
@@ -185,6 +190,8 @@ async function judged(dependencies: JudgmentDependencies, context: string, asked
 
   // A check may rewrite what is judged. What it makes, such as a report, is not part of it.
   const change = await changeSince(workspace, from, asked.files)
+  if (!change.diff) return end('The checks left no change to judge.')
+  if (change.diff.length > MAX_DIFF) return end(tooLarge(change.diff))
   const brief = [context, `Checks of the project:\n${checkLines(checks)}`, `Files changed:\n${change.files.join('\n')}`, `Diff:\n${change.diff}`]
     .filter(Boolean)
     .join('\n\n')
@@ -197,7 +204,14 @@ async function judged(dependencies: JudgmentDependencies, context: string, asked
   if (first.trouble) return end(first.trouble)
 
   let standing = findings.filter(blocks)
-  if (standing.length > 0 && (stopped() || !(await dependencies.correct(standing)))) return end('The correction was refused.')
+  if (standing.length > 0) {
+    const seen = await snapshot(workspace)
+    if (stopped() || !(await dependencies.correct(standing))) return end('The correction was refused.')
+    // The question may wait for long, and no judge saw what changed meanwhile.
+    const changed = differences(seen, await snapshot(workspace))
+    moved.push(...changed)
+    if (changed.length > 0) return end(`Files changed while the correction was asked about: ${changed.join(', ')}`)
+  }
 
   /** The workspace as the corrections see it: only what they changed. */
   let corrected: typeof workspace | undefined
@@ -273,10 +287,7 @@ export async function judge(dependencies: JudgmentDependencies, { context, from 
   try {
     const change = await changeSince(workspace, from)
     if (!change.diff) return notJudged('There is no change to judge.')
-    if (change.diff.length > MAX_DIFF) {
-      const [length, limit] = [change.diff.length, MAX_DIFF].map((one) => one.toLocaleString('en-US'))
-      return notJudged(`The diff is ${length} characters, over the limit of ${limit}: judge a smaller change.`)
-    }
+    if (change.diff.length > MAX_DIFF) return notJudged(tooLarge(change.diff))
     return await judged(dependencies, context, change, from)
   } finally {
     await workspace.checkpoint()

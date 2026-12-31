@@ -17,9 +17,9 @@ Branch `feat/judgment-day`. No push nor merge without asking.
 
 ## Tasks
 
-- [ ] T1 Phases, models and rows (S8). Route: worker. Risk: item 3 (`resolveModel`). Commit:
-- [ ] T2 Judges, rounds and verdict (S2-S6). Route: worker. Risk: item 2 (what can approve). Commit:
-- [ ] T3 Command, target, report and hand over to `/commit` (S1, S7). Route: worker. Risk: item 3 (`chat.ts`). Commit:
+- [x] T1 Phases, models and rows (S8). Route: worker. Risk: item 3 (`resolveModel`). Commit: 5e28c03.
+- [x] T2 Judges, rounds and verdict (S2-S6). Route: worker. Risk: item 2 (what can approve). Commit: ceb5be2.
+- [x] T3 Command, target, report and hand over to `/commit` (S1, S7). Route: parent. Risk: item 3 (`chat.ts`). Commit: 299dcd1.
 - [ ] T4 Documents (S9), independent verification and native review. Commit:
 - [ ] T5 Paid trial with a spend cap, only with approval of the user.
 
@@ -27,3 +27,5 @@ Branch `feat/judgment-day`. No push nor merge without asking.
 
 - **L1 (user, 2026-12-31)** "Lo próximo sería la fase 3, judgment day. hazme el plan"; then, to the plan with its three recommendations (screen only, asked in the first round only, judges only read): "dale".
 - **L2 (decision)** T1 and T2 go to two workers at once, on files that do not overlap, as the context of the parent passed its backstop. Their shared types were written first in `schemas.ts`.
+- **L3 (evidence, T1-T3)** Test first in the three. Found by the parent on reading T2 and fixed: the diff was taken before the checks, which may rewrite files. `bun run build`: 2533 pass, 0 fail, executable compiled.
+- **L4 (evidence, independent verification)** S1-S6, S8 and S9 met; `resolveModel` compared with main in 60,000 cases, no difference. S7 unmet: after a correction, `/commit` took a change that had ended `failed` or `incomplete`. Fixed test first, with these notes: a round that changes nothing no longer hides the one before; a file changed while the correction is asked about, or a check that undoes the change or makes it too large, escalates; clearer messages when the default branch is not known. Left as it is: a blocker on a file that is not there does not block, as in reviews.
