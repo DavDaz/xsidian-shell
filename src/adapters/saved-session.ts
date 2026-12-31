@@ -1,0 +1,304 @@
+// The conversation of the screen kept between two runs of the program: what goes into its file, when it is written, and
+// how one is gone on with. The files are those of `conversations.ts`.
+import { createHash } from 'node:crypto'
+import { constants } from 'node:os'
+import { z } from 'zod'
+import type { Background } from '../core/background.ts'
+import type { createChat } from '../core/chat.ts'
+import { XsidianError } from '../core/errors.ts'
+import { SavedChat } from '../core/saved-chat.ts'
+import type { Conversations } from './conversations.ts'
+import type { Jobs } from './jobs.ts'
+import { clean, cleanLines, formatContext, formatError, formatReopened, formatSaving, formatWhen, visible } from './report.ts'
+import { changeSettings } from './settings.ts'
+import { SavedMessages, type StrandsConversation } from './strands/agent.ts'
+import { createTodoList, SavedTodo, type TodoList } from './strands/coding-tools/todo.ts'
+import type { Front } from './terminal.ts'
+import type { ScreenPrompts } from './tui/prompts.ts'
+
+const names = z.array(z.string())
+
+export const SavedSession = z.strictObject({
+  chat: SavedChat,
+  /** Absent when no message reached the model. */
+  conversation: SavedMessages.optional(),
+  todo: SavedTodo,
+  /** What ran apart from the messages as it was saved, and the reports nobody had been handed. None outlives the program. */
+  ended: z.strictObject({ commands: names, explorers: names, unread: names }),
+})
+export type SavedSession = z.infer<typeof SavedSession>
+
+/** How long a program that is to end waits for a save in course. */
+const ENDING_MS = 2_000
+const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
+
+type Program = Pick<NodeJS.Process, 'on' | 'off' | 'exit'>
+
+/**
+ * Keeps a signal from cutting a save. Whoever ends the program on one does it through `end`, which waits for the save in
+ * course, but not for one that hangs.
+ */
+export function createEnding(program: Program = process, ms = ENDING_MS) {
+  let holding = false
+  let leaving: { code: number; late: Timer } | undefined
+
+  function end(code: number): void {
+    if (!holding) return void program.exit(code)
+    leaving ??= { code, late: setTimeout(() => program.exit(code), ms) }
+  }
+  const signalled = (signal: NodeJS.Signals) => end(128 + constants.signals[signal])
+
+  return {
+    end,
+    /** Only while `work` runs: a signal that is listened to does not end the program by itself. */
+    async holding(work: () => Promise<void>): Promise<void> {
+      holding = true
+      for (const signal of SIGNALS) program.on(signal, signalled)
+      try {
+        await work()
+      } finally {
+        holding = false
+        for (const signal of SIGNALS) program.off(signal, signalled)
+        if (leaving) {
+          clearTimeout(leaving.late)
+          program.exit(leaving.code)
+        }
+      }
+    },
+  }
+}
+
+export type Ending = ReturnType<typeof createEnding>
+
+export interface SessionDependencies {
+  home: string
+  store: Conversations<SavedSession>
+  chat: ReturnType<typeof createChat>
+  conversation: Pick<StrandsConversation, 'save' | 'restore' | 'context'>
+  /** The list in use: a conversation that is reset has a new one. */
+  todo(): TodoList
+  jobs: Pick<Jobs, 'running'>
+  background: Pick<Background, 'running' | 'waiting'>
+  /** The model the conversation is held with now. */
+  model(): string
+  /** What the person chose with /autosave. */
+  saving: boolean
+  ending: Ending
+  front: Pick<Front, 'print'> & { forgetAgents(): void; prompts: Pick<ScreenPrompts, 'select' | 'confirm' | 'pick' | 'isCancel'> }
+}
+
+const hash = (text: string) => createHash('sha256').update(text).digest('hex')
+
+const TITLE = 60
+
+/** The first message of the person, in a line. */
+function titleOf(said: string): string {
+  const line = [...clean(said).trim()]
+  return line.length > TITLE ? `${line.slice(0, TITLE - 1).join('')}…` : line.join('') || '(empty)'
+}
+
+/** What the agent last answered, as the messages hold it. */
+function lastAnswer(messages: SavedMessages['messages']): string | undefined {
+  const Answered = z.object({ toolUse: z.object({ name: z.literal('strands_structured_output'), input: z.object({ summary: z.string().min(1) }) }) })
+  return messages
+    .flatMap((message) => message.content)
+    .map((block) => Answered.safeParse(block))
+    .findLast((found) => found.success)?.data?.toolUse.input.summary
+}
+
+/** What the agent is told of what ran and runs no more. `running`: the commands of this program, which go on. */
+function endedNote({ commands, explorers, unread }: SavedSession['ended'], running: string[]): string | undefined {
+  const gone = commands.filter((command) => !running.includes(command))
+  const listed = (all: string[]) => all.map(clean).join(', ')
+  const told = [
+    gone.length > 0 && `These background commands, which ran when this conversation was left, are not running any more: ${listed(gone)}.`,
+    explorers.length > 0 && `These explorers were at work and ended with no report: ${listed(explorers)}.`,
+    unread.length > 0 && `The reports of these explorers were never handed to you and are lost: ${listed(unread)}.`,
+  ].filter(Boolean)
+  return told.length > 0 ? [...told, 'Start none of them again unless the person asks.'].join('\n') : undefined
+}
+
+/** Names the temporary file of each save, so the same failure would read as another one. */
+const NAMED = /[0-9a-f]{8}-[0-9a-f-]{27}/g
+
+export function createSavedSession({ home, store, chat, conversation, todo, jobs, background, model, saving, ending, front }: SessionDependencies) {
+  const { print, prompts } = front
+  let on = saving
+  /** The last failure said, until a save works. */
+  let failure: string | undefined
+
+  async function write(): Promise<void> {
+    const state = await chat.save(hash)
+    const [first] = state.said
+    if (first === undefined) return
+    const messages = conversation.save()
+    await store.save(titleOf(first), {
+      chat: state,
+      ...(messages ? { conversation: messages } : {}),
+      todo: todo().save(),
+      ended: {
+        commands: jobs.running().map((job) => job.command),
+        explorers: background.running().map((one) => one.label),
+        unread: background.waiting().flatMap((report) => (report.stopped ? [] : [report.label])),
+      },
+    })
+  }
+
+  /** Writes the conversation in course, unless saving is off or nothing was said. False when it could not. */
+  async function save(): Promise<boolean> {
+    if (!on) return true
+    let saved = true
+    // Also before the next message, as it takes a checkpoint of the tree.
+    await ending.holding(async () => {
+      try {
+        await write()
+        failure = undefined
+      } catch (error) {
+        saved = false
+        const why = formatError(error)
+        const same = why.replace(NAMED, '…')
+        if (same !== failure) print(`\nThe conversation was not saved: ${cleanLines(why)}\nIt goes on.`)
+        failure = same
+      }
+    })
+    return saved
+  }
+
+  async function listed() {
+    const { saved, broken } = await store.list()
+    if (broken.length > 0) print(`\nThese files are broken or of another version, and are left as they are:\n${broken.map((path) => `  ${visible(path)}`).join('\n')}`)
+    return saved
+  }
+
+  /** Takes a saved conversation in the place of the one in course, whole or not at all. */
+  async function restore({ id, title, savedAt }: Awaited<ReturnType<typeof listed>>[number]): Promise<void> {
+    const held = await store.read(id)
+    const { body } = held
+    const messages = body.conversation
+    try {
+      createTodoList().restore(body.todo)
+    } catch (error) {
+      throw new XsidianError(`The saved conversation cannot be opened, as its tasks are not right: ${clean((error as Error).message)}`)
+    }
+    const apply = await chat.restoring(body.chat, hash)
+    // Tried on the conversation in use, which is left as it was when they cannot be read.
+    const before = conversation.save()
+    if (messages) conversation.restore(messages)
+    try {
+      chat.reset()
+    } catch (error) {
+      if (messages) conversation.restore(before ?? { ...messages, messages: [], used: 0 })
+      throw error
+    }
+    // Nothing from here to the lines below can fail, so it is not left half taken.
+    if (messages) conversation.restore(messages)
+    todo().restore(body.todo)
+    const { moved, elsewhere } = apply()
+    const note = endedNote(body.ended, jobs.running().map((job) => job.command))
+    if (note) chat.tell(note)
+    held.take()
+    front.forgetAgents()
+
+    const now = model()
+    print(
+      `\n${formatReopened({
+        title,
+        savedAt,
+        said: body.chat.said.slice(-3),
+        answer: messages && lastAnswer(messages.messages),
+        tasks: todo().open(),
+        moved,
+        elsewhere,
+        model: messages && messages.model !== now ? { saved: messages.model, now } : undefined,
+        lost: body.ended.unread,
+        held: await chat.held(),
+      })}`,
+    )
+    print(formatContext(conversation.context()))
+  }
+
+  return {
+    save,
+
+    /** Runs what changes the conversation, and saves it, however that ends. */
+    async during<T>(run: () => Promise<T>): Promise<T> {
+      try {
+        return await run()
+      } finally {
+        await save()
+      }
+    },
+
+    /** The next save is of another conversation. */
+    startNew(): void {
+      store.startNew()
+    },
+
+    /** `/continue`: one of those saved is opened or deleted. */
+    async continueMenu(): Promise<void> {
+      const saved = await listed()
+      if (saved.length === 0) return print('\nNo conversation of this project is saved.')
+      const current = store.current()
+
+      const id = await prompts.select<string>({
+        message: 'Which saved conversation?',
+        options: saved.map(({ id, title, savedAt }) => ({ value: id, label: clean(title), hint: `${formatWhen(savedAt)}${id === current ? ', this one' : ''}` })),
+      })
+      if (prompts.isCancel(id)) return
+      const picked = saved.find((one) => one.id === id)!
+
+      const action = await prompts.select<'open' | 'delete' | 'cancel'>({
+        message: clean(picked.title),
+        options: [
+          { value: 'open', label: 'Open it' },
+          { value: 'delete', label: 'Delete it' },
+          { value: 'cancel', label: 'Cancel' },
+        ],
+        initialValue: 'open',
+      })
+      if (prompts.isCancel(action) || action === 'cancel') return
+
+      if (action === 'delete') {
+        const sure = await prompts.confirm({ message: `Delete “${clean(picked.title)}”? It cannot be brought back.`, initialValue: false })
+        if (prompts.isCancel(sure) || sure !== true) return
+        await store.remove(picked.id)
+        return print(picked.id === current && on ? '\nDeleted. This conversation goes on, and is saved again with your next message.' : '\nDeleted.')
+      }
+
+      if (picked.id === current) return print('\nThat is the conversation you are in.')
+      const left = conversation.save() !== undefined
+      if (!(await save())) {
+        return print('\nNot opened, as the conversation you are in could not be saved, and opening another would lose it. /new forgets it.')
+      }
+      await restore(picked)
+      if (left && !on) print('The one you were in was not saved, as saving is off.')
+    },
+
+    /** `--continue`: the last one of this project, as the screen opens. */
+    async continueLast(): Promise<void> {
+      const [last] = await listed()
+      if (!last) return print('\nNo conversation of this project is saved yet, so this is a new one.')
+      await restore(last)
+    },
+
+    /** `/autosave`: applies at once, and for next time. */
+    async autosave(to: string | undefined): Promise<void> {
+      if (to === undefined) return print(`\n${formatSaving(on)}`)
+      const word = to.toLowerCase()
+      if (word !== 'on' && word !== 'off') throw new XsidianError('Write /autosave on or /autosave off, or /autosave alone to see which it is.')
+      // Saved first: when that fails nothing has changed.
+      await changeSettings(home, { saveConversations: word === 'on' ? undefined : false })
+      on = word === 'on'
+      if (!on) return print('\nConversations are not saved from now on. Those saved before stay: /continue opens or deletes them.')
+      print(`\n${formatSaving(on)}`)
+      await save()
+    },
+
+    /** Deletes what is no longer kept, without being waited for. */
+    tidy(later: (text: string) => void): void {
+      void store.tidy().catch((error: unknown) => later(`\nOld conversations could not be deleted: ${clean(error instanceof Error ? error.message : String(error))}`))
+    },
+  }
+}
+
+export type SavedSessions = ReturnType<typeof createSavedSession>

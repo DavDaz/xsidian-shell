@@ -33,6 +33,8 @@ function fakeActions(overrides: Partial<Actions> = {}) {
     agents: () => void done.push('agents'),
     commands: async () => void done.push('commands'),
     jobs: () => void done.push('jobs'),
+    continue: async () => void done.push('continue'),
+    autosave: async (to) => void done.push(`autosave ${to ?? ''}`.trim()),
     doctor: async () => void done.push('doctor'),
     judge: async (from) => void done.push(`judge ${from ?? ''}`.trim()),
     ...overrides,
@@ -191,7 +193,7 @@ test('completes the commands of /help, which speaks of no extension', async () =
 
   const offered = completions()
 
-  expect(offered.map((command) => command.name)).toEqual(['help', 'new', 'compact', 'model', 'commands', 'login', 'logout', 'agents', 'autocompact', 'jobs', 'commit', 'judge', 'doctor', 'resume', 'exit'])
+  expect(offered.map((command) => command.name)).toEqual(['help', 'new', 'compact', 'model', 'commands', 'login', 'logout', 'agents', 'autocompact', 'jobs', 'commit', 'judge', 'continue', 'autosave', 'doctor', 'resume', 'exit'])
   for (const { name } of offered) expect(help).toContain(`\n/${name}`)
   expect(offered.find((command) => command.name === 'model')?.description).toBe('[text] chooses the model of the conversation, for this session')
   expect(help).not.toContain('extension')
@@ -279,4 +281,29 @@ test.each(['/login=made-up', '/loginmade-up', '/logout=made-up', '/logout made-u
   expect(done).toEqual([])
   expect(shown).toContain('takes no key')
   expect(shown).not.toContain('made-up')
+})
+
+test('/continue and /autosave send nothing to a model', async () => {
+  const { done, actions } = fakeActions()
+
+  await runSession(fakeScreen('/continue', '/autosave', '/autosave off'), actions)
+
+  expect(done).toEqual(['continue', 'autosave', 'autosave off'])
+})
+
+test('the help says that the conversation is saved, how to go on with it and how to stop saving', async () => {
+  const screen = fakeScreen('/help')
+  await runSession(screen, fakeActions().actions)
+  const help = screen.printed.join('\n').replace(/\s+/g, ' ')
+
+  expect(help).toContain('It is saved after each message, unless /autosave off says otherwise, and /continue opens it again.')
+  expect(help).not.toContain('until /new or leaving')
+})
+
+test('the word continue is still a message, as it is what one writes to have the agent go on', async () => {
+  const { done, actions } = fakeActions()
+
+  await runSession(fakeScreen('continue', 'Continue'), actions)
+
+  expect(done).toEqual(['say continue', 'say Continue'])
 })

@@ -260,7 +260,7 @@ export function createChat({ conversation, project, workspace, history, tasks, j
       throw error
     })
 
-    if (result.status !== 'not_judged') note = [note, judgmentNote(result)].filter(Boolean).join('\n\n')
+    if (result.status !== 'not_judged') tell(judgmentNote(result))
     const correction = result.corrections.findLast((one) => one.files.length > 0)
     if (!correction || result.files.length === 0) return result
     known = undefined
@@ -458,6 +458,8 @@ export function createChat({ conversation, project, workspace, history, tasks, j
     if (!committable(last.status)) return `Not committed: the last change ended as ${last.status}. Ask to have it finished, or commit it yourself.`
   }
 
+  const tell = (text: string) => void (note = [note, text].filter(Boolean).join('\n\n'))
+
   const changedFiles = async () => (await uncommitted()).filter((file) => pending.has(file))
 
   async function commit({ offer, confirm }: Pick<CommitDependencies, 'offer' | 'confirm'>): Promise<Committed> {
@@ -510,11 +512,14 @@ export function createChat({ conversation, project, workspace, history, tasks, j
 
   /**
    * Goes on with a saved conversation. What this chat already changed stays, and whatever holds a commit back in either
-   * of the two still does.
+   * of the two still does. All that may fail is done first: what it gives takes the conversation, and cannot fail.
    */
-  async function restore(saved: SavedChat, hash: (text: string) => string): Promise<{ moved: string[]; elsewhere: boolean }> {
-    // First: it may fail, and then nothing is taken.
+  async function restoring(saved: SavedChat, hash: (text: string) => string): Promise<() => { moved: string[]; elsewhere: boolean }> {
     const at = await position(hash)
+    return () => take(saved, at)
+  }
+
+  function take(saved: SavedChat, at: Awaited<ReturnType<typeof position>>): { moved: string[]; elsewhere: boolean } {
     const now = byFile(at.hashes)
     const moved = differences(byFile(saved.hashes), now)
     const elsewhere = saved.head !== at.head || saved.branch !== at.branch
@@ -551,12 +556,20 @@ export function createChat({ conversation, project, workspace, history, tasks, j
 
   return {
     save,
-    restore,
+    restoring,
+    restore: async (saved: SavedChat, hash: (text: string) => string) => (await restoring(saved, hash))(),
+    /** Goes to the agent with the next message. */
+    tell,
     say: (message: string, run: ChatRun, signal?: AbortSignal) => handing(message, run, signal),
     report,
     commit,
     /** Why `commit` would refuse now, if so. */
     refusal: async () => refusalOf(await changedFiles()),
+    /** Why `commit` would refuse what there is to commit, if so: with nothing there is nothing to say. */
+    async held(): Promise<string | undefined> {
+      const files = await changedFiles()
+      return files.length > 0 ? refusalOf(files) : undefined
+    },
     large,
     judge,
     /** An answer to a question of the agent, which is something the person said too. */

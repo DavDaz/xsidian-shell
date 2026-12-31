@@ -31,6 +31,10 @@ export interface Actions {
   /** Shows the commands left running. */
   jobs(): void
   resume(feature: string | undefined): Promise<unknown>
+  /** Offers the saved conversations, to open or delete one. */
+  continue(): Promise<unknown>
+  /** Turns saving on or off, or says which it is when nothing was written after the command. */
+  autosave(to: string | undefined): Promise<unknown>
   doctor(): Promise<unknown>
   /** What starts a turn by itself: whether there is a report to go on with, and the turn that does. */
   reports?: { due(): boolean; go(): Promise<unknown> }
@@ -39,7 +43,7 @@ export interface Actions {
 /** Each command of the screen, in the order it is listed. */
 const COMMANDS: Record<(typeof SCREEN_COMMANDS)[number], { argument?: string; description: string }> = {
   help: { description: 'shows this' },
-  new: { description: 'forgets the conversation' },
+  new: { description: 'forgets the conversation and starts another' },
   compact: { argument: '[focus]', description: 'summarizes the older messages now, so each one sends less' },
   model: { argument: '[text]', description: 'chooses the model of the conversation, for this session' },
   commands: { description: 'opens a menu of commands: the models and profiles of each agent' },
@@ -50,6 +54,8 @@ const COMMANDS: Record<(typeof SCREEN_COMMANDS)[number], { argument?: string; de
   jobs: { description: 'shows the commands left running in the background, and stops them' },
   commit: { description: 'commits what xsidian-shell changed' },
   judge: { argument: '[from]', description: 'two judges look for what blocks a change, and what does is corrected if you say so' },
+  continue: { description: 'goes on with a saved conversation of this project, or deletes one' },
+  autosave: { argument: '[on|off]', description: 'saves the conversation as you go, or stops' },
   doctor: { description: 'checks Git, the configuration and the visible files; calls no model' },
   resume: { argument: '[name]', description: 'continues the large change of this branch, or changes it' },
   exit: { description: 'leaves' },
@@ -73,8 +79,10 @@ A slash lists the commands, and Tab completes the one pointed at.
 Ctrl+O shows everything the agents did, with what each tool gave, or only the last of it.
 Alt+A opens /agents and Alt+J /jobs, also while one works.
 A message that holds what looks like a key of Amazon Bedrock is not sent: use /login.
-Anything else is a message: it calls Bedrock and spends tokens. It is remembered until
-/new or leaving. A large task is offered as a plan in tasks before anything is changed.
+Anything else is a message: it calls Bedrock and spends tokens. It is remembered, and
+/new starts another. It is saved after each message, unless /autosave off says otherwise,
+and /continue opens it again. A large task is offered as a plan in tasks before anything
+is changed.
 /judge looks at what is not committed or, with nothing, at the whole branch; /judge main or
 /judge HEAD~3 from there. It spends tokens on two agents, and commits nothing.
 Esc stops it and puts the queued messages back, or cancels a question. Ctrl-C
@@ -87,7 +95,8 @@ stops them all.`
 /** One word that names a command is more likely a forgotten slash than a message. */
 async function oneWord(word: string, print: Screen['print'], actions: Actions): Promise<void> {
   const name = word.toLowerCase()
-  if ((SCREEN_COMMANDS as readonly string[]).includes(name)) print(`To run a command, write /${name}.`)
+  // Not this one: it is what one writes to have the agent go on.
+  if (name !== 'continue' && (SCREEN_COMMANDS as readonly string[]).includes(name)) print(`To run a command, write /${name}.`)
   else await actions.say(word)
 }
 
@@ -99,6 +108,8 @@ async function answer(input: Input, print: Screen['print'], actions: Actions): P
   else if (input.name === 'compact') await actions.compact(input.focus)
   else if (input.name === 'autocompact') await actions.autocompact(input.at)
   else if (input.name === 'model') await actions.model(input.query)
+  else if (input.name === 'continue') await actions.continue()
+  else if (input.name === 'autosave') await actions.autosave(input.to)
   else if ((input.name === 'login' || input.name === 'logout') && input.extra) {
     print(`/${input.name} takes no key, so nothing was done: write /${input.name} alone. /login asks for a key in a field that hides it.`)
   } else if (input.name === 'login') await actions.login(input.to)

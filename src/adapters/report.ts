@@ -110,6 +110,57 @@ export function formatError(error: unknown): string {
   return `Error (${name}): ${message}`
 }
 
+/** Said as the screen opens, and by /autosave. */
+export const formatSaving = (on: boolean) =>
+  on ? 'Conversations are saved. /continue opens one, and /autosave off stops saving.' : 'Conversations are not saved. /autosave on saves them.'
+
+/** When a conversation was saved, in the time of the person. */
+export function formatWhen(savedAt: string): string {
+  const at = new Date(savedAt)
+  const two = (value: number) => String(value).padStart(2, '0')
+  return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())} ${two(at.getHours())}:${two(at.getMinutes())}`
+}
+
+/** A saved conversation as it was left, and what changed since. */
+export interface Reopened {
+  title: string
+  savedAt: string
+  /** The last messages of the person, oldest first. */
+  said: string[]
+  answer: string | undefined
+  /** The open tasks, a line each. */
+  tasks: string
+  moved: string[]
+  elsewhere: boolean
+  model: { saved: string; now: string } | undefined
+  /** The explorers whose report nobody was handed. */
+  lost: string[]
+  /** Why /commit would refuse, if so. */
+  held: string | undefined
+}
+
+const short = (text: string, most: number) => {
+  const line = [...clean(text).trim()]
+  return line.length > most ? `${line.slice(0, most - 1).join('')}…` : line.join('')
+}
+
+export function formatReopened({ title, savedAt, said, answer, tasks, moved, elsewhere, model, lost, held }: Reopened): string {
+  const changed = moved.length > 0 ? ` Changed: ${moved.map(clean).join(', ')}.` : ''
+  return [
+    `Going on with: ${clean(title)} (saved ${formatWhen(savedAt)})`,
+    said.length > 0 && ['You wrote:', ...said.map((one) => `  - ${short(one, 200)}`)].join('\n'),
+    answer && `Last answer: ${short(answer, 300)}`,
+    tasks && ['Tasks left:', ...cleanLines(tasks).split('\n').map((line) => `  ${line}`)].join('\n'),
+    (moved.length > 0 || elsewhere) &&
+      `The project moved since it was saved${elsewhere ? ': it is on another commit or branch' : ''}.${changed} The agent is told with your next message.`,
+    model && `It was held with ${clean(model.saved)}, and goes on with ${clean(model.now)}.`,
+    lost.length > 0 && `Lost, as they were not handed over: the reports of ${lost.map(clean).join(', ')}.`,
+    held && `/commit would answer: ${clean(held)}`,
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
+
 /** A path as a person writes it. */
 const fromHome = (path: string, home: string) => (path === home || path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path)
 

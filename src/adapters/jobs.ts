@@ -33,6 +33,8 @@ export function createJobs(
   {
     /** A job ended by itself after it was answered as running. */
     onEnd = (_job: Job) => {},
+    /** Ends the program on a signal, which may have something to wait for first. */
+    exit = (code: number): void => void process.exit(code),
   } = {},
 ) {
   interface Held {
@@ -50,7 +52,7 @@ export function createJobs(
   const running = () => held.filter((one) => !one.job.end)
   const killAll = () => running().forEach((one) => one.kill())
   // Later, so who else listens to the signal runs first: a command in course puts the configuration back.
-  const interrupted = (signal: NodeJS.Signals) => void setImmediate(() => process.exit(128 + constants.signals[signal]))
+  const interrupted = (signal: NodeJS.Signals) => void setImmediate(() => exit(128 + constants.signals[signal]))
 
   /**
    * Only while a job runs or starts: a signal does nothing by itself once it is listened to. From before it is launched, as

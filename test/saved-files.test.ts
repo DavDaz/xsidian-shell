@@ -342,3 +342,21 @@ test('tidy removes what a killed save left, and no file it does not know', async
   expect([left, writing, unknown].map((path) => existsSync(path))).toEqual([false, true, true])
   expect((await store.list()).broken).toEqual([])
 })
+
+test('one that is read becomes the file in course only once it is taken', async () => {
+  const { home, store } = open()
+  await store.save('one', { said: ['a'] })
+  const first = store.current()!
+  store.startNew()
+  await store.save('two', { said: ['b'] })
+  const second = store.current()!
+
+  const held = await store.read(first)
+
+  expect(held.body).toEqual({ said: ['a'] })
+  expect(store.current()).toBe(second)
+  held.take()
+  await store.save('one', { said: ['a', 'c'] })
+  expect(store.current()).toBe(first)
+  expect(files(home)).toHaveLength(2)
+})

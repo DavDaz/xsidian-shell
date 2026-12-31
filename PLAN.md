@@ -1344,6 +1344,28 @@ David asked to use more of what Strands gives instead of copying gentle-shell, a
 
 **Done when** the program is killed after a review blocked a change, opened again with `--continue`, and `/commit` still refuses, with the task list and the history in place.
 
+**Built** (2026-12-31), as planned, with these points decided on the way:
+
+- **`adapters/saved-session.ts` joins the parts:** the body of the file, when it is written and how one is gone on with. `cli.ts` only wires it. The body also has `ended`: the background commands and explorers running as it was saved, and the reports nobody had been handed.
+- **Going on with one is whole or not at all.** Its tasks and messages are tried and the tree is read (`chat.restoring`) before the conversation in course is reset. If it could not be saved, another is not opened, as that would lose it.
+- **What ended is told through the note of `chat.ts`,** once, with the next message. A command that still runs in this program, as after `/new`, is not named.
+- **The setting is `/autosave [on|off]`,** a command of its own as `/autocompact`. Turning it on saves at once.
+- **`/continue` asks twice:** which one, and then whether to open or delete it, so no key deletes by mistake.
+- **The word `continue` alone is still a message,** unlike the other names of commands: it is what one writes to have the agent go on.
+- **A signal waits for a save in course,** up to 2 seconds. `jobs.ts` ends the program through the same function, or a server left running would have cut it.
+- **A failed save is said once for each reason,** and again after one that worked. The name of the temporary file is not part of the reason.
+- Tried without tokens: the real program on a pseudo-terminal with a package model, killed after a review blocked a change and opened with `--continue` (`test/cli.test.ts`). Not tried with a real model, so it is not known whether Bedrock takes the saved messages back, with their reasoning.
+
+**Known limits:**
+
+- A program killed in the middle of a message goes back to the message before. What that message had newly changed is in the tree and is not taken by `/commit`. Ctrl-C while a command of the agent runs ends at once, and so does this.
+- Closing the terminal during a save also reaches the Git commands it runs, so it may fail and leave the one before.
+- With nothing said, nothing is saved: after `/judge` or `/resume` alone, what they left to commit is not known the next time.
+- With saving turned off, a file saved before keeps its older state: a later block is not in it.
+- A Git repository rooted above the home folder could show the files to the read-only agents. As with the key, `ls` of the folder in the shell is not refused.
+- Each save writes the whole conversation again and runs Git once for each uncommitted file, so it takes longer as they grow. Not measured.
+- A secret that a command printed stays in the file unless it has the shape of a key of Amazon Bedrock.
+
 ## Resume a document in gentle-shell
 
 `gentle-shell` runs apart from Pi, in `~/.gentle-shell`, and uses the AWS credentials of the terminal.
@@ -1379,6 +1401,7 @@ src/
     project.ts        Project interface: list, search, read
     chat.ts           the conversation of the screen: each message checked like any change
     background.ts     the explorers left working: which run, and each report handed over once
+    saved-chat.ts     what is kept of a conversation between two runs of the program
     doctor.ts         diagnostics
     errors.ts         errors with a message for the user
     schemas.ts        Zod contracts
@@ -1401,10 +1424,12 @@ src/
     command-policy.ts which commands run, ask or are blocked
     shell.ts          the only module that runs commands
     jobs.ts           the commands left running in the background: state, output and stopping
+    conversations.ts  the only module that reads or writes the saved conversations
+    saved-session.ts  what goes into a saved conversation, when, and how one is gone on with
     scratch.ts        the temporary copy where a review runs things
     probe.ts          what a reviewer is given to work on that copy
     config.ts         reads and validates xsidian-shell.config.json
-    settings.ts       what was chosen with /autocompact, in the home folder
+    settings.ts       what was chosen with /autocompact and /autosave, in the home folder
     profiles.ts       the only module that reads or writes the file of the profiles
     profile-session.ts what the view of the profiles does to that file and to the session
     credentials.ts    the only module that reads or writes the key of /login
@@ -1488,6 +1513,7 @@ odd/tasks/<feature>.md       large work only, committed
 
 ## Safety
 
+- The saved conversations of the screen are in clear text in the home folder, closed to the agents: see "Saving the conversation".
 - The agents of a request reach only project files that Git does not ignore. Files that may hold secrets are never listed, searched or read.
 - The agent of the screen reads any file that may not hold secrets (`open-files.ts`): see "The tools of the screen's agent".
 - Writing (phase 5) refuses paths outside the project, inside `.git/`, sensitive files and links that lead out.

@@ -4,6 +4,7 @@ import { parseArgs } from 'node:util'
 import { parseCommand, type Command } from './adapters/arguments.ts'
 import { holdsKey, KEY_NOT_TAKEN } from './adapters/bedrock-auth.ts'
 import { compactAtOf, CONFIG_FILE, defaultConfig, followed, loadConfig, namesProvider, PHASES, readCompactAt, resolveModel, type Config, type ModelFlags, type Phase } from './adapters/config.ts'
+import { openConversations } from './adapters/conversations.ts'
 import { loadKey, type SavedKey } from './adapters/credentials.ts'
 import { GitHistory } from './adapters/git-history.ts'
 import { GitProject } from './adapters/git-project.ts'
@@ -17,8 +18,9 @@ import { installDependencies, installPackage, listPackages, removePackage, type 
 import { createMeter, createSpending, estimateCost } from './adapters/pricing.ts'
 import { profileActions, withoutGone } from './adapters/profile-session.ts'
 import { loadProfiles } from './adapters/profiles.ts'
-import { clean, cleanLines, formatBaseline, formatChange, formatCodeWarning, formatCommit, formatCompactAt, formatContext, formatError, formatExtensions, formatExtensionsSection, formatFinal, formatGoingOn, formatHeader, formatInstalled, formatJudgment, judgedLines, formatJobEnded, formatNotes, formatLarge, formatOffered, formatPackages, formatReply, formatReport, formatSkillsSection, formatStep, formatTask, formatTokens, outputTail, visible } from './adapters/report.ts'
+import { clean, cleanLines, formatBaseline, formatChange, formatCodeWarning, formatCommit, formatCompactAt, formatContext, formatError, formatExtensions, formatExtensionsSection, formatFinal, formatGoingOn, formatHeader, formatInstalled, formatJudgment, judgedLines, formatJobEnded, formatNotes, formatLarge, formatOffered, formatPackages, formatReply, formatReport, formatSaving, formatSkillsSection, formatStep, formatTask, formatTokens, outputTail, visible } from './adapters/report.ts'
 import { openProbe } from './adapters/probe.ts'
+import { createEnding, createSavedSession, SavedSession, type Ending } from './adapters/saved-session.ts'
 import { createStrandsConversation, createStrandsRunner, logWarningsTo } from './adapters/strands/agent.ts'
 import type { Writer } from './adapters/strands/tools.ts'
 import type { Delegating } from './adapters/strands/coding-tools/delegate.ts'
@@ -53,6 +55,7 @@ const HELP = `xsidian-shell ${pkg.version}
 
 Usage:
   xsidian-shell [--model <id>] [--region <region>] [--profile <profile>]
+  xsidian-shell --continue [--model <id>] [--region <region>] [--profile <profile>]
   xsidian-shell "<request>" [--model <id>] [--region <region>] [--profile <profile>]
   xsidian-shell resume [feature] [--model <id>] [--region <region>] [--profile <profile>]
   xsidian-shell add npm:<package>[@version] | ./<folder>
@@ -71,6 +74,10 @@ large change below. It may delegate to explorers, which only read, or to one wor
 It may leave explorers in the background while you converse: each report starts a turn
 by itself, which spends tokens, once nothing is written or asked.
 Esc stops it, not them: Alt+A and s stops one, and /new or leaving stops all.
+The conversation is saved after each message, in ~/.xsidian-shell/conversations: in
+clear, with what the agent read and what commands printed. --continue opens the last
+one of this project, /continue lists them to open or delete one, and /new starts another.
+Each is kept 30 days, and at most 20 for each project. /autosave off stops saving.
 doctor checks Git, the configuration, the visible files and which credential would be
 used. It does not call a model.
 A message or an argument that holds what looks like a key of Amazon Bedrock is not
@@ -426,7 +433,7 @@ async function account(command: Extract<Command, { name: 'login' | 'logout' }>, 
 }
 
 /** The agent that converses on the screen, with its tools. It lasts as long as the screen. */
-function openConversation(project: GitProject, config: Config, flags: ModelFlags, front: Screen, packages: Packages) {
+function openConversation(project: GitProject, config: Config, flags: ModelFlags, front: Screen, packages: Packages, ending: Ending) {
   const { print, prompts } = front
   const { skills, loaded } = packages
   const files = createOpenFiles(project.root, loadExclusions)
@@ -437,7 +444,7 @@ function openConversation(project: GitProject, config: Config, flags: ModelFlags
   })
   const ask = createQuestions(prompts, (question, answer) => chat.answered(question, answer))
   // Outside the conversation: /new forgets it and not them.
-  const jobs = createJobs(shell, { onEnd: (job) => front.later(`\n${formatJobEnded(job)}`) })
+  const jobs = createJobs(shell, { onEnd: (job) => front.later(`\n${formatJobEnded(job)}`), exit: ending.end })
   // Outside it too: /new stops them all, and /model and /compact leave them be.
   const background = createBackground({ onEnd: () => front.rouse() })
   let todo = createTodoList()
@@ -485,7 +492,7 @@ function openConversation(project: GitProject, config: Config, flags: ModelFlags
     reports: background,
   })
 
-  return { chat, conversation, jobs, background, packages, answering: (next: typeof message) => void (message = next) }
+  return { chat, conversation, jobs, background, packages, todo: () => todo, answering: (next: typeof message) => void (message = next) }
 }
 
 type Open = ReturnType<typeof openConversation>
@@ -680,10 +687,11 @@ async function stopBackground(background: Open['background']): Promise<void> {
 }
 
 /** Stays open for one message after another. `warnings`: what was found before it opened. */
-async function screen(flags: ModelFlags, warnings: string[]) {
+async function screen(flags: ModelFlags, warnings: string[], goOn: boolean) {
   // Before the screen opens: outside a repository, or with a broken configuration, there is nothing to do in it.
   const project = await openProject()
   const { config } = await loadConfig(project.root)
+  const saving = (await loadSettings(homedir())).saveConversations !== false
   const opened = createScreen()
   const spending = createSpending()
   // Every agent passes through here, so what the session spends is added up in one place.
@@ -707,8 +715,23 @@ async function screen(flags: ModelFlags, warnings: string[]) {
     front.print(await projectNotes(project).then((notes) => formatNotes(notes, project.root, homedir()), formatError))
     said.forEach((text) => front.print(text))
     warnings.forEach((text) => front.print(`\n${text.trimEnd()}`))
-    const open = openConversation(project, config, flags, front, packages)
+    front.print(`\n${formatSaving(saving)}`)
+    const ending = createEnding()
+    const open = openConversation(project, config, flags, front, packages, ending)
     const { chat, conversation, jobs, background } = open
+    const sessions = createSavedSession({
+      home: homedir(),
+      store: openConversations({ home: homedir(), root: project.root, body: SavedSession }),
+      chat,
+      conversation,
+      todo: open.todo,
+      jobs,
+      background,
+      model: () => resolveModel(config, flags, 'chat').model,
+      saving,
+      ending,
+      front,
+    })
     close = async () => {
       // As it closes, what they end with is not said.
       front.forgetAgents()
@@ -731,38 +754,48 @@ async function screen(flags: ModelFlags, warnings: string[]) {
       })
     })
 
+    sessions.tidy(front.later)
+    // One that cannot be opened is said, and the screen opens empty.
+    if (goOn) await sessions.continueLast().catch((error: unknown) => print(`\n${formatError(error)}`))
+
     await runSession(front, {
-      say: (text) => converse(open, text, flags, front),
+      say: (text) => sessions.during(() => converse(open, text, flags, front)),
       reports: {
         due: background.due,
-        go: async () => {
-          const waiting = background.waiting()
-          // Also when it fails before the chat is reached, or it would start again at once, and so on.
-          try {
-            await converse(open, undefined, flags, front)
-          } finally {
-            background.hold(waiting)
-          }
-        },
+        go: () =>
+          sessions.during(async () => {
+            const waiting = background.waiting()
+            // Also when it fails before the chat is reached, or it would start again at once, and so on.
+            try {
+              await converse(open, undefined, flags, front)
+            } finally {
+              background.hold(waiting)
+            }
+          }),
       },
-      commit: async () => {
-        const committed = await chat.commit({ offer: createOffer(true, prompts), confirm: createConfirm(true, prompts) })
-        print(`\n${formatCommit(committed)}`)
-      },
-      judge: (from) => judgeChange(open, from, flags, front),
-      compact: async (focus) => {
-        const spent = await conversation.compact(focus)
-        if (!spent) return print('\nNothing old enough to summarize.')
-        const { model } = resolveModel(config, flags, 'chat')
-        spending.add(spent, model)
-        const cost = estimateCost(spent, model)
-        print(`\nSummarized.\nTokens:   ${formatTokens(spent, cost)}\n${formatContext(conversation.context())}`)
-      },
+      commit: () =>
+        sessions.during(async () => {
+          const committed = await chat.commit({ offer: createOffer(true, prompts), confirm: createConfirm(true, prompts) })
+          print(`\n${formatCommit(committed)}`)
+        }),
+      judge: (from) => sessions.during(() => judgeChange(open, from, flags, front)),
+      compact: (focus) =>
+        sessions.during(async () => {
+          const spent = await conversation.compact(focus)
+          if (!spent) return print('\nNothing old enough to summarize.')
+          const { model } = resolveModel(config, flags, 'chat')
+          spending.add(spent, model)
+          const cost = estimateCost(spent, model)
+          print(`\nSummarized.\nTokens:   ${formatTokens(spent, cost)}\n${formatContext(conversation.context())}`)
+        }),
       autocompact: (at) => changeCompactAt(at, open, config, flags, print),
       reset: () => {
         chat.reset()
+        sessions.startNew()
         front.forgetAgents()
       },
+      continue: sessions.continueMenu,
+      autosave: sessions.autosave,
       agents: () => front.agents(),
       commands: () => commandMenu(open, config, flags, front),
       jobs: () => front.jobs(),
@@ -773,10 +806,11 @@ async function screen(flags: ModelFlags, warnings: string[]) {
       logout: async () => {
         if (await logout(front, loginWith(flags, config))) await changeCredential(open, config, flags)
       },
-      resume: async (feature) => {
-        const { status } = await chat.large(() => front.interruptible((signal) => resume(feature, flags, front, signal, open.packages)))
-        if (status !== 'finished') front.giveBack()
-      },
+      resume: (feature) =>
+        sessions.during(async () => {
+          const { status } = await chat.large(() => front.interruptible((signal) => resume(feature, flags, front, signal, open.packages)))
+          if (status !== 'finished') front.giveBack()
+        }),
       doctor: () => doctor(front, async () => flags),
     })
   } finally {
@@ -796,6 +830,7 @@ function readArguments(args: string[]) {
         model: { type: 'string' },
         region: { type: 'string' },
         profile: { type: 'string' },
+        continue: { type: 'boolean' },
         version: { type: 'boolean' },
         help: { type: 'boolean', short: 'h' },
       },
@@ -813,6 +848,9 @@ async function main() {
   const command = parseCommand(positionals)
 
   if (values.version) return console.log(pkg.version)
+  if (values.continue && !values.help && (command.name !== 'screen' || !isInteractive())) {
+    throw new XsidianError('--continue opens the screen with the last conversation of this project, so it takes no request or command and needs a terminal.')
+  }
   // Without a terminal there is no screen to open.
   if (values.help || (command.name === 'screen' && !isInteractive())) return console.log(HELP)
   // With the default profile, what was chosen with /autocompact and the key of /login, which only the commands that call a model need.
@@ -823,7 +861,7 @@ async function main() {
   }
   if (command.name === 'screen') {
     const warnings: string[] = []
-    return screen(await flags((text) => warnings.push(text)), warnings)
+    return screen(await flags((text) => warnings.push(text)), warnings, values.continue === true)
   }
   if (command.name === 'add' || command.name === 'packages' || command.name === 'remove') return packagesCommand(command, consoleFront())
   if (command.name !== 'unknown') {

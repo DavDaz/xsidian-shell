@@ -1338,3 +1338,41 @@ test.each([
 
   expect(await commit()).toMatchObject({ status: 'unavailable', reason: expect.stringContaining('incomplete') })
 })
+
+test('what is told to the chat goes with the next message, after what it had to tell already, and once', async () => {
+  const { chat, say, requests } = await setup({ turns: [talking] })
+  await chat.large(async () => planned())
+
+  chat.tell('A server ended.')
+  await say('one')
+  await say('two')
+
+  expect(requests[0]!.prompt).toContain('odd/tasks/budgets.md')
+  expect(requests[0]!.prompt).toContain('A server ended.\n\none')
+  expect(requests[1]!.prompt).toBe('two')
+})
+
+test('what is held back is said only while there is something to commit', async () => {
+  const { chat, say, root } = await setup({ turns: [changing('a.ts', '2\n', risk)], reviews: [refusal] })
+  expect(await chat.held()).toBeUndefined()
+
+  await say('read them all')
+  expect(await chat.held()).toContain('the review blocks')
+
+  write(root, 'a.ts', '1\n')
+  expect(await chat.held()).toBeUndefined()
+})
+
+test('a restore that is prepared takes nothing until it is applied', async () => {
+  const first = await setup({ turns: [changing('a.ts', '2\n', risk)], reviews: [refusal] })
+  await first.say('read them all')
+  const saved = await first.chat.save(hash)
+  const next = await setup({ turns: [talking], reuse: first.root })
+
+  const apply = await next.chat.restoring(saved, hash)
+  expect(await next.chat.held()).toBeUndefined()
+  next.chat.reset()
+
+  expect(apply()).toEqual({ moved: [], elsewhere: false })
+  expect(await next.chat.held()).toContain('the review blocks')
+})

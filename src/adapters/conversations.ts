@@ -162,7 +162,22 @@ export function openConversations<T>({ home, root, body, now = () => new Date() 
     return gone.length
   }
 
+  /** The body of one, and what makes it the file in course, for when what it holds could be taken. */
+  function read(id: string): Promise<{ body: T; take(): void }> {
+    return inTurn(async () => {
+      const path = fileOf(id)
+      const source = (await reachable()) && (await there(mine)) ? await contents(path) : undefined
+      const held = recognised(source, id, projectName(root))
+      if (!held) throw new XsidianError(`Cannot open ${path}: it is missing, broken or of another version, and is left as it is`)
+      return { body: held.body, take: () => void inTurn(async () => void (current = { id, written: source! })) }
+    })
+  }
+
   return {
+    read,
+    /** The id of the file in course, as of the last thing that was waited for. */
+    current: () => current?.id,
+
     /** Writes the file in course, or a new one. What is given is taken as it is now. */
     async save(title: string, value: T): Promise<void> {
       const taken = withoutKeys({ title, value })
@@ -180,15 +195,10 @@ export function openConversations<T>({ home, root, body, now = () => new Date() 
     },
 
     /** The body of one, which becomes the file in course. */
-    open(id: string): Promise<T> {
-      return inTurn(async () => {
-        const path = fileOf(id)
-        const source = (await reachable()) && (await there(mine)) ? await contents(path) : undefined
-        const held = recognised(source, id, projectName(root))
-        if (!held) throw new XsidianError(`Cannot open ${path}: it is missing, broken or of another version, and is left as it is`)
-        current = { id, written: source! }
-        return held.body
-      })
+    async open(id: string): Promise<T> {
+      const held = await read(id)
+      held.take()
+      return held.body
     },
 
     remove(id: string): Promise<void> {
