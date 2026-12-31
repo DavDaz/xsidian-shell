@@ -47,7 +47,7 @@ const COMMANDS: Record<(typeof SCREEN_COMMANDS)[number], { argument?: string; de
   compact: { argument: '[focus]', description: 'summarizes the older messages now, so each one sends less' },
   model: { argument: '[text]', description: 'chooses the model of the conversation, for this session' },
   commands: { description: 'opens a menu of commands: the models and profiles of each agent' },
-  login: { argument: '[bedrock]', description: 'saves an API key of Amazon Bedrock, pasted where it is not shown' },
+  login: { argument: '[bedrock]', description: 'signs in to AWS with the browser, saves an API key of Amazon Bedrock, or says how Claude is' },
   logout: { description: 'removes the saved key' },
   agents: { description: 'shows the other agents, and what each one did' },
   autocompact: { argument: '[size]', description: 'summarizes the older messages by itself from that size, such as 150k; off goes back' },

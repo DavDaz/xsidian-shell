@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from 'bun:test'
 import list from '../src/adapters/bedrock-models.json'
 import { catalogModel, type ModelEntry } from '../src/adapters/catalog.ts'
-import { chooseModel, listBedrockModels, listModels } from '../src/adapters/models.ts'
+import { chooseModel, listBedrockModels, listModels, readiness } from '../src/adapters/models.ts'
 import { XsidianError } from '../src/core/errors.ts'
 
 const SONNET = 'global.anthropic.claude-sonnet-5-6'
@@ -237,4 +237,44 @@ test('keeps those of the packages when AWS does not list its own, and says why',
   expect(await listModels({ model: ERGO }, [BRIDGE], (text) => printed.push(text), refused)).toEqual([BRIDGE])
   expect(printed.join('\n')).toContain('not authorized')
   await expect(listModels({ model: ERGO }, [], () => {}, refused)).rejects.toBeInstanceOf(XsidianError)
+})
+
+const HERE = { model: ERGO, region: 'eu-west-1' }
+
+test.each<[string, { id: string; enabled: boolean }[], string]>([
+  ['can be used', offers(ERGO), 'Ready: '],
+  ['is not enabled', [{ id: ERGO, enabled: false }], 'is not enabled in your account, in eu-west-1'],
+  ['is not in the region', offers(SONNET), `${ERGO} is not among the models of eu-west-1`],
+])('after a login it says when the model %s', async (_, offered, told) => {
+  const said = await readiness(HERE, async () => offered)
+
+  expect(said).toContain(told)
+  expect(said).toContain('eu-west-1')
+  expect(said.startsWith('One thing is missing: ')).toBe(!told.startsWith('Ready'))
+})
+
+test('after a login it says why the model could not be looked for', async () => {
+  const said = await readiness(HERE, async () => {
+    throw Object.assign(new Error('not authorized'), { name: 'AccessDeniedException' })
+  })
+
+  expect(said).toContain('AWS did not list the models: AccessDeniedException: not authorized')
+})
+
+test('after a login a model AWS offers can be used, though the catalog does not know it', async () => {
+  const model = 'some.other-model'
+
+  expect(await readiness({ ...HERE, model }, async () => offers(model))).toBe(`Ready: ${model} can be used in eu-west-1.`)
+})
+
+test('after a login an AWS that does not answer is not waited for', async () => {
+  const said = await readiness(HERE, () => new Promise(() => {}), 10)
+
+  expect(said).toContain('AWS took too long to answer')
+})
+
+test('after a login nothing is asked of AWS for the model of a package', async () => {
+  const said = await readiness({ model: 'claude/opus' }, () => Promise.reject(new Error('asked')))
+
+  expect(said).toContain('claude/opus, of a package')
 })

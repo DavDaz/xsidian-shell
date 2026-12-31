@@ -576,6 +576,27 @@ export function createScreen(
       footer = { render: (width) => [truncateToWidth(from(), width, '…')], invalidate: () => {} }
       draw()
     },
+    async lend(use) {
+      const before = base
+      show(undefined)
+      // What is under the history, a spinner included, would stay above what the other program writes.
+      base = 'idle'
+      draw()
+      tui.renderNow()
+      await terminal.drainInput()
+      tui.stop()
+      try {
+        return await use()
+      } finally {
+        base = before
+        if (!stopped) {
+          tui.start()
+          draw()
+          // Drawn whole, as the other program moved the cursor.
+          tui.requestRender(true)
+        }
+      }
+    },
     close: async () => {
       if (stopped) return
       // So a key still on its way does not reach the shell.
