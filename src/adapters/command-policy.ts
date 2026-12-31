@@ -2,7 +2,7 @@
 // It reads the command as text: it is not a sandbox, and a script or a variable gets past it.
 import { homedir } from 'node:os'
 import { isSensitive } from './git-project.ts'
-import { findsKey, namesKey, resolvePath, takesKey, type Place } from './key-reach.ts'
+import { findsClosed, namesKey, namesSaved, resolvePath, takesClosed, type Place } from './key-reach.ts'
 
 export interface CommandVerdict {
   action: 'run' | 'ask' | 'block'
@@ -24,7 +24,7 @@ interface Segment {
   heredoc?: string
   /** The segment whose output it reads. */
   piped?: Segment
-  /** A folder that holds the saved key, when what it lists includes the key. */
+  /** A folder that holds the saved key or conversations, when what it lists includes them. */
   found?: string
 }
 
@@ -263,7 +263,7 @@ interface Seen {
   names: Set<string>
   /** With the folder each one was written in. */
   words: [string, Place][]
-  /** A folder with the saved key that a `find` of the line lists. */
+  /** A folder with the saved key or conversations that a `find` of the line lists. */
   found?: string
   /** Whether the project has a program. Set when downloading one has to be asked about. */
   installed?: Installed
@@ -348,11 +348,13 @@ const DOWNLOAD = 'it downloads a program and runs it'
 
 const reaches = (folder: string) => {
   const shown = folder === homedir() || folder.startsWith(`${homedir()}/`) ? `~${folder.slice(homedir().length)}` : folder
-  return block(`${shown} holds the key saved with /login, in ~/.xsidian-shell, and this would read or copy it: name the folders inside instead`)
+  return block(
+    `${shown} holds what is closed in ~/.xsidian-shell, the key saved with /login and the saved conversations, and this would read or copy it: name other folders instead`,
+  )
 }
 
 /** What `xargs` or `parallel` runs on what a `find` before it lists. */
-function fedTheKey(name: string, segment: Segment): string | undefined {
+function fedClosed(name: string, segment: Segment): string | undefined {
   if (!READERS.has(name) || !segment.words.some((word) => ['xargs', 'parallel'].includes(base(word)))) return undefined
   let from = segment.piped
   while (from && !from.found) from = from.piped
@@ -371,7 +373,7 @@ function judgeWords(words: string[], segment: Segment, depth: number, seen: Seen
     if (script) return walk(script, depth + 1, seen, place)
   }
   if (name === 'eval') return walk(args.join(' '), depth + 1, seen, place)
-  const taken = takesKey(name, args, place, segment.piped !== undefined) ?? fedTheKey(name, segment)
+  const taken = takesClosed(name, args, place, segment.piped !== undefined) ?? fedClosed(name, segment)
   if (taken) return reaches(taken)
   if (seen.installed && (runsDownloaded(name, args, segment) || downloads(name, args, seen.installed))) return ask(DOWNLOAD)
   if (SHELLS.has(name)) return RUN
@@ -394,7 +396,7 @@ function judgeWords(words: string[], segment: Segment, depth: number, seen: Seen
       const run = stop < 0 ? rest : rest.slice(0, stop)
       verdicts.push(judgeWords(run, segment, depth, seen, place))
     }
-    const found = findsKey(args, place)
+    const found = findsClosed(args, place)
     if (found) {
       seen.found = segment.found = found
       const reads = args.some((arg, index) => (arg === '-exec' || arg === '-execdir') && READERS.has(base(head(args.slice(index + 1))[0] ?? '')))
@@ -475,7 +477,7 @@ function secret(word: string, place: Place): string | undefined {
       !/(^|\/)(process|import\.meta)\.env$/.test(path) &&
       !TEMPLATE.test(path) &&
       // A folder of keys is named without its slash.
-      (isSensitive(path) || isSensitive(`${path}/`) || namesKey(path, place)),
+      (isSensitive(path) || isSensitive(`${path}/`) || namesKey(path, place) || namesSaved(path, place)),
   )
 }
 

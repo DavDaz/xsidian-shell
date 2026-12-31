@@ -1291,6 +1291,97 @@ Phase 3 of "Models and profiles", after the skill of gentle-shell with the same 
   - The change of "The thoughts of the agents" (20,000 characters of diff, no checks): `APPROVED`, with one advisory note from each judge, both the limit of GovCloud that section tells. Two lenses had called it a blocker. 0.40 USD, 0.19 and 0.21 each, and 8 minutes, as judge A took 8m09s and judge B 2m15s.
   - Not tried: a second round, two different models, a large diff.
 
+### Saving the conversation (2026-12-31, branch `feat/save-conversation`)
+
+David asked to use more of what Strands gives instead of copying gentle-shell, and took saving a conversation out of "Out of scope for now". He approved this plan and its decisions the same day. What is said of the SDK was read in 1.29.0 and not run.
+
+**The rule for the pieces of Strands.** The mechanisms are of Strands; permissions, flow and verdicts are ours. Something new looks first at what Strands has. Something that works is replaced only if that deletes code and loses no guarantee. By that rule:
+
+| Piece | Decision | Why |
+|---|---|---|
+| `takeSnapshot` and `loadSnapshot` of the agent | Use | They turn the messages into JSON and back, summaries included |
+| `SessionManager` | No | As an agent starts it puts the saved messages over the ones given to it, and `use` and `summarizeAt` open a new agent with the history of the last one. It also writes a file apart from our state, and the two could disagree |
+| `HumanInTheLoop` | No, as before | `verify` commands do not pass through Strands, and its question shows the input without `visible` |
+| `makeSubagent` | No | `phases/delegate.ts` exists. The child gets no hooks of ours, and the tool gives it no turn limit of its own |
+| `Todos`, `AgentSkills`, `GoalLoop` | No | They do less than ours: no `blocked`, `dropped` or notes; `disable-model-invocation` ignored; no checks from before the change |
+
+**What is saved,** in one file for each conversation, with a version and a strict Zod schema:
+
+- The messages, from `takeSnapshot({ include: ['messages'] })`. Not the system prompt, which each message sets again.
+- The tokens they take of the window, and the model.
+- The task list.
+- Of `core/chat.ts`, in two halves. The words of the conversation: what the person said, `lastMessage`, `wanted`, `decided`, `note`. What `/commit` goes by, which is of the project (see "After the verification"): `pending`, `theirs`, `byChecks`, `unjudged`, `unreviewed`, `moved`, `broken`, `blocked`, and of `last` only what `/commit` reads.
+- In each half, the commit of `HEAD`, the branch and a hash of the diff of each uncommitted file, to know if the project moved.
+
+**What is not saved:** approvals, which are asked again; the result of the checks, which run again; background commands and explorers, which end with the program. The agent is told that those ended.
+
+**Where:** `~/.xsidian-shell/conversations/<hash of the project root>/<id>.json`, outside the project so that it is never committed. Written to a temporary file and renamed, 0600, in folders 0700, and a link is not followed, as `credentials.ts`. One adapter alone touches them.
+
+**When:** after each message, also a stopped or failed one, once `close()` has repaired the history; and after `/commit`, `/compact`, `/judge` and a large change. A save that fails is said and does not stop the conversation. If the file is no longer the one last written, because another terminal has the same conversation, it goes on in a new file.
+
+**Going on with one:** `/resume` is already for large changes, so `/continue` lists the conversations of this project, newest first, and `--continue` opens the last one. `/new` starts another file and keeps the old one.
+
+- **The project is as it was:** everything goes on, `/commit` included.
+- **It moved** (another commit or branch, or a file with another hash): the agent is told which files to read again. A changed file that was pending counts as unreviewed, and `/commit` refuses until a message has it checked.
+- **What a review blocked stays blocked** in both cases, by the same rule as today: until a review finds it fixed or its files have no changes.
+- **Another model:** the thoughts are left out, as `/model` does. A model of a package that keeps the conversation on its side cannot go on with it, and that is said.
+- **A file that is broken or of another version** is said, not opened and not overwritten.
+
+**Safety.** The file holds in clear what the agent read and what commands printed, so a secret printed by a command may be in it. The tools of the agent and `command-policy.ts` refuse the folder, as they do `credentials.json`: otherwise the agent could read other projects or remove a block. The same known limit holds: the policy is not a sandbox. A text with the shape of a key is taken out before it is written. Nothing in the file grants a permission.
+
+**Decided by David:**
+
+1. Saved by default, said on opening, with a setting to turn it off: its main use is a terminal that closed without warning.
+2. Kept 30 days, and at most 20 for each project, deleted as the screen opens. `/continue` can also delete one.
+3. The names are `/continue` and `--continue`.
+
+**Slices,** each test first and with its commit:
+
+1. The state of `chat.ts` and of the task list out and back in, in core, with the rule for a project that moved.
+2. The messages out and back in, in `strands/session.ts`, with a summary, a failed run and a change of model.
+3. The adapter of the files, and the folder closed to the agent.
+4. `/continue`, `--continue`, the setting, the deleting, and `README.md`.
+
+**Done when** the program is killed after a review blocked a change, opened again with `--continue`, and `/commit` still refuses, with the task list and the history in place.
+
+**Built** (2026-12-31), as planned, with these points decided on the way:
+
+- **`adapters/saved-session.ts` joins the parts:** the body of the file, when it is written and how one is gone on with. `cli.ts` only wires it. The body also has `ended`: the background commands and explorers running as it was saved, and the reports nobody had been handed.
+- **Going on with one is whole or not at all.** Its tasks and messages are tried and the tree is read (`chat.restoring`) before the conversation in course is reset. If it could not be saved, another is not opened, as that would lose it.
+- **What ended is told through the note of `chat.ts`,** once, with the next message. A command that still runs in this program, as after `/new`, is not named.
+- **The setting is `/autosave [on|off]`,** a command of its own as `/autocompact`. Turning it on saves at once.
+- **`/continue` asks twice:** which one, and then whether to open or delete it, so no key deletes by mistake.
+- **The word `continue` alone is still a message,** unlike the other names of commands: it is what one writes to have the agent go on.
+- **A signal waits for a save in course,** up to 2 seconds. `jobs.ts` ends the program through the same function, or a server left running would have cut it.
+- **A failed save is said once for each reason,** and again after one that worked. The name of the temporary file is not part of the reason.
+- Tried without tokens: the real program on a pseudo-terminal with a package model, killed after a review blocked a change and opened with `--continue` (`test/cli.test.ts`).
+
+**Known limits:**
+
+- A program killed in the middle of a message goes back to the message before. What that message had newly changed is in the tree and is not taken by `/commit`. Ctrl-C while a command of the agent runs ends at once, and so does this.
+- Closing the terminal during a save also reaches the Git commands it runs, so it may fail and leave the one before.
+- With saving turned off, a file saved before keeps its older state: a later block is not in it. Each screen that opens still takes that state, so a block solved since is back. `/autosave off` does not reach a screen already open elsewhere, which goes on saving.
+- A Git repository rooted above the home folder could show the files to the read-only agents. As with the key, `ls` of the folder in the shell is not refused.
+- Each save writes the whole conversation again and runs Git once for each uncommitted file, so it takes longer as they grow. Measured by the verifier: 1.5 s with 150 uncommitted files and 3 s with 600. A signal waits 2 s, so then the last message may be lost, with the file whole.
+- A secret that a command printed stays in the file unless it has the shape of a key of Amazon Bedrock.
+- Two terminals: a screen that opens takes the state saved last. What only the other one blocked is not in it until its conversation is opened with `/continue`.
+- A file that cannot be read for a moment counts as changed by another program, so the save goes on in a new one, and `/continue` lists it as broken. If the newest cannot be read as the screen opens, it is said, and what it held back is known again only by opening it with `/continue`.
+- What a killed save left (a `.tmp` file, removed as the screen opens once it is a minute old) is reached by a search from above that leaves out the key and `*.json`.
+- A state older than 30 days is deleted with its file: nothing of it is left to commit, and what it blocked is forgotten.
+
+**After the verification** (2026-12-31). An independent verification of the built program met S14 and found S4 broken: a block, an unfinished change or a commit message could be lost or swapped by closing and opening again.
+
+- **What `/commit` goes by is of the project,** as `/new` already treated it. Every opening of the screen takes it from the newest readable saved conversation (`chat.inherit`), with the rule of a project that moved, and none of its words. Every save then holds it whole. `/continue` changes words, messages, tasks and notes.
+- **Telling a solved block from a forgotten one.** Each saved state has a stamp, a hash of what it holds and of the stamps it came from, and lists those (the last 500). Opening a conversation whose stamp is the one in use, or in that list, takes nothing of its `/commit` half: the one in use had all of it, so what is gone was solved. A stamp that is not there (a file deleted, another terminal, saving off) is taken along, and only holds back more: the sets are added, the block stays, an unfinished status wins, and a commit message that does not cover both sides is dropped.
+- **What moved does not finish what was unfinished.** Files carried into a message because they moved while closed made its outcome the last change, even when the agent changed nothing. Until a review concludes on them, such a message replaces the last change only when that one could be committed, and its approval lifts no block: a chat never closed would not run that review. So a block on a file fixed by hand while closed stays until the agent changes something and a review approves it, or the person commits it. What the agent changed is read as it answers, so that the format command does not count.
+- **With nothing said,** as after `/commit` or `/judge` on a new screen, the `/commit` half goes into the newest saved conversation, whose words stay. With none saved, one titled `(nothing said)` is made if there is something to commit, holding only that half. Deleting a conversation from `/continue` keeps it the same way, with none of the words or messages of the deleted one.
+- **A second verification** found three more, fixed test first: deleting a conversation with saving off lost a block, so a deletion always writes the `/commit` half; how a change of another conversation ended was still counted once its files were committed by hand; and `--continue` did not say what was left to commit. A chat never closed gave the same as before this branch in 194 random stories of 30 steps.
+- **The native review** approved it in parts by area (2026-12-31), with notes that did not block. Fixed from them, test first: a deletion keeps the `/commit` half elsewhere before the file goes, and does not delete when it cannot; the conversation in course keeps its file when another is deleted; a filter that leaves out only some names, as `--exclude='0*'`, no longer counts as leaving all conversations out; `/commit` no longer says there is nothing to commit after a change that broke. A save is also synced to the disk before it replaces the last one.
+- **Tried on Bedrock with Kimi K3.1** (2026-12-31, approved by David), on the real screen in a pseudo-terminal, about 0.10 USD: a change with its test seen to fail, SIGKILL, `--continue`, a question answered from what was said before without a tool, and `/commit` on a new branch. Bedrock took the saved messages back with their 7 thoughts, and read most of them from its cache. Before it, with an expired AWS session, the failed message was saved and gone on with. **Not tried:** Claude, whose thoughts carry a signature, as the account does not have it.
+- **The first read does not wait for the opening.** What is typed before it is dropped, so `cli.ts` reads at once and hands the message on when the saved state has been taken.
+- **A differential test** (`test/saved-differential.test.ts`) plays random stories on a screen never closed and on one closed and opened again, and fails when the second accepts a commit the first refuses. It found the loss with nothing said and nothing saved, and the block lifted by the review of what moved. It does not play deletions, two terminals or saving turned off.
+- **Smaller ones:** a key is not taken out of the signature or the redacted content of a thought, which are binary and checked by the provider; the fields of saved blocks are checked, as Strands takes them as they come; `--continue` with only broken files says they cannot be read; `tidy` goes on past a folder it cannot read; `~name/` of the user of the home counts as `~` for the key and the conversations (18,135 commands compared with the policy before: 876 differ, all of them in that form, now blocked); controls that turn the direction of a saved text are shown.
+
 ## Resume a document in gentle-shell
 
 `gentle-shell` runs apart from Pi, in `~/.gentle-shell`, and uses the AWS credentials of the terminal.
@@ -1306,7 +1397,7 @@ Then ask: `Resume the feature in odd/tasks/<feature>.md`. It spends tokens.
 
 ## Out of scope for now
 
-Saving a conversation, parallel writers, an HTML canvas for screens, a terminal UI beyond the simple screen and its status line, memory across sessions, MCP, the themes and prompts of packages, the tools and commands they could add ("Packages with code" adds models only), the extensions of Pi (see "One engine"), providers of models built in besides Amazon Bedrock, and AWS deployment.
+Parallel writers, an HTML canvas for screens, a terminal UI beyond the simple screen and its status line, memory across sessions, MCP, the themes and prompts of packages, the tools and commands they could add ("Packages with code" adds models only), the extensions of Pi (see "One engine"), providers of models built in besides Amazon Bedrock, and AWS deployment.
 
 ## Technical decisions
 
@@ -1326,6 +1417,7 @@ src/
     project.ts        Project interface: list, search, read
     chat.ts           the conversation of the screen: each message checked like any change
     background.ts     the explorers left working: which run, and each report handed over once
+    saved-chat.ts     what is kept of a conversation between two runs of the program
     doctor.ts         diagnostics
     errors.ts         errors with a message for the user
     schemas.ts        Zod contracts
@@ -1348,10 +1440,12 @@ src/
     command-policy.ts which commands run, ask or are blocked
     shell.ts          the only module that runs commands
     jobs.ts           the commands left running in the background: state, output and stopping
+    conversations.ts  the only module that reads or writes the saved conversations
+    saved-session.ts  what goes into a saved conversation, when, and how one is gone on with
     scratch.ts        the temporary copy where a review runs things
     probe.ts          what a reviewer is given to work on that copy
     config.ts         reads and validates xsidian-shell.config.json
-    settings.ts       what was chosen with /autocompact, in the home folder
+    settings.ts       what was chosen with /autocompact and /autosave, in the home folder
     profiles.ts       the only module that reads or writes the file of the profiles
     profile-session.ts what the view of the profiles does to that file and to the session
     credentials.ts    the only module that reads or writes the key of /login
@@ -1435,6 +1529,7 @@ odd/tasks/<feature>.md       large work only, committed
 
 ## Safety
 
+- The saved conversations of the screen are in clear text in the home folder, closed to the agents: see "Saving the conversation".
 - The agents of a request reach only project files that Git does not ignore. Files that may hold secrets are never listed, searched or read.
 - The agent of the screen reads any file that may not hold secrets (`open-files.ts`): see "The tools of the screen's agent".
 - Writing (phase 5) refuses paths outside the project, inside `.git/`, sensitive files and links that lead out.

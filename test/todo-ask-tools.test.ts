@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { createAskTool, type Ask, type Asked } from '../src/adapters/strands/coding-tools/ask.ts'
-import { createTodoList } from '../src/adapters/strands/coding-tools/todo.ts'
+import { createTodoList, SavedTodo } from '../src/adapters/strands/coding-tools/todo.ts'
 
 function todo() {
   const list = createTodoList()
@@ -59,6 +59,51 @@ describe('todo', () => {
 
     expect(list.tasks()[0]!.title).toBe('a[2J b')
   })
+})
+
+test('a saved list comes back with its ids and the next one, and is not said as a change', async () => {
+  const { list, call } = todo()
+  await call({ action: 'write', tasks: [{ title: 'a', status: 'done' }, { title: 'b', status: 'blocked', note: 'a key' }, { title: 'c' }] })
+  await call({ action: 'write', tasks: [{ id: 1, title: 'a', status: 'done' }, { id: 2, title: 'b', status: 'blocked', note: 'a key' }] })
+  const saved = SavedTodo.parse(JSON.parse(JSON.stringify(list.save())))
+
+  const shown: string[] = []
+  const next = createTodoList((text) => shown.push(text))
+  next.restore(saved)
+
+  expect(shown).toEqual([])
+  expect(next.tasks()).toEqual(list.tasks())
+  expect(await next.tool.invoke({ action: 'add', title: 'd' } as never)).toBe('Added #4 d (pending)')
+  expect(saved.tasks).toHaveLength(2)
+})
+
+test('a restored list draws nothing on the screen and gives no id twice', async () => {
+  const { list, call } = todo()
+
+  list.restore({ tasks: [{ id: 5, title: 'a\u001b[2J\nb', status: 'pending' }], next: 1 })
+
+  expect(list.tasks()).toEqual([{ id: 5, title: 'a[2J b', status: 'pending' }])
+  expect(await call({ action: 'add', title: 'c' })).toBe('Added #6 c (pending)')
+})
+
+test('a list that cannot be restored leaves the one in use', async () => {
+  const { list, call } = todo()
+  await call({ action: 'add', title: 'kept' })
+
+  expect(() => list.restore({ tasks: [{ id: 1, title: 'a', status: 'pending' }, { id: 2, title: ' ', status: 'pending' }], next: 3 })).toThrow('title is required')
+  expect(list.tasks()).toEqual([{ id: 1, title: 'kept', status: 'pending' }])
+})
+
+const one = { id: 1, title: 'a', status: 'pending' }
+
+test.each([
+  ['an unknown field', { tasks: [], next: 1, extra: 1 }],
+  ['an unknown field of a task', { tasks: [{ ...one, extra: 1 }], next: 2 }],
+  ['an unknown status', { tasks: [{ ...one, status: 'soon' }], next: 2 }],
+  ['an id twice', { tasks: [one, one], next: 2 }],
+  ['no next id', { tasks: [] }],
+])('a saved list with %s is not accepted', (_, saved) => {
+  expect(SavedTodo.safeParse(saved).success).toBe(false)
 })
 
 const option = (label: string) => ({ label, description: `about ${label}` })

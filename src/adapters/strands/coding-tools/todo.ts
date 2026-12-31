@@ -26,6 +26,15 @@ const ALIASES: Record<string, TodoStatus> = {
 
 const input = z.object({ id: z.number().int().optional(), title: z.string(), status: z.string().optional(), note: z.string().optional() })
 
+/** The list as data, for it to outlive the program. */
+export const SavedTodo = z.strictObject({
+  tasks: z
+    .array(z.strictObject({ id: z.number().int(), title: z.string(), status: z.enum(STATUSES), note: z.string().optional() }))
+    .refine((tasks) => new Set(tasks.map((task) => task.id)).size === tasks.length, 'an id is repeated'),
+  next: z.number().int().positive(),
+})
+export type SavedTodo = z.infer<typeof SavedTodo>
+
 const tidy = (text: string | undefined) => clean(text ?? '').trim()
 
 function build({ title, status, note }: { title?: string; status?: string; note?: string }, id: number): TodoTask {
@@ -85,6 +94,14 @@ export function createTodoList(onChange: (list: string) => void = () => {}) {
 
   return {
     tasks: (): readonly TodoTask[] => tasks,
+    save: (): SavedTodo => ({ tasks: tasks.map((task) => ({ ...task })), next }),
+    /** Not told as a change: the list is the one that was left. */
+    restore: (saved: SavedTodo): void => {
+      // Built again, so one from a file keeps the rules of a task, and all of them before any is taken.
+      const list = saved.tasks.map((task) => build(task, task.id))
+      tasks = list
+      next = Math.max(saved.next, ...list.map((task) => task.id + 1))
+    },
     /** What is left to do, as text. Empty when nothing is. */
     open: (): string => tasks.filter((task) => task.status !== 'done' && task.status !== 'dropped').map(line).join('\n'),
 

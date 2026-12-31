@@ -1,6 +1,7 @@
 // The program itself, with a home of its own and no way to reach AWS.
 import { afterEach, expect, test } from 'bun:test'
-import { chmodSync, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { chmodSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { PHASES } from '../src/adapters/config.ts'
 import { renderDocument } from '../src/core/task-document.ts'
@@ -1212,3 +1213,150 @@ test('on the screen a risky change is read by the lens chosen and its refuter, e
   expect(await child.exited).toBe(0)
   expect(readFileSync(asked, 'utf8').trim().split('\n')).toEqual(['chat one', 'chat one', 'verify two', 'lens three', 'refuter four'])
 }, 30_000)
+
+/** A home with a package of this code, for a program to be opened in it more than once. */
+function packaged(source: string): string {
+  const home = tempDirectory()
+  const folder = '.xsidian-shell/packages/demo'
+  write(home, `${folder}/index.js`, source)
+  write(home, `${folder}/xsidian-shell.json`, JSON.stringify({ name: 'demo', version: '1.0.0', skills: [], extensions: ['index.js'] }))
+  return home
+}
+
+const conversations = (home: string) => join(home, '.xsidian-shell/conversations')
+const savedFiles = (home: string) =>
+  existsSync(conversations(home)) ? readdirSync(conversations(home)).flatMap((one) => readdirSync(join(conversations(home), one)).map((name) => join(conversations(home), one, name))) : []
+
+/** The screen in a home and a project that are there already. */
+async function opened(home: string, project: string, args: string[] = [], ready = 'Spent 0 tokens') {
+  const program = terminal(home, project, ['--model', 'demo/one', ...args], {})
+  await program.sees(ready)
+  return program
+}
+
+test('on the screen a conversation outlives the program: /continue opens one, and /new keeps the old one', async () => {
+  const home = packaged(SERVING)
+  const project = tempRepo({ 'a.ts': 'a\n' })
+  const first = await opened(home, project)
+  expect(first.plain()).toContain('Conversations are saved. /continue opens one, and /autosave off stops saving.')
+  await first.send('the first talk')
+  await first.sees('Context: 40k')
+  await first.send('/new')
+  await first.sees('The conversation is forgotten.')
+  await first.send('the second talk')
+  await first.sees('Context: 40k')
+  await first.send('/exit')
+  expect(await first.child.exited).toBe(0)
+  expect(savedFiles(home)).toHaveLength(2)
+
+  const next = await opened(home, project)
+  await next.send('/continue')
+  await next.sees('Which saved conversation?')
+  await next.sees('the second talk')
+  await next.sees('the first talk')
+  await next.press(KEYS.down)
+  await next.press(KEYS.enter)
+  await next.sees('Open it')
+  await next.press(KEYS.enter)
+  await next.sees('Going on with: the first talk')
+  await next.sees('Last answer: Answered.')
+  await next.sees('Context: 40k')
+  await next.send('/exit')
+
+  expect(await next.child.exited).toBe(0)
+  expect(savedFiles(home)).toHaveLength(2)
+}, 30_000)
+
+test('on the screen /autosave off writes no conversation, and is remembered', async () => {
+  const home = packaged(SERVING)
+  const project = tempRepo({ 'a.ts': 'a\n' })
+  const first = await opened(home, project)
+  await first.send('/autosave off')
+  await first.sees('Conversations are not saved from now on.')
+  await first.send('hello there')
+  await first.sees('Context: 40k')
+  await first.send('/exit')
+  expect(await first.child.exited).toBe(0)
+  expect(savedFiles(home)).toEqual([])
+
+  const next = await opened(home, project, ['--continue'], 'No conversation of this project is saved yet, so this is a new one.')
+  expect(next.plain()).toContain('Conversations are not saved. /autosave on saves them.')
+  await next.sees('Spent 0 tokens')
+  await next.send('/exit')
+  expect(await next.child.exited).toBe(0)
+}, 30_000)
+
+test('on the screen what is no longer kept is deleted as it opens', async () => {
+  const home = packaged(SERVING)
+  const project = tempRepo({ 'a.ts': 'a\n' })
+  const root = createHash('sha256').update(project).digest('hex').slice(0, 32)
+  const id = '00000000-0000-4000-8000-000000000000'
+  const body = { chat: {}, todo: { tasks: [], next: 1 }, ended: { commands: [], explorers: [], unread: [] } }
+  const chat = {
+    words: { said: ['old'], lastMessage: 'old', wanted: [], decided: [], hashes: [] },
+    changes: { stamp: 'old', seen: [], pending: [], theirs: [], byChecks: [], unjudged: [], unreviewed: [], moved: false, broken: false, hashes: [] },
+  }
+  write(home, `.xsidian-shell/conversations/${root}/${id}.json`, JSON.stringify({ version: 1, id, root: project, savedAt: '2020-01-01T00:00:00.000Z', title: 'old', body: { ...body, chat } }))
+
+  const program = await opened(home, project)
+  await until(() => savedFiles(home).length === 0, 10_000)
+  await program.send('/exit')
+
+  expect(await program.child.exited).toBe(0)
+}, 30_000)
+
+/** As `reviewing`, with a task written first, and a finding the refuter does not disprove. */
+const blocking = (asked: string) =>
+  reviewing(asked)
+    .replace('results === 0 && !JSON', 'results === 1 && !JSON')
+    .replace("else if (who === 'chat') call =", "else if (who === 'chat' && results === 0) call = ['todo', { action: 'write', tasks: [{ title: 'Check the owner', status: 'in_progress' }] }]\n      else if (who === 'chat') call =")
+    .replace("outcome: 'refuted'", "outcome: 'corroborated'")
+
+test('a program killed after a review blocked a change goes on with --continue, and /commit still refuses', async () => {
+  const home = packaged(blocking(join(tempDirectory(), 'asked')))
+  const project = tempRepo({ 'a.ts': '1\n' })
+  git(project, 'config', 'user.name', 't')
+  git(project, 'config', 'user.email', 't@t')
+  git(project, 'commit', '--quiet', '-m', 'init')
+  const first = await opened(home, project)
+  await first.send('make it two')
+  await first.sees('Let the worker correct it?')
+  await Bun.sleep(1_200)
+  await first.press(KEYS.esc)
+  await first.sees('Context: ')
+  await until(() => savedFiles(home).length === 1, 10_000)
+  first.child.kill('SIGKILL')
+  await first.child.exited
+
+  const next = await opened(home, project, ['--continue'], 'Going on with: make it two')
+  await next.sees('- make it two')
+  await next.sees('[in_progress] #1 Check the owner')
+  await next.sees('/commit would answer: Not committed: the review blocks what was changed.')
+  await next.send('/commit')
+  await next.sees('Not committed: the review blocks what was changed.')
+  await next.send('/exit')
+
+  expect(await next.child.exited).toBe(0)
+  expect(Bun.spawnSync(['git', 'log', '--format=%s'], { cwd: project }).stdout.toString().trim()).toBe('init')
+}, 30_000)
+
+test.each([
+  ['with a request', ['--continue', 'what does a.ts do?']],
+  ['with another command', ['--continue', 'doctor']],
+  ['without a terminal', ['--continue']],
+])('--continue %s is refused, and says why', async (_, args) => {
+  const { out, err, code } = await run(tempDirectory(), tempRepo({ 'a.ts': 'a\n' }), args)
+
+  expect(err).toContain('--continue opens the screen with the last conversation of this project, so it takes no request or command and needs a terminal.')
+  expect(out).toBe('')
+  expect(code).toBe(1)
+})
+
+test('the help says how a conversation is saved and gone on with', async () => {
+  const { out } = await run(tempDirectory(), tempDirectory(), ['--help'])
+  const help = out.replace(/\s+/g, ' ')
+
+  expect(help).toContain('xsidian-shell --continue')
+  expect(help).toContain('~/.xsidian-shell/conversations')
+  expect(help).toContain('/autosave off')
+})

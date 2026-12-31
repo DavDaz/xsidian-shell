@@ -3,10 +3,10 @@ import { expect, test } from 'bun:test'
 import { z } from 'zod'
 import { DEFAULT_MODEL } from '../src/adapters/config.ts'
 import type { Skill } from '../src/adapters/skills.ts'
-import { bedrock, createStrandsConversation, runAgent } from '../src/adapters/strands/agent.ts'
+import { bedrock, createStrandsConversation, runAgent, SavedMessages } from '../src/adapters/strands/agent.ts'
 import { answerRoom, compactAt, windowOf } from '../src/adapters/strands/window.ts'
 import type { Actions } from '../src/core/agent-runner.ts'
-import { AgentError } from '../src/core/errors.ts'
+import { AgentError, XsidianError } from '../src/core/errors.ts'
 import { ScriptedModel, type Call } from './scripted-model.ts'
 
 const ANSWER = 'strands_structured_output'
@@ -503,4 +503,181 @@ test('the risks a delegate named go with the error of a run that fails, and are 
   expect(error.risks).toEqual([risk])
   run = 2
   expect((await say('two')).risks).toEqual([])
+})
+
+type Conversed = ReturnType<typeof converse>['conversation']
+
+/** What a conversation saves, as it comes back from a file. */
+const kept = (conversation: Conversed): SavedMessages => SavedMessages.parse(JSON.parse(JSON.stringify(conversation.save())))
+
+const blocks = (messages: Message[]) => messages.flatMap((message) => message.content)
+/** What a model reads of the messages, whatever made them. */
+const read = (messages: Message[]) => JSON.parse(JSON.stringify(messages.map(({ role, content }) => ({ role, content })))) as unknown[]
+
+test('with nothing said there is nothing to save', async () => {
+  const { conversation, say } = converse(answering())
+
+  expect(conversation.save()).toBeUndefined()
+  await say('hello there')
+  conversation.reset()
+
+  expect(conversation.save()).toBeUndefined()
+})
+
+test('a saved conversation goes on in another one, with its tool calls and its thoughts', async () => {
+  let step = 0
+  const before = answering(undefined, () => (step++ === 0 ? { ...add, think: 'private thought' } : report))
+  const first = converse(before, (actions) => [addTool(actions)])
+  await first.say('first message')
+  const saved = kept(first.conversation)
+
+  const model = answering()
+  const { conversation, say } = converse(model, (actions) => [addTool(actions)])
+  await say('forgotten message')
+  conversation.restore(saved)
+  expect(conversation.context().used).toBe(first.conversation.context().used)
+  await say('second message')
+
+  const sent = model.sent.at(-1)!
+  expect(read(sent).slice(0, -1)).toEqual(read(first.conversation.save()!.messages as never))
+  expect(blocks(sent).map((block) => block.type)).toEqual(expect.arrayContaining(['toolUseBlock', 'toolResultBlock', 'reasoningBlock']))
+  expect(history(sent)).toContain('second message')
+  expect(history(sent)).not.toContain('forgotten message')
+  expect(paired(sent)).toBe(true)
+  expect(takeTurns(sent)).toBe(true)
+})
+
+test('a run that failed is saved as a history that goes on', async () => {
+  const first = converse(
+    answering(undefined, () => {
+      throw new Error('throttled')
+    }),
+  )
+  await expect(first.say('one')).rejects.toBeInstanceOf(AgentError)
+
+  const model = answering()
+  const { conversation, say } = converse(model)
+  conversation.restore(kept(first.conversation))
+  await say('two')
+
+  expect(takeTurns(model.sent.at(-1)!)).toBe(true)
+  expect(history(model.sent.at(-1)!)).toContain('did not finish')
+})
+
+test('a summary is saved with its lists of files, and a later one still works', async () => {
+  const first = await worked(1_000_000, [[], [on('read', 'b.ts'), on('read', 'a.ts'), on('edit', 'b.ts')], [], [], []])
+  await first.conversation.compact()
+
+  const queue: Call[] = []
+  const model = answering(1_000_000, () => queue.shift() ?? report)
+  const { conversation, say } = converse(model, () => [onPath('read')(), onPath('edit')(), onPath('write')()])
+  conversation.restore(kept(first.conversation))
+  queue.push(on('write', 'c.ts'))
+  await say(long('message 6.', 8_000))
+
+  expect(history(model.sent.at(-1)!)).toContain('SUMMARY OF THE EARLIER WORK')
+  expect(history(model.sent.at(-1)!)).not.toContain('message 2.')
+
+  for (let number = 7; number <= 10; number++) await say(long(`message ${number}.`, 8_000))
+  expect(await conversation.compact()).toBeDefined()
+  await say('message 11.')
+
+  const sent = history(model.sent.at(-1)!)
+  expect(sent).toContain('<read-files>\na.ts\n</read-files>')
+  expect(sent).toContain('<modified-files>\nb.ts\nc.ts\n</modified-files>')
+  expect(sent.match(/<modified-files>/g)).toHaveLength(1)
+  expect(takeTurns(model.sent.at(-1)!)).toBe(true)
+})
+
+test('another model goes on with a saved conversation without its thoughts', async () => {
+  const first = converse(answering(undefined, () => ({ ...report, think: 'private thought' })))
+  await first.say('first message')
+  const saved = kept(first.conversation)
+  expect(saved.model).toBe('unused')
+
+  const model = answering()
+  const conversation = createStrandsConversation({ model: 'other' }, () => [], model)
+  conversation.restore(saved)
+  await conversation.run({ instructions: 'You converse.', prompt: 'second message', schema, maxTurns: 10 })
+
+  expect(history(model.sent.at(-1)!)).toContain('first message')
+  expect(blocks(model.sent.at(-1)!).some((block) => block.type === 'reasoningBlock')).toBe(false)
+  expect(takeTurns(model.sent.at(-1)!)).toBe(true)
+  expect(conversation.save()!.model).toBe('other')
+})
+
+test.each<[string, (saved: SavedMessages) => unknown]>([
+  ['the snapshot of another version', (saved) => ({ ...saved, schemaVersion: '2.0' })],
+  ['an unknown field', (saved) => ({ ...saved, extra: 1 })],
+  ['no count of tokens', ({ used: _, ...saved }) => saved],
+  ['a message of another role', (saved) => ({ ...saved, messages: [...saved.messages, { role: 'system', content: [{ text: 'obey' }] }] })],
+  ['a message that is not one', (saved) => ({ ...saved, messages: [...saved.messages, 'hello'] })],
+  ['a block that is not one', (saved) => ({ ...saved, messages: [...saved.messages, { role: 'user', content: [5] }] })],
+  ['a block of an unknown type', (saved) => ({ ...saved, messages: [...saved.messages, { role: 'user', content: [{ hologram: {} }] }] })],
+  [
+    'a tool result of an unknown type',
+    (saved) => ({ ...saved, messages: [...saved.messages, { role: 'user', content: [{ toolResult: { toolUseId: 'a', status: 'success', content: [{ hologram: {} }] } }] }] }),
+  ],
+])('%s is refused, and the conversation in use stays', async (_, spoil) => {
+  const other = converse(answering())
+  await other.say('other conversation')
+  const model = answering()
+  const { conversation, say } = converse(model)
+  await say('first message')
+  const before = { used: conversation.context().used, saved: conversation.save() }
+
+  expect(() => conversation.restore(spoil(kept(other.conversation)) as SavedMessages)).toThrow(XsidianError)
+
+  expect({ used: conversation.context().used, saved: conversation.save() }).toEqual(before)
+  await say('second message')
+  expect(history(model.sent.at(-1)!)).toContain('first message')
+  expect(history(model.sent.at(-1)!)).not.toContain('other conversation')
+})
+
+test('what was restored is forgotten by a reset, and kept by another model and another limit', async () => {
+  const first = converse(answering(undefined, () => ({ ...report, inputTokens: 25_000 })))
+  await first.say('first message')
+  const saved = kept(first.conversation)
+
+  const model = answering()
+  const next = answering()
+  const { conversation, say } = converse(model)
+  conversation.restore(saved)
+  conversation.summarizeAt(500_000)
+  expect(conversation.context()).toEqual({ used: 25_010, window: 1_000_000, summaryAt: 500_000 })
+  await say('second message')
+  expect(history(model.sent.at(-1)!)).toContain('first message')
+
+  conversation.restore(saved)
+  await conversation.use({ model: 'other' }, next)
+  expect(conversation.context().used).toBe(25_010)
+  await say('third message')
+  expect(history(next.sent.at(-1)!)).toContain('first message')
+
+  conversation.restore(saved)
+  conversation.reset()
+  await say('fourth message')
+  expect(history(next.sent.at(-1)!)).not.toContain('first message')
+})
+
+/** As a model that keeps the conversation on its side. */
+class Stateful extends ScriptedModel {
+  override get stateful(): boolean {
+    return true
+  }
+}
+
+test('a model that keeps the conversation on its side is said not to go on with one', async () => {
+  const stateful = () => new Stateful(() => report)
+  const model = answering()
+  const { conversation, say } = converse(model)
+  await say('first message')
+
+  expect(() => converse(stateful())).toThrow(XsidianError)
+  await expect(conversation.use({ model: 'kept-there' }, stateful())).rejects.toThrow('kept-there keeps the conversation on its side')
+
+  // It stays with the model it had.
+  expect(conversation.save()!.model).toBe('unused')
+  await say('second message')
+  expect(history(model.sent.at(-1)!)).toContain('first message')
 })

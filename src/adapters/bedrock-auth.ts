@@ -8,10 +8,16 @@
 const KEY_SHAPES = [
   /ABSK[A-Za-z0-9+/]{20,}/,
   /bedrock-api-key-[A-Za-z0-9+/]{20,}/,
-  /AWS_BEARER_TOKEN_BEDROCK\s*=\s*["']?[A-Za-z0-9+/]{20,}/,
+  /(?<=AWS_BEARER_TOKEN_BEDROCK\s*=\s*["']?)[A-Za-z0-9+/]{20,}/,
 ]
 
 export const holdsKey = (text: string) => KEY_SHAPES.some((shape) => shape.test(text))
+
+/** What stands for a key in a text it was taken out of. */
+const HIDDEN = '[API key]'
+
+/** The text without what has the shape of a key. */
+export const withoutKeyShapes = (text: string) => KEY_SHAPES.reduce((left, shape) => left.replace(new RegExp(shape, 'g'), HIDDEN), text)
 
 export const KEY_NOT_TAKEN =
   'What looks like a key of Amazon Bedrock is in it, so it was not sent, shown or kept. /login (xsidian-shell login outside the screen) takes one in a field that hides it.'
@@ -20,9 +26,6 @@ export const KEY_NOT_TAKEN =
 export const keyAuth = (apiKey: string | undefined) => (apiKey ? { token: { token: apiKey }, authSchemePreference: ['httpBearerAuth'] } : {})
 
 type AwsError = Error & { $metadata?: { httpStatusCode?: number } }
-
-/** What stands for the key in the text of an error. */
-const HIDDEN = '[API key]'
 
 /** AWS refused the key itself, and not what may be done with it. */
 export function refusesKey({ name, message, $metadata }: AwsError, apiKey?: string): boolean {

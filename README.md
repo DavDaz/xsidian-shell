@@ -51,6 +51,7 @@ The executable needs neither Bun nor Node on the machine where it runs.
 
 ```bash
 xsidian-shell                                   # opens the screen, to converse
+xsidian-shell --continue                        # opens it with the last saved conversation of this project
 xsidian-shell "add a budgets screen"            # sizes it, asks or explores if needed, then does it
 xsidian-shell "where is the session checked?"   # answers it
 xsidian-shell resume                            # continues the large change of this branch
@@ -59,7 +60,7 @@ xsidian-shell doctor                            # checks Git, the configuration,
 xsidian-shell add npm:<package>                 # installs skills or models, see Packages
 ```
 
-Add `.xsidian-shell/` to your project's `.gitignore`, then run xsidian-shell from that project. A request goes in quotes and has at least two words. `--model`, `--region` and `--profile` are optional.
+Add `.xsidian-shell/` to your project's `.gitignore`, then run xsidian-shell from that project. A request goes in quotes and has at least two words. `--model`, `--region` and `--profile` are optional. `--continue` opens [the screen](#saved-conversations), so it takes no request or command and needs a terminal.
 
 xsidian-shell writes to you in the language of your request: answers, questions, exploration findings, the summary of a small change and reviews. What stays in the project is not translated: the feature document of a large change, the summary of each task and the commit messages are in English, and code and documentation follow the language the project already uses. Your request and your decisions are kept in the document word for word. The fixed text around it, such as `Route:` and `Tokens:`, is in English.
 
@@ -93,7 +94,7 @@ Nothing needs to be done to go on with your AWS credentials. To use an API key o
 
 `/login` and `doctor` say which one is used and why. The region is the same whichever it is. The [models of packages](#code-that-adds-models) have their own credentials. A saved file that is broken, or that others can read, is said and left unused.
 
-**What is kept in `~/.xsidian-shell`:** `credentials.json` (the key), `profiles.json` (the [models and efforts of each agent](#models-and-efforts-of-each-agent)), `settings.json` (what was chosen with `/autocompact`) and `packages/` (what you [`add`](#packages-beta)).
+**What is kept in `~/.xsidian-shell`:** `credentials.json` (the key), `profiles.json` (the [models and efforts of each agent](#models-and-efforts-of-each-agent)), `settings.json` (what was chosen with `/autocompact` and `/autosave`), `conversations/` (the [saved conversations](#saved-conversations) of the screen) and `packages/` (what you [`add`](#packages-beta)).
 
 ## The screen
 
@@ -102,7 +103,7 @@ Nothing needs to be done to go on with your AWS credentials. To use an API key o
 | Command | What it does |
 |---|---|
 | `/help` | Shows the commands and keys |
-| `/new` | Forgets the conversation. The files it changed stay, and `/commit` still knows them. [Background commands](#background-commands) go on; [explorers in the background](#delegating) are stopped |
+| `/new` | Forgets the conversation and starts another; the one there was [stays saved](#saved-conversations). The files it changed stay, and `/commit` still knows them. [Background commands](#background-commands) go on; [explorers in the background](#delegating) are stopped |
 | `/compact [focus]` | Summarizes the older messages now, so each later call sends less |
 | `/autocompact [size]` | Summarizes them by itself from that many tokens, such as `/autocompact 150k`, from 20k. It keeps what was said and is saved for every project. `off` goes back to near the end of the window, and with nothing after it, it says where it is now |
 | `/model [text]` | [Chooses the model](#choosing-the-model) of the conversation, for this session, from a list to search |
@@ -115,6 +116,8 @@ Nothing needs to be done to go on with your AWS credentials. To use an API key o
 | `/judge [from]` | Has two judges look at a change, and corrects what blocks it if you say so. [Judging a change](#judging-a-change) |
 | `/doctor` | Checks Git, the configuration, the visible files and which credential would be used; calls no model |
 | `/resume [feature]` | Continues a large change |
+| `/continue` | Lists the [saved conversations](#saved-conversations) of this project, to open or delete one |
+| `/autosave [on\|off]` | [Saves the conversation](#saved-conversations) as it goes, or stops. With nothing after it, it says which |
 | `/exit` | Leaves |
 
 A slash lists the commands, and what you write narrows the list to the ones that start so. The arrows move along it, Tab completes the one pointed at, Enter runs it and Esc closes the list.
@@ -140,7 +143,7 @@ The model is that of the conversation, followed by its [effort](#models-and-effo
 - `q`, Esc, Ctrl-C or Alt+A closes it. It stops nothing: Esc stops the work only once the view is closed.
 - On an explorer at work [in the background](#delegating), `s` stops it, and the last line says so only then. The other agents are stopped with their message, with Esc.
 - A question that comes while it is open waits under it, and the last line says so.
-- `/new` empties the list, and nothing of it is saved.
+- `/new`, and `/continue` as it opens a conversation, empty the list. The list is not saved.
 
 <a id="background-commands"></a>**Background commands.** For a server, a watcher or anything else that does not end by itself, the agent can leave a command running and go on. It is a command like any other: the same [rules](#commands), question and block. xsidian-shell waits a second, so one that fails as it starts is answered at once, and after that the agent reads what it printed and stops it when it needs to. It has no time limit and no input. Only the end of what it prints is kept, in memory. The delegates of the agent, the reviewer, the planner, the worker of a large change and the checks cannot leave one.
 
@@ -184,21 +187,57 @@ After a plan, or `/resume`, the agent is told what was done and reads the files 
 - You can converse on a tree with uncommitted changes: each message is judged by what it changed. The review compares with the last commit.
 - `/commit` commits only the files xsidian-shell changed, and asks first about one that already had changes of yours. It refuses while something a review blocks is not fixed, or after a change that did not end well. It offers the same branches as a [small change](#small-changes).
 - **Esc stops** the message, with its command, its checks or its review, and also a plan, a task or `/resume`: nothing more is committed, and `/resume` goes on with it. What was already changed stays in the tree, and the queued messages go back to the one being written. With the commands listed, Esc closes the list and stops nothing. [Explorers in the background](#in-the-background) go on.
-- Enter sends, Alt+Enter or Ctrl-J adds a line, and the up arrow brings back an earlier message. One word is a message too, unless it is the name of a command.
+- Enter sends, Alt+Enter or Ctrl-J adds a line, and the up arrow brings back an earlier message. One word is a message too, unless it is the name of a command; `continue` is a message.
 - Esc cancels a question, which says no or stops. In a question with several answers, space marks and Enter sends.
 - A question that comes while xsidian-shell works, or over a message being written, takes no key but Ctrl-C until about a second without typing, and says so. What you were typing cannot answer it.
 - Ctrl-C cancels a question, clears the message, or leaves when there is none. While xsidian-shell works, with no message being written, it closes xsidian-shell and stops the command that runs, and those in the background.
 - <a id="writing-while-it-works"></a>**You can write while it works.** Enter queues the message, and it is sent when the turn ends, each one as a turn of its own and in order, commands included. The first line of up to 3 of them is shown over what you write, then `+2 more`. What you have not sent stays there when the turn ends. While several agents work at once, the message is shown once you type something. When a turn ends on an error, such as a model that fails, or a large change does not finish, the queued messages go back to the one being written instead of being sent. A change whose checks fail is not such an error.
 - Ctrl+O shows or hides what the agents did, also while one works or over a question, and keeps what you are writing.
-- After each answer you see its tokens and how much of the model's window the conversation takes. Near the end of the window the older messages are summarized by themselves: a card says so, `Compacted · 184k → 22k tokens`, and Ctrl+O shows the summary, which is what the agent remembers from then on. `/compact` does it at once, and `/autocompact 150k` makes it happen from that size. Nothing is saved when you leave.
+- After each answer you see its tokens and how much of the model's window the conversation takes. Near the end of the window the older messages are summarized by themselves: a card says so, `Compacted · 184k → 22k tokens`, and Ctrl+O shows the summary, which is what the agent remembers from then on. `/compact` does it at once, and `/autocompact 150k` makes it happen from that size. What it remembers is what is [saved](#saved-conversations).
 - Without a terminal, `xsidian-shell` shows the help.
+
+### Saved conversations
+
+The conversation of the screen outlives the program: a terminal that closes without warning loses at most the message in course. It is saved by default, the screen says so as it opens, and `/autosave off` turns it off.
+
+**What is saved,** a file for each conversation, after each message (a stopped or failed one too), after a turn started by a report, `/commit`, `/compact`, `/judge` and a large change:
+
+- What the agent remembers: your messages, its answers, the files it read and what its commands printed, and summaries in the place of what was summarized.
+- The task list.
+- What `/commit` goes by: the files changed and not committed, and what a review blocks.
+- Where the project was: the commit, the branch and a hash of the change of each uncommitted file, never the change itself.
+- The names of the background commands and explorers that were running.
+
+A conversation is kept once you say something in it. Before that, what `/commit` goes by goes into the last saved one, or, with none, into one titled `(nothing said)` if there is something to commit. Not saved: approvals, which are asked again; the result of the checks, which run again; and background commands and explorers, which end with the program.
+
+**What `/commit` goes by is of the project,** not of one conversation. Each time the screen opens, with `--continue` or without, it takes it from the last saved one, and when something was left to commit it says so in a line. `/continue` brings back the words, the messages and the tasks of another, and never lets through a commit that the screen would refuse.
+
+**Where, and for how long.** In `~/.xsidian-shell/conversations/`, a folder for each project, outside all of them. Only your user can read the files. Each is kept 30 days, and at most 20 for each project; the others are deleted as the screen opens.
+
+**They are not encrypted.** The file holds in clear what the agent read and what commands printed, so a secret a command printed may be in it. What has the shape of a key of Amazon Bedrock is taken out, and nothing else. The tools of the agents refuse the folder, and the [command rules](#commands) block the plain ways to it, with the same limit as for the key: they are not a sandbox.
+
+**Going on with one.** `xsidian-shell --continue` opens the last one of the project, and `/continue` lists them, newest first, with the first thing you said and when. The one you pick replaces the conversation in course, which is saved first, and stops its [explorers in the background](#in-the-background), as `/new` does. [Background commands](#background-commands) go on. It then shows your last messages, the last answer, the tasks left, and what `/commit` would refuse.
+
+- **The project is as it was:** everything goes on, `/commit` included.
+- **It moved** (another commit or branch, or an uncommitted file that changed): you are told, and the agent is told to read the files again. A file it had changed, and that is not as it left it, is not committed until a message has it checked and reviewed. When that change had not ended well, or a review blocked it, a message that changes nothing does not finish it or lift the block, also when you fixed it by hand: ask the agent to go on with it, or commit it yourself.
+- **What a review blocked stays blocked,** until a review finds it fixed or its files have no changes.
+- The agent is told which background commands and explorers ended, and which reports it never got.
+- With another model than the one it was held with, it goes on with the one in use, without the earlier thoughts.
+
+**Deleting.** `/continue`, pick one and `Delete it`: what `/commit` goes by stays, also with `/autosave off`, in the newest of the others or in one titled `(nothing said)`, without anything you said in it. When that cannot be written, nothing is deleted. Deleting the folder `~/.xsidian-shell/conversations` deletes them all, and that too.
+
+**Turning it off.** `/autosave off` applies at once and for every project, until `/autosave on`. Nothing more is written, and the files there are stay until they are 30 days old or you delete them. One saved before keeps the state it had then: what was blocked or changed afterwards is not in it, and a screen that opens still takes what `/commit` goes by from it. A screen already open in another terminal goes on saving until it is closed or told the same.
+
+A save that fails is said and the conversation goes on. A file that is broken or from another version is named, not opened and not overwritten. The same conversation open in two terminals goes on as two files, and a screen that opens takes what `/commit` goes by from the one saved last.
+
+A save takes longer with many uncommitted files: about 1.5 s with 150 of them and 3 s with 600. A program ended by a signal waits 2 s for it, so with that many the last message may be lost; the file stays whole.
 
 ### Choosing the model
 
 `/model` lists the models of Amazon Bedrock that your account offers in your region, has enabled and can use tools, with their price and how much they remember, and the [models of your packages](#code-that-adds-models), by name. Type to search, Enter picks and Esc leaves it as it is. `/model sonnet` opens the list searching for that, `/model <id>` takes one by name and `/model default` goes back.
 
 - **The one you pick runs the conversation alone**, which goes on with what was said. The triage, explorers, plans, workers and reviews keep [theirs](#models-and-efforts-of-each-agent).
-- It lasts until you leave: nothing is saved. `/model default` goes back to the one it would have without `/model`.
+- It lasts until you leave: the pick is not saved, and a [saved conversation](#saved-conversations) goes on with the model in use. `/model default` goes back to the one it would have without `/model`.
 - **The models your account has not enabled are left out**, and the list says how many; the one in use is always there. `/model <id>` still takes one by name, as AWS may enable it on first use. Some providers, Anthropic among them, ask for a form first: until your account sends it, their models stay out. Being listed does not promise access: if Bedrock refuses, pick another.
 - What is known of each model (name, window, longest answer and price) is a list that comes with xsidian-shell. A model newer than it is not listed until the list is updated, but `--model` and the configuration take its id.
 - Listing needs `bedrock:ListInferenceProfiles`, `bedrock:ListFoundationModels` and `bedrock:GetFoundationModelAvailability`. Without the last every model is listed; without the others, write the id.
@@ -548,6 +587,7 @@ A terminal option wins over this file, which wins over the [default profile](#mo
 - A command is less strict than reading a file: `cat` of some credential files, or `env`, is not stopped, and what it prints is sent to Amazon Bedrock.
 - Files that may hold secrets (`.env*`, private keys, `.npmrc`, credential files) are never listed, searched or read, even when tracked. The rule goes by file name: it does not detect a secret written inside a source file.
 - **The key saved with `/login`** is sent by xsidian-shell only to Amazon Bedrock. It is not put in the environment, so no command, check, job or review copy gets it there. The file tools of the agents refuse its file, and the [command rules](#commands) block the plain ways to it: naming it, a pattern of it, and reading or copying a folder that holds it. **Those rules are not a sandbox: a command the agent writes on purpose can get to the file**, for instance through a variable, a script, a link, or a program or option the rules do not know, and what it prints is sent to the model. So can the code of a package. The file is in clear text on disk, as those of the AWS CLI are. Where that matters, use a short-term key, or AWS credentials that expire. `AWS_BEARER_TOKEN_BEDROCK` of your own environment does reach commands.
+- **The conversations of the screen are saved** in clear text in your home folder, with what the agents read and commands printed. See [Saved conversations](#saved-conversations) to turn it off or delete them.
 - **The code the agents read is sent to Amazon Bedrock.** Do not use xsidian-shell on repositories where that is not allowed.
 - A change edits files without asking, only on a clean Git tree. It cannot write outside the project, through links, in `.git/`, or in files that are sensitive, excluded, ignored by Git or `xsidian-shell.config.json`.
 - **No command changes `xsidian-shell.config.json`.** When one that xsidian-shell runs (the agent's, a check or `format`) rewrites, removes or creates it, it is put back and said. An edit of yours made while a command runs is undone too. A program a command leaves running, such as one in the [background](#background-commands), could still change it afterwards.

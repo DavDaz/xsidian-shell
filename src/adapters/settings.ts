@@ -6,7 +6,12 @@ import { XsidianError } from '../core/errors.ts'
 import { CompactAt } from './config.ts'
 import { DATA_FOLDER, folder } from './task-store.ts'
 
-const Settings = z.strictObject({ model: z.string().min(1).optional(), compactAt: CompactAt.optional() })
+const Settings = z.strictObject({
+  model: z.string().min(1).optional(),
+  compactAt: CompactAt.optional(),
+  /** Absent means they are saved. */
+  saveConversations: z.boolean().optional(),
+})
 
 export type Settings = z.infer<typeof Settings>
 

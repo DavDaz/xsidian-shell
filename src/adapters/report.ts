@@ -45,6 +45,9 @@ export function visible(command: string): string {
   return command.replace(/[^\P{C}\n\t]|[\p{Zl}\p{Zp}]/gu, (char) => `\\u{${char.codePointAt(0)!.toString(16)}}`)
 }
 
+/** A text that was saved, with the controls that turn its direction in sight: they would show it other than it is. */
+export const upright = (text: string) => text.replace(/\p{Bidi_Control}/gu, (char) => visible(char))
+
 /** Like `clean`, for text whose lines and indentation matter. */
 export function cleanLines(text: string): string {
   return text.replace(/\t/g, '  ').split(/\r?\n/).map((line) => line.replace(/\p{Cc}/gu, '')).join('\n')
@@ -108,6 +111,65 @@ export function formatError(error: unknown): string {
   if (error instanceof XsidianError) return error.message
   const { name, message } = error instanceof Error ? error : new Error(String(error))
   return `Error (${name}): ${message}`
+}
+
+/** Said as the screen opens, and by /autosave. */
+export const formatSaving = (on: boolean) =>
+  on ? 'Conversations are saved. /continue opens one, and /autosave off stops saving.' : 'Conversations are not saved. /autosave on saves them.'
+
+/** When a conversation was saved, in the time of the person. */
+export function formatWhen(savedAt: string): string {
+  const at = new Date(savedAt)
+  const two = (value: number) => String(value).padStart(2, '0')
+  return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())} ${two(at.getHours())}:${two(at.getMinutes())}`
+}
+
+/** A saved conversation as it was left, and what changed since. */
+export interface Reopened {
+  title: string
+  savedAt: string
+  /** The last messages of the person, oldest first. */
+  said: string[]
+  answer: string | undefined
+  /** The open tasks, a line each. */
+  tasks: string
+  moved: string[]
+  elsewhere: boolean
+  model: { saved: string; now: string } | undefined
+  /** The explorers whose report nobody was handed. */
+  lost: string[]
+  /** Why /commit would refuse, if so. */
+  held: string | undefined
+}
+
+const short = (text: string, most: number) => {
+  const line = [...clean(text).trim()]
+  return line.length > most ? `${line.slice(0, most - 1).join('')}…` : line.join('')
+}
+
+export function formatReopened({ title, savedAt, said, answer, tasks, moved, elsewhere, model, lost, held }: Reopened): string {
+  const changed = moved.length > 0 ? ` Changed: ${moved.map(clean).join(', ')}.` : ''
+  const lines = [
+    `Going on with: ${clean(title)} (saved ${formatWhen(savedAt)})`,
+    said.length > 0 && ['You wrote:', ...said.map((one) => `  - ${short(one, 200)}`)].join('\n'),
+    answer && `Last answer: ${short(answer, 300)}`,
+    tasks && ['Tasks left:', ...cleanLines(tasks).split('\n').map((line) => `  ${line}`)].join('\n'),
+    (moved.length > 0 || elsewhere) &&
+      `The project moved since it was saved${elsewhere ? ': it is on another commit or branch' : ''}.${changed} The agent is told with your next message.`,
+    model && `It was held with ${clean(model.saved)}, and goes on with ${clean(model.now)}.`,
+    lost.length > 0 && `Lost, as they were not handed over: the reports of ${lost.map(clean).join(', ')}.`,
+    held && `/commit would answer: ${clean(held)}`,
+  ]
+  // All of it comes from a file.
+  return upright(lines.filter(Boolean).join('\n'))
+}
+
+/** Said as a fresh screen opens on what an earlier one left to commit. */
+export function formatWaiting(files: string[], held: boolean): string {
+  const named = files.slice(0, 3).map((file) => upright(clean(file))).join(', ')
+  const more = files.length > 3 ? ` and ${files.length - 3} more` : ''
+  const them = files.length > 1 ? 'them' : 'it'
+  return `Left to commit from before: ${named}${more}. /commit ${held ? `would refuse ${them} for now, and says why.` : `commits ${them}.`}`
 }
 
 /** A path as a person writes it. */

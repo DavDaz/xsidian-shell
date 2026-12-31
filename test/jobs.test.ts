@@ -552,3 +552,19 @@ test('one that is slow to stop, and is stopped as it starts, is told as stopped'
 
   expect(await said).toContain('The person stopped it as it started')
 }, 10_000)
+
+test('a signal ends the program through what was given, which may wait first', async () => {
+  const codes: number[] = []
+  const root = tempDirectory()
+  const jobs = createJobs(createShell(root, async () => 'once', { graceMs: 100 }), { exit: (code) => void codes.push(code) })
+  await jobs.start('sleep 30')
+
+  try {
+    process.emit('SIGINT', 'SIGINT')
+    await Bun.sleep(20)
+
+    expect(codes).toEqual([130])
+  } finally {
+    await jobs.close()
+  }
+})

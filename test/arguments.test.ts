@@ -36,6 +36,9 @@ test.each([
   ['/compact', { name: 'compact' }],
   ['/compact  the names of the tests ', { name: 'compact', focus: 'the names of the tests' }],
   ['/autocompact', { name: 'autocompact' }],
+  ['/continue', { name: 'continue' }],
+  ['/autosave', { name: 'autosave' }],
+  ['/autosave  off ', { name: 'autosave', to: 'off' }],
   ['/autocompact  150k ', { name: 'autocompact', at: '150k' }],
   ['/model', { name: 'model' }],
   ['/model  claude sonnet ', { name: 'model', query: 'claude sonnet' }],
@@ -48,7 +51,7 @@ test.each([
 })
 
 // Nothing of this may spend tokens.
-test.each(['/', '/resum', '/exit now', '/agents now', '/commands now', '/jobs now', '/resume a b', '/judge a b'])('does not take %p as a command', (text) => {
+test.each(['/', '/resum', '/exit now', '/agents now', '/commands now', '/jobs now', '/continue now', '/resume a b', '/judge a b'])('does not take %p as a command', (text) => {
   expect(parseInput(text)).toEqual({ name: 'unknown', input: text })
 })
 
