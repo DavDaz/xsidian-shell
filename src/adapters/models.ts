@@ -72,28 +72,37 @@ export const offeredByAws: Offered = async (options) => {
 }
 
 /** Whether the model of `options` can be used from where they point, or what is missing. Spends no tokens. */
-export async function readiness(options: ModelOptions, offered?: Offered): Promise<string> {
+export async function readiness(options: ModelOptions, offered: Offered = offeredByAws, ms = CHECK_MS): Promise<string> {
   const model = clean(options.model)
   if (namesProvider(options.model)) return `The conversation uses ${model}, of a package: /model on the screen chooses one of Amazon Bedrock.`
   const region = await bedrockRegion(options)
+  let timer: Timer | undefined
+  const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error('AWS took too long to answer.')), ms)))
   try {
-    const found = (await listBedrockModels(options, offered)).find(({ id }) => id === options.model)
-    if (found?.enabled) return `Ready: ${found.name} can be used in ${region}.`
+    // Not by the catalog, as one it does not know can be used too.
+    const found = (await Promise.race([offersFrom(options, offered), late])).find(({ id }) => id === options.model)
+    const name = catalogModel(options.model)?.name ?? model
+    if (found?.enabled) return `Ready: ${name} can be used in ${region}.`
     const missing = found
-      ? `${found.name} is not enabled in your account, in ${region}. AWS enables some at their first use; if it is refused, /model on the screen lists those that are enabled.`
+      ? `${name} is not enabled in your account, in ${region}. AWS enables some at their first use; if it is refused, /model on the screen lists those that are enabled.`
       : `${model} is not among the models of ${region}. Choose another with /model on the screen, or another region with --region or aws.region in the configuration.`
     return `One thing is missing: ${missing}`
   } catch (error) {
     return `It could not be seen whether ${model} can be used in ${region}. ${(error as Error).message}`
+  } finally {
+    clearTimeout(timer)
   }
 }
 
-/** What the account offers and the catalog knows, which is what can use tools, by name. */
-export async function listBedrockModels(options: ModelOptions, offered: Offered = offeredByAws): Promise<ModelEntry[]> {
-  const offers = await offered(options).catch((thrown: unknown) => {
+const offersFrom = (options: ModelOptions, offered: Offered): Promise<Offer[]> =>
+  offered(options).catch((thrown: unknown) => {
     const error = bedrockError(thrown, options.apiKey) as Error
     throw new XsidianError(`AWS did not list the models: ${clean(`${error.name}: ${error.message}`)}`)
   })
+
+/** What the account offers and the catalog knows, which is what can use tools, by name. */
+export async function listBedrockModels(options: ModelOptions, offered: Offered = offeredByAws): Promise<ModelEntry[]> {
+  const offers = await offersFrom(options, offered)
   const enabled = new Map(offers.map((offer) => [offer.id, offer.enabled]))
   return [...enabled]
     .flatMap(([id, on]) => {

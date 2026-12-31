@@ -261,6 +261,18 @@ test('after a login it says why the model could not be looked for', async () => 
   expect(said).toContain('AWS did not list the models: AccessDeniedException: not authorized')
 })
 
+test('after a login a model AWS offers can be used, though the catalog does not know it', async () => {
+  const model = 'some.other-model'
+
+  expect(await readiness({ ...HERE, model }, async () => offers(model))).toBe(`Ready: ${model} can be used in eu-west-1.`)
+})
+
+test('after a login an AWS that does not answer is not waited for', async () => {
+  const said = await readiness(HERE, () => new Promise(() => {}), 10)
+
+  expect(said).toContain('AWS took too long to answer')
+})
+
 test('after a login nothing is asked of AWS for the model of a package', async () => {
   const said = await readiness({ model: 'claude/opus' }, () => Promise.reject(new Error('asked')))
 

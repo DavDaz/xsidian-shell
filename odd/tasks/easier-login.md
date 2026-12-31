@@ -20,3 +20,5 @@ Branch `feat/easier-login`. No push nor merge without asking. No paid run withou
 - **L1 (user, 2026-12-31)** "necesito que mejoremos el login, porque primero no me aparece el de claude aunque le instale el bridge, ademas el login le pongo la api y parece que le falta algo mas, talves deberiamos agregar adicional talves con aws login o no se hay que buscar una forma mas facil"
 - **L2 (user)** Asked: the three parts; what was missing after the key, "No recuerdo"; of the bridge, "preparalo y publicalo".
 - **L3 (evidence)** npm has 0.1.0, of 2026-12-29. Its `login` came the day after (fe59afa), and `/login` left out a package without one, saying nothing.
+- **L4 (reviews of 8d9fb2f)** An independent verification and the native review found the same blocker: `/login` waited for the error stream of `aws`, which the browser it opens may keep. Corrected, with a time limit for the check of the model, "no" as the default of removing the key, and models outside the catalog. 2829 pass.
+- **L5 (pending)** `npm publish` of the bridge 0.2.0: npm has no session on this computer (E401). Its commit is 0a2694b, local.

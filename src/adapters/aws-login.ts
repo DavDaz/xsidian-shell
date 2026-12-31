@@ -11,6 +11,8 @@ export interface AwsLogin {
 }
 
 const MAX_SAID = 500
+/** How long the end of its errors may take to arrive once it ended. */
+const LAST_MS = 200
 
 /** The terminal sends Ctrl-C to both programs, and here it only ends the other one. */
 async function holdingInterrupt<T>(work: () => Promise<T>): Promise<T> {
@@ -33,12 +35,19 @@ export function createAwsLogin({ lend }: Pick<Front, 'lend'>): AwsLogin {
     const child = Bun.spawn([program() ?? 'aws', 'login', ...args], { stdin: 'inherit', stdout: 'inherit', stderr: 'pipe' })
     let said = ''
     const decoder = new TextDecoder()
+    const errors = child.stderr.getReader()
     // Kept too, as the screen covers it when it comes back.
-    for await (const part of child.stderr) {
-      process.stderr.write(part)
-      said = (said + decoder.decode(part, { stream: true })).slice(-MAX_SAID)
+    const read = async () => {
+      for (let part = await errors.read(); !part.done; part = await errors.read()) {
+        process.stderr.write(part.value)
+        said = (said + decoder.decode(part.value, { stream: true })).slice(-MAX_SAID)
+      }
     }
+    const reading = read()
     const done = (await child.exited) === 0
+    // The browser it opened may hold its errors open for as long as it is used.
+    await Promise.race([reading, Bun.sleep(LAST_MS)])
+    await errors.cancel()
     return { done, said: done ? '' : clean(said).trim() }
   }
 

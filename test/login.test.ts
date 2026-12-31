@@ -353,7 +353,7 @@ test.each([
 
   expect(await login(undefined, screen, deps)).toBe(true)
 
-  expect(asked.at(-1)).toMatchObject({ kind: 'confirm', message: 'The saved API key is used before your AWS account. Remove it?' })
+  expect(asked.at(-1)).toMatchObject({ kind: 'confirm', message: 'The saved API key is used before your AWS account. Remove it?', initialValue: false })
   expect((await loadKey(deps.home)) === undefined).toBe(removed)
   expect(deps.flags.login === undefined).toBe(removed)
   expect(said()).toEndWith(removed ? 'Ready with AWS.' : 'Ready with a key.')

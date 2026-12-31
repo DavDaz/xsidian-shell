@@ -133,13 +133,13 @@ async function awsLogin({ print, prompts }: Asked, { home, flags, config, env = 
   const profile = flags.profile ?? config.aws.profile
   const { done, said } = await aws.login([...(where === 'remote' ? ['--remote'] : []), ...(profile ? ['--profile', profile] : [])])
   if (!done) {
-    print(`\n\`aws login\` did not finish, so nothing changed${said ? `: ${said}` : '.'}\nIt needs the AWS CLI 2.32 or later: \`aws --version\` says yours.`)
+    print(`\n\`aws login\` did not finish, so nothing changed${said ? `: ${said}` : '.'}\nIf yours does not know \`login\`, update the AWS CLI to 2.32 or later.`)
     return false
   }
   print('\nSigned in to AWS.')
 
   if (flags.login && !flags.profile) {
-    const remove = await prompts.confirm({ message: 'The saved API key is used before your AWS account. Remove it?' })
+    const remove = await prompts.confirm({ message: 'The saved API key is used before your AWS account. Remove it?', initialValue: false })
     if (remove === true) {
       await removeKey(home)
       flags.login = undefined

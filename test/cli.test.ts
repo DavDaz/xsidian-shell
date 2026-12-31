@@ -1050,6 +1050,24 @@ test('login on the command line signs in to AWS too', async () => {
   expect(server.received[0]?.authorization).toContain('Credential=FRESH/')
 }, 30_000)
 
+test('login ends when aws does, though the browser it opened keeps its error stream', async () => {
+  const home = tempDirectory()
+  const project = tempRepo({ 'xsidian-shell.config.json': DEV })
+  const server = await bedrockServer()
+  const env = { ...server.env, ...fakeAws(home) }
+  write(env.PATH.split(':')[0]!, 'aws', '#!/bin/bash\n( trap "" INT HUP; exec sleep 12 </dev/null >/dev/null ) &\nexit 0\n')
+  const { child, press, sees } = terminal(home, project, ['login'], env)
+  await sees('Log in to what?')
+  await press('\r')
+  await sees('Where is your browser?')
+  const started = performance.now()
+  await press('\r')
+  await sees('Signed in to AWS.')
+  await child.exited
+
+  expect(performance.now() - started).toBeLessThan(8_000)
+}, 30_000)
+
 test('login on the command line asks in a hidden field, and logout removes the key', async () => {
   const home = tempDirectory()
   const project = tempRepo({ 'a.ts': 'a\n' })
