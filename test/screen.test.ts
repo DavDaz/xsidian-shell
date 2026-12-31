@@ -2,7 +2,7 @@ import { afterEach, expect, spyOn, test } from 'bun:test'
 import { resetCapabilitiesCache, setCapabilities, visibleWidth, type Component } from '@earendil-works/pi-tui'
 import { createApprove, createAsk, createReview } from '../src/adapters/terminal.ts'
 import { createScreen, WOKEN, type Screen } from '../src/adapters/tui/screen.ts'
-import { agentWindow, speaking } from '../src/adapters/tui/steps.ts'
+import { agentWindow, speaking, type Seen } from '../src/adapters/tui/steps.ts'
 import type { RunWatch } from '../src/core/agent-runner.ts'
 import { FakeTerminal } from './fake-terminal.ts'
 
@@ -750,8 +750,8 @@ const SPENT = { input: 40_000, output: 1_000, total: 41_000, cached: 0, cacheWri
 const MODEL = 'global.amazon.ergo-1.0'
 
 /** A call of a run that has already ended well. */
-function read(watch: RunWatch, path: string, output = `content of ${path}`) {
-  watch.call({ id: path, name: 'read_file', input: { path } })
+function read(watch: RunWatch, path: string, output = `content of ${path}`, name = 'read_file') {
+  watch.call({ id: path, name, input: { path } })
   watch.result({ id: path, ok: true, output })
 }
 
@@ -769,8 +769,8 @@ test('the chat shows what the agent says with its format, and whether each tool 
 
   const seen = terminal.onScreen()
   expect(seen).toContain('Looking at budgets.')
-  expect(seen).toContain('╭─ ✓ ≡ read src/a.ts ─')
-  expect(seen).toContain('╭─ ✗ $ bun test ─')
+  expect(seen).toContain('▎ ✓ ≡ read src/a.ts')
+  expect(seen).toContain(' ✗ $ bun test')
   expect(seen).not.toContain('CONTENT')
   expect(seen).toContain('BOOM')
   expect(seen).not.toContain('Delegating')
@@ -796,68 +796,69 @@ function bash(watch: RunWatch, command = 'npm test') {
   return (ok: boolean, output = '') => watch.result({ id: command, ok, output })
 }
 
-test('a tool at work is a yellow card that says it runs', async () => {
-  const { terminal, screen } = open()
+/** A call of the chat agent to write a file. */
+function write(watch: RunWatch) {
+  watch.call({ id: 'w', name: 'write', input: { path: 'a.ts' } })
+  return (ok: boolean, output = '') => watch.result({ id: 'w', ok, output })
+}
 
-  bash(screen.watch('chat', MODEL))
+/** What a part of the history looks like, without colors nor the spaces at the end. */
+const rows = (part: Component, width = 60) => colorless([...part.render(width)]).map((line) => line.trimEnd())
+
+/** The chat, drawn without a screen: the last part it added. */
+function chatting(more: Partial<Seen> = {}) {
+  let expanded = false
+  const parts: Component[] = []
+  const watch = speaking((part) => parts.push(part), { open: () => expanded, changed: () => {}, ...more })
+  return { watch, last: () => parts.at(-1)!, expand: () => void (expanded = true) }
+}
+
+test('a tool that writes is a card, yellow while it runs, green once it ends well and red when it fails', async () => {
+  const { terminal, screen } = open()
+  const watch = screen.watch('chat', MODEL)
+  const end = write(watch)
   await terminal.press()
 
-  const shown = cardOf(terminal.onScreen(), '· $ npm test')
-  expect(shown).toHaveLength(3)
-  expect(shown[0]).toMatch(/^╭─ · \$ npm test ─+╮$/)
-  expect(shown[1]).toMatch(/^│ running… +│$/)
-  expect(shown[2]).toMatch(/^╰─+╯$/)
+  const running = cardOf(terminal.onScreen(), '· + write a.ts')
+  expect(running).toHaveLength(3)
+  expect(running[1]).toMatch(/^│ running… +│$/)
   expect(terminal.written).toContain(`${YELLOW}╭`)
-})
-
-test('a tool that ended well is a green card with only its call', async () => {
-  const { terminal, screen } = open()
-  const end = bash(screen.watch('chat', MODEL))
-  await terminal.press()
 
   end(true, 'all good')
   await terminal.press()
-
-  const shown = cardOf(terminal.onScreen(), '✓ $ npm test')
+  const shown = cardOf(terminal.onScreen(), '✓ + write a.ts')
   expect(shown).toHaveLength(2)
-  expect(shown[0]).toMatch(/^╭─ ✓ \$ npm test ─+ ctrl\+o to expand ─╮$/)
+  expect(shown[0]).toMatch(/^╭─ ✓ \+ write a\.ts ─+ ctrl\+o to expand ─╮$/)
   expect(terminal.onScreen()).not.toContain('all good')
-  expect(terminal.onScreen()).not.toContain('running…')
   expect(terminal.written).toContain(`${GREEN}╭`)
+
+  write(watch)(false, 'first\nsecond\nthird\n\nfourth\nfifth\n\n')
+  await terminal.press()
+  const failed = cardOf(terminal.onScreen(), '✗ + write a.ts')
+  expect(failed.slice(1, -1).map((line) => line.slice(2, -2).trimEnd())).toEqual(['third', 'fourth', 'fifth'])
+  expect(terminal.written).toContain(`${RED}╭`)
 })
 
 test('a tool that gave nothing has nothing to expand', async () => {
   const { terminal, screen } = open()
 
-  bash(screen.watch('chat', MODEL))(true)
+  write(screen.watch('chat', MODEL))(true)
   await terminal.press(CTRL_O)
 
-  expect(cardOf(terminal.onScreen(), '✓ $ npm test')).toHaveLength(2)
+  expect(cardOf(terminal.onScreen(), '✓ + write a.ts')).toHaveLength(2)
   expect(terminal.onScreen()).not.toContain('ctrl+o to')
-})
-
-test('a tool that failed is a red card with the last 3 lines of what it gave', async () => {
-  const { terminal, screen } = open()
-
-  bash(screen.watch('chat', MODEL))(false, 'first\nsecond\nthird\n\nfourth\nfifth\n\n')
-  await terminal.press()
-
-  const shown = cardOf(terminal.onScreen(), '✗ $ npm test')
-  expect(shown[0]).toContain('ctrl+o to expand')
-  expect(shown.slice(1, -1).map((line) => line.slice(2, -2).trimEnd())).toEqual(['third', 'fourth', 'fifth'])
-  expect(terminal.written).toContain(`${RED}╭`)
 })
 
 test('a tool left without a result is a dim card with nothing to expand', async () => {
   const { terminal, screen } = open()
   const watch = screen.watch('chat', MODEL)
-  bash(watch)
+  write(watch)
   await terminal.press()
 
   watch.end({ tokens: SPENT, turns: 1, stopped: true, error: 'Stopped.' })
   await terminal.press()
 
-  const shown = cardOf(terminal.onScreen(), '– $ npm test')
+  const shown = cardOf(terminal.onScreen(), '– + write a.ts')
   expect(shown).toHaveLength(2)
   expect(shown[0]).not.toContain('ctrl+o')
   expect(terminal.written).toContain(`${DIM}╭`)
@@ -865,14 +866,178 @@ test('a tool left without a result is a dim card with nothing to expand', async 
 
 test('Ctrl+O shows everything a tool gave inside its card', async () => {
   const { terminal, screen } = open()
-  bash(screen.watch('chat', MODEL))(true, 'alpha\n  beta')
+  write(screen.watch('chat', MODEL))(true, 'alpha\n  beta')
 
   await terminal.press(CTRL_O)
 
-  const shown = cardOf(terminal.onScreen(), '✓ $ npm test')
+  const shown = cardOf(terminal.onScreen(), '✓ + write a.ts')
   expect(shown[0]).toContain('ctrl+o to collapse')
   expect(shown.slice(1, -1).map((line) => line.slice(2, -2).trimEnd())).toEqual(['alpha', '  beta'])
   for (const line of shown.slice(1, -1)) expect(line).toMatch(/^│ .* │$/)
+})
+
+test('a tool that only looks is one line with a bar of the color of its state', () => {
+  const { watch, last, expand } = chatting()
+  const look = (id: string) => watch.call({ id, name: 'grep', input: { pattern: 'x' } })
+
+  look('1')
+  expect(rows(last())).toEqual(['▎ · ⌕ grep x'])
+  expect(last().render(60)[0]).toStartWith(`${YELLOW}▎`)
+
+  watch.result({ id: '1', ok: true, output: 'one\ntwo' })
+  expect(rows(last())).toEqual([`▎ ✓ ⌕ grep x${' '.repeat(32)}ctrl+o to expand`])
+  expect(last().render(60)[0]).toStartWith(`${GREEN}▎`)
+
+  look('2')
+  watch.result({ id: '2', ok: false, output: 'a\nb\nc\nd' })
+  expect(rows(last()).slice(1)).toEqual(['▎ b', '▎ c', '▎ d'])
+  for (const line of last().render(60)) expect(line).toStartWith(`${RED}▎`)
+
+  expand()
+  expect(rows(last()).slice(1)).toEqual(['▎ a', '▎ b', '▎ c', '▎ d'])
+})
+
+test('a long look stays on one line, and Ctrl+O shows it whole', () => {
+  const { watch, last, expand } = chatting()
+  const pattern = 'x'.repeat(100)
+  watch.call({ id: '1', name: 'grep', input: { pattern } })
+  watch.result({ id: '1', ok: true, output: 'found' })
+
+  expect(rows(last())).toHaveLength(1)
+  expect(rows(last())[0]).toContain('…')
+
+  expand()
+  expect(rows(last()).join('').replace(/[^x]/g, '')).toBe(pattern)
+})
+
+test('a long look that gave nothing is shown whole with Ctrl+O too', () => {
+  const { watch, last, expand } = chatting()
+  const pattern = 'x'.repeat(100)
+  watch.call({ id: '1', name: 'grep', input: { pattern } })
+  watch.result({ id: '1', ok: true, output: '' })
+
+  expect(rows(last())).toHaveLength(1)
+  expand()
+  expect(rows(last()).join('').replace(/[^x]/g, '')).toBe(pattern)
+})
+
+test('a command is a block with the last 5 lines it gave and what it took', () => {
+  let now = 1000
+  const { watch, last, expand } = chatting({ now: () => now })
+  const end = bash(watch)
+  expect(rows(last())).toEqual(['', ' · $ npm test', '', ' running…', ''])
+
+  now = 2640
+  end(true, '1\n2\n3\n\n4\n5\n6\n7')
+  const [, title, ...rest] = rows(last())
+  expect(title).toMatch(/^ ✓ \$ npm test +ctrl\+o to expand$/)
+  expect(rest).toEqual(['', ' … 2 earlier lines', ' 3', ' 4', ' 5', ' 6', ' 7', '', ' Took 1.6s', ''])
+
+  expand()
+  expect(rows(last()).slice(3)).toEqual([' 1', ' 2', ' 3', '', ' 4', ' 5', ' 6', ' 7', '', ' Took 1.6s', ''])
+})
+
+test.each([
+  ['refused', { refused: true }, {}],
+  ['left in the background', {}, { background: true }],
+])('a command %s does not say what it took', (_, call, input) => {
+  const { watch, last } = chatting()
+
+  watch.call({ id: '1', name: 'bash', input: { command: 'x', ...input }, ...call })
+  watch.result({ id: '1', ok: !('refused' in call), output: 'said' })
+
+  expect(rows(last()).join('\n')).toContain('said')
+  expect(rows(last()).join('\n')).not.toContain('Took')
+})
+
+test('what a command took leaves out the time a question was open', async () => {
+  const { terminal, screen } = open()
+  const end = bash(screen.watch('chat', MODEL))
+  const answer = screen.prompts.confirm({ message: 'Run it?' })
+  await Bun.sleep(400)
+  await terminal.press(ENTER)
+  await answer
+
+  end(true, 'out')
+  await terminal.press()
+
+  const took = Number(/Took (\d+\.\d)s/.exec(terminal.onScreen())?.[1])
+  expect(took).toBeLessThan(0.3)
+})
+
+test('a block is painted behind every column, also after what resets the color', () => {
+  const { watch, last } = chatting({ fill: () => '\x1b[48;5;22m' })
+
+  bash(watch)(true, 'y'.repeat(200))
+
+  for (const line of last().render(60)) {
+    expect(visibleWidth(line)).toBe(60)
+    expect(line).toStartWith('\x1b[48;5;22m')
+    expect(line).toEndWith('\x1b[49m')
+    expect(line).not.toMatch(/\x1b\[0?m(?!\x1b\[48;5;22m)/)
+  }
+})
+
+/** The answer of a terminal to what its background is. */
+const background = (rgb: string) => [`\x1b]11;rgb:${rgb}\x07`, '\x1b[?62c']
+
+test.each([
+  ['dark', background('1010/1010/1818'), true],
+  ['light', background('ffff/ffff/f0f0'), false],
+  ['that does not say what color it is', [], false],
+])('on a terminal %s a command is painted or not', async (_, answer, painted) => {
+  const { terminal, screen } = open()
+  await terminal.press(...answer)
+
+  bash(screen.watch('chat', MODEL))(true, 'out')
+  await terminal.press()
+
+  expect(terminal.onScreen()).toContain('✓ $ npm test')
+  expect(terminal.written.includes('\x1b[48;')).toBe(painted)
+})
+
+test('Thinking... shows while the model is waited for, and leaves nothing in the history', async () => {
+  const { terminal, screen } = open()
+  const held = Promise.withResolvers<void>()
+  const message = screen.read()
+  await terminal.type('go')
+  await terminal.press(ENTER)
+  await message
+  const running = screen.interruptible(() => held.promise)
+  const watch = screen.watch('chat', MODEL)
+
+  watch.waiting!()
+  await terminal.press()
+  expect(terminal.onScreen()).toContain('Thinking...')
+  expect(terminal.written.split('\n').find((line) => line.includes('Thinking...'))).toContain('\x1b[3m')
+
+  const end = bash(watch)
+  await terminal.press()
+  expect(terminal.onScreen()).not.toContain('Thinking...')
+
+  end(true)
+  watch.waiting!()
+  await terminal.press()
+  expect(terminal.onScreen()).toContain('Thinking...')
+
+  watch.end({ tokens: SPENT, turns: 2 })
+  await terminal.press()
+  expect(terminal.onScreen()).not.toContain('Thinking...')
+  held.resolve()
+  await running
+})
+
+test('a hidden thought says so in the chat, and in the window of an agent once opened', () => {
+  const { watch, last } = chatting()
+  watch.hidden!()
+  expect(rows(last())).toEqual(['[Reasoning redacted]'])
+  expect(last().render(60)[0]).toContain('\x1b[3m')
+
+  const window = delegated()
+  window.watch.hidden!()
+  expect(colorless(window.drawn()).join('\n')).not.toContain('redacted')
+  window.expand()
+  expect(colorless(window.drawn()).join('\n')).toContain('[Reasoning redacted]')
 })
 
 test.each([
@@ -885,13 +1050,13 @@ test.each([
   ['write', { path: 'a.ts' }, '+ write a.ts'],
   ['todo', { action: 'update' }, 'todo update'],
   ['constructor', {}, 'constructor'],
-])('a card of %s has its glyph', async (name, input, title) => {
+])('a call of %s has its glyph', async (name, input, title) => {
   const { terminal, screen } = open()
 
   screen.watch('chat', MODEL).call({ id: '1', name, input })
   await terminal.press()
 
-  expect(terminal.onScreen()).toContain(`╭─ · ${title} ─`)
+  expect(terminal.onScreen()).toContain(` · ${title}`)
 })
 
 test('the card of a refused call says so', async () => {
@@ -903,22 +1068,17 @@ test('the card of a refused call says so', async () => {
   expect(terminal.onScreen()).toContain('$ rm x (refused)')
 })
 
-test('a long command is shown whole, on rows inside its card', async () => {
+test('a long command is shown whole, on rows inside its block', async () => {
   const { terminal, screen } = open()
   terminal.columns = 40
   const command = `find . -name ${'deep/'.repeat(20)}x -exec rm -rf {} + && echo done`
   const end = bash(screen.watch('chat', MODEL), command)
   await terminal.press()
-  const said = () =>
-    cardOf(terminal.onScreen(), '$ find')
-      .slice(0, -1)
-      .map((line) => line.replace(/^╭─ |^│ /, '').replace(/( ─*)?( ctrl\+o to expand ─)?╮$| *│$/, ''))
-      .join('')
-      .replace(/running…| /g, '')
+  const said = () => terminal.onScreen().split('Took')[0]!.replace(/ctrl\+o to expand|running…|\s/g, '')
 
   expect(said()).toBe(`·$${command}`.replace(/ /g, ''))
 
-  end(true, 'gone')
+  end(true)
   await terminal.press()
   expect(said()).toBe(`✓$${command}`.replace(/ /g, ''))
   expect(terminal.onScreen()).not.toContain('…')
@@ -934,6 +1094,11 @@ function everyPart(open: boolean, ended: boolean): Component[] {
     run.text(`said ${'w'.repeat(200)} 🎉`)
     bash(run, `echo ${'漢'.repeat(90)} ${'x'.repeat(200)}`)(false, `${'🎉'.repeat(60)}\n${'y'.repeat(300)}`)
     bash(run, 'sleep 1')
+    write(run)(false, 'y'.repeat(300))
+    read(run, `${'漢'.repeat(90)}.ts`)
+    run.call({ id: 'g', name: 'grep', input: { pattern: 'x'.repeat(200) } })
+    run.result({ id: 'g', ok: false, output: '漢'.repeat(90) })
+    run.hidden!()
     if (ended) run.end({ tokens: SPENT, turns: 1, error: 'z'.repeat(200) })
   }
   return [...parts, part]
@@ -1098,7 +1263,7 @@ test('Ctrl+O shows every step with all it gave, also of what ended, and closes i
   for (const path of ['two.ts', 'three.ts', 'four.ts']) read(watch, path)
   watch.end({ tokens: SPENT, turns: 3 })
   const chat = screen.watch('chat', MODEL)
-  read(chat, 'chat.ts', 'what the chat read')
+  read(chat, 'chat.ts', 'what the chat read', 'read')
   await terminal.press()
   expect(terminal.onScreen()).not.toContain('line 1')
 
@@ -1115,7 +1280,7 @@ test('Ctrl+O shows every step with all it gave, also of what ended, and closes i
 test('Ctrl+O keeps what is being written, and works over a question', async () => {
   const { terminal, screen } = open()
   const watch = screen.watch('chat', MODEL)
-  read(watch, 'a.ts', 'INSIDE')
+  read(watch, 'a.ts', 'INSIDE', 'read')
   const message = screen.read()
 
   await terminal.type('half ')

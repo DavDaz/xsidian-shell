@@ -1273,6 +1273,17 @@ David asked to see what the agent thinks. Decided by David: always whole, as in 
 - They are text of a model, so they are cleaned like the rest.
 - **Tried on Bedrock** (approved by David): one run each with a tool. Kimi K3.1 and gpt-oss-120b, with `low`, gave their thoughts; Ergo gave none. Then the real screen on a pseudo-terminal with Kimi K3.1 and no effort, about 0.05 USD: the thoughts of the conversation were in the history, and those of the explorer it delegated to in its card with Ctrl+O. **Not tried:** Claude, which the account does not have.
 
+### A shape for each kind of tool (2026-12-31, branch `feat/tool-styles`)
+
+David asked for the looks of gentle-shell, and to know when the model reasons without showing it. Read in its code: there the shape depends mostly on a setting (a bar with a background by default, the rounded card as an option), not on the tool. Decided by David: ours says what kind of tool it is.
+
+- **A bar for what only looks, a card for what edits or delegates, a block for commands and the rest.** The windows of the other agents and the summary stay as cards.
+- **A block shows the last 5 lines and what it took**, as the bash of Pi. The time of an open question is left out, as it is of the person, also for a tool that ran meanwhile. A call refused, blocked or left in the background says no time.
+- **The background is painted only over a dark one**, which the terminal is asked for (OSC 11) as the screen opens. The rest of the colors are those of its palette, which read on any; a fixed background does not. No answer, no background.
+- **`[Reasoning redacted]` only when a hidden block came**, once a turn. A model that sends none, as Ergo, may not have reasoned, so nothing is said of it.
+- **`Thinking...` is under the history, not in it**, while the model of the conversation is waited for. The other agents have their window and the spinner.
+- **Not tried:** a real model that hides its thoughts, nor how the backgrounds look on a real terminal.
+
 ### Judgment day (2026-12-31, branch `feat/judgment-day`)
 
 Phase 3 of "Models and profiles", after the skill of gentle-shell with the same name. David approved the plan with its three recommendations: only on the screen, the correction asked about once, and judges that only read.

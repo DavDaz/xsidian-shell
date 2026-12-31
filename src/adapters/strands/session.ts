@@ -19,7 +19,7 @@ import { addTokens, toolTurns, writingRule, type AgentRequest, type AgentRespons
 import { AgentError } from '../../core/errors.ts'
 import { clean, visible } from '../report.ts'
 import { countTokens } from './tokens.ts'
-import { worked } from './tools.ts'
+import { NotRun, worked } from './tools.ts'
 import { createWindow, summariesOf } from './window.ts'
 
 export type SessionRequest<T extends z.ZodType> = Pick<AgentRequest<T>, 'instructions' | 'prompt' | 'schema' | 'maxTurns' | 'writeBy' | 'unread' | 'signal'> & {
@@ -62,6 +62,8 @@ interface Run {
   watch?: RunWatch
   /** What the model said in this turn, told only if it goes on to use a tool. */
   said: string[]
+  /** A hidden thought of this turn was told. */
+  hid: boolean
 }
 
 /** The metrics of an agent add up every run, so one run is what they grew by. */
@@ -189,10 +191,19 @@ export function openSession(model: Model, tools: InvokableTool<never, unknown>[]
     run.turn++
     // An answer given as words is dropped by Strands and asked for again, so it is shown as the answer only.
     run.said = []
+    run.hid = false
+    run.watch?.waiting?.()
   })
   agent.addHook(ContentBlockEvent, ({ contentBlock }) => {
     if (contentBlock.type === 'textBlock' && contentBlock.text.trim()) run.said.push(contentBlock.text)
-    if (contentBlock.type === 'reasoningBlock' && contentBlock.text?.trim()) run.watch?.thought?.(contentBlock.text)
+    if (contentBlock.type !== 'reasoningBlock') return
+    const { text, redactedContent, signature, providerData } = contentBlock
+    if (text?.trim()) run.watch?.thought?.(text)
+    // A turn may hide several, which say no more than one.
+    else if (!run.hid && (redactedContent || signature || providerData)) {
+      run.hid = true
+      run.watch?.hidden?.()
+    }
   })
   // Before the last turns, whose refusal says more.
   requireWriting(agent, names, () => run)
@@ -202,10 +213,10 @@ export function openSession(model: Model, tools: InvokableTool<never, unknown>[]
     for (const text of run.said.splice(0)) run.watch?.text(text)
     run.watch?.call({ id: toolUseId, name, input, ...(cancel ? { refused: true } : {}) })
   })
-  agent.addHook(AfterToolCallEvent, ({ toolUse: { name, toolUseId }, result }) => {
+  agent.addHook(AfterToolCallEvent, ({ toolUse: { name, toolUseId }, result, error }) => {
     if (!names.has(name)) return
     const output = result.content.map((part) => (part.type === 'textBlock' ? part.text : part.type === 'jsonBlock' ? JSON.stringify(part.json) : '')).join('\n')
-    run.watch?.result({ id: toolUseId, ok: result.status === 'success' && worked(name, output), output })
+    run.watch?.result({ id: toolUseId, ok: result.status === 'success' && worked(name, output), output, ...(error instanceof NotRun ? { notRun: true } : {}) })
   })
 
   const totals = () => countTokens(agent.metrics.accumulatedUsage)
@@ -246,6 +257,7 @@ export function openSession(model: Model, tools: InvokableTool<never, unknown>[]
         writing: writingRule(request),
         watch: request.watch,
         said: [],
+        hid: false,
       }
       agent.systemPrompt = request.instructions
       const before = { tokens: totals(), cycles: agent.metrics.cycleCount, calls: toolCalls(), summaries: summarized.length }

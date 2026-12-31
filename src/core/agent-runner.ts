@@ -63,6 +63,8 @@ export interface ToolResult {
   id: string
   ok: boolean
   output: string
+  /** It was refused or blocked, so it never ran. */
+  notRun?: boolean
 }
 
 /** How a run ended. */
@@ -90,6 +92,10 @@ export interface RunWatch {
   text(text: string): void
   /** What the model reasoned, told as soon as it is whole. Not every model gives it. */
   thought?(text: string): void
+  /** It reasoned something its provider does not let be read. */
+  hidden?(): void
+  /** The model was asked, and what it does next is not known yet. */
+  waiting?(): void
   call(call: ToolCall): void
   result(result: ToolResult): void
   summarized?(summary: Summarized): void

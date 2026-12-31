@@ -6,7 +6,7 @@ import { dim } from './paint.ts'
 const NARROWEST = 12
 
 /** The room a title keeps before the hint is left out. */
-const TITLE_ROOM = 10
+export const TITLE_ROOM = 10
 
 export interface Card {
   title: string
@@ -24,10 +24,15 @@ export const inside = (width: number) => Math.max(1, width < NARROWEST ? width :
 
 const fit = (line: string, width: number) => truncateToWidth(line, width, '…')
 
+/** What is drawn where there is no room for a shape. */
+export function plainCard({ title, rows, foot }: Pick<Card, 'title' | 'rows' | 'foot'>, width: number): string[] {
+  if (width < 1) return []
+  return [...wrapTextWithAnsi(title, width), ...rows, ...(foot ? wrapTextWithAnsi(foot, width) : [])].map((line) => fit(line, width))
+}
+
 /** A title or foot that does not fit in its rule goes on over rows: nothing of it is cut. */
 export function card({ title, hint, rows, foot, color }: Card, width: number): string[] {
-  if (width < 1) return []
-  if (width < NARROWEST) return [...wrapTextWithAnsi(title, width), ...rows, ...(foot ? wrapTextWithAnsi(foot, width) : [])].map((line) => fit(line, width))
+  if (width < NARROWEST) return plainCard({ title, rows, foot }, width)
 
   const side = color('│')
   const row = (line: string) => {
