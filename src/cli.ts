@@ -10,8 +10,9 @@ import { GitProject } from './adapters/git-project.ts'
 import { GitWorkspace } from './adapters/git-workspace.ts'
 import { loadExtensions, modelOptions, modelsOf, sentEffort, type Loaded } from './adapters/extensions.ts'
 import { createJobs } from './adapters/jobs.ts'
+import { createAwsLogin } from './adapters/aws-login.ts'
 import { credentialInUse, login, logout, type LoginDependencies } from './adapters/login.ts'
-import { checkKey, chooseModel, listModels } from './adapters/models.ts'
+import { checkKey, chooseModel, listModels, readiness } from './adapters/models.ts'
 import { createOpenFiles } from './adapters/open-files.ts'
 import { installDependencies, installPackage, listPackages, removePackage, type Code } from './adapters/packages.ts'
 import { createMeter, createSpending, estimateCost } from './adapters/pricing.ts'
@@ -81,12 +82,14 @@ doctor checks Git, the configuration, the visible files and which credential wou
 used. It does not call a model.
 A message or an argument that holds what looks like a key of Amazon Bedrock is not
 sent, shown or kept.
-login asks for an API key of Amazon Bedrock in a field that hides it, checks it by
+login signs in to your AWS account with the browser, by running aws login of the AWS
+CLI, or asks for an API key of Amazon Bedrock in a field that hides it, checks it by
 listing the models, which spends no tokens, and saves it in
 ~/.xsidian-shell/credentials.json, which only your user can read. No argument takes a
 key. While it is saved it is used instead of AWS_BEARER_TOKEN_BEDROCK and the profile of
-a project, though not over --profile. logout removes it. /login and /logout do the same
-on the screen.
+a project, though not over --profile. logout removes it. After either, it says whether
+the model can be used or what is missing. /login and /logout do the same on the screen,
+where /login also says whether you are logged in to Claude, or what it needs.
 A request calls Bedrock: xsidian-shell sizes it, asks what only you can decide,
 explores the code when needed and answers questions. Changes need a clean Git tree:
 files are edited without asking. Commands run without asking too, but one that
@@ -403,13 +406,15 @@ async function savedKey(print: Front['print']): Promise<SavedKey | undefined> {
   }
 }
 
-const loginWith = (flags: ModelFlags, config: Config): LoginDependencies => ({
+const loginWith = (flags: ModelFlags, config: Config, front: Pick<Front, 'lend'>): LoginDependencies => ({
   home: homedir(),
   flags,
   config,
   // The local date, as year-month-day.
   today: new Intl.DateTimeFormat('en-CA').format(new Date()),
   check: checkKey,
+  ready: readiness,
+  aws: createAwsLogin(front),
 })
 
 /** `login` and `logout`. They need no project: its configuration only says the region and the profile. */
@@ -425,7 +430,7 @@ async function account(command: Extract<Command, { name: 'login' | 'logout' }>, 
     () => undefined,
   )
   const config = root === undefined ? defaultConfig() : await loadConfig(root).then(({ config }) => config, (error) => (front.print(formatError(error)), defaultConfig()))
-  const deps = loginWith({ ...options, login: await savedKey(front.print) }, config)
+  const deps = loginWith({ ...options, login: await savedKey(front.print) }, config, front)
   if (command.name === 'login') return login(command.to, front, deps)
   await logout(front, deps)
   return true
@@ -806,10 +811,10 @@ async function screen(flags: ModelFlags, warnings: string[], goOn: boolean) {
       jobs: () => front.jobs(),
       model: (query) => changeModel(query, open, config, flags, front),
       login: async (to) => {
-        if (await login(to, front, { ...loginWith(flags, config), packages: packages.loaded.providers })) await changeCredential(open, config, flags)
+        if (await login(to, front, { ...loginWith(flags, config, front), packages: packages.loaded.providers, problems: packages.loaded.problems })) await changeCredential(open, config, flags)
       },
       logout: async () => {
-        if (await logout(front, loginWith(flags, config))) await changeCredential(open, config, flags)
+        if (await logout(front, loginWith(flags, config, front))) await changeCredential(open, config, flags)
       },
       resume: (feature) =>
         sessions.during(async () => {

@@ -1211,6 +1211,16 @@ David asked for Anthropic in `/login` only with `xsidian-claude-bridge` installe
 - The bridge asks `claude auth status --json` and gives only the kind of account: the answer also has the address and the organization of the person. To log in it says to run `claude auth login` in another terminal, as that opens a browser and asks things of its own.
 - What a package says is cleaned, waited for 15 s at most, and one that fails is told with its reason.
 
+### An easier login (2026-12-31)
+
+David installed `xsidian-claude-bridge` and `/login` did not list it, and after pasting an API key something still seemed to be missing. Approved: sign in with `aws login`, say after a login what is missing, and always list Claude.
+
+- **Why Claude was not listed:** npm had 0.1.0 of the bridge, published the day before it got its `login`, and `/login` left out a provider without one, saying nothing. Now Claude is always there, and says which case it is: the command line, which loads no package, no package, one that did not load, or an old one. It is the only package the program names.
+- **`aws login` is run, not copied** (`adapters/aws-login.ts`): it already has the browser, the way over SSH (`--remote`), the renewal and the file, and the AWS SDK reads its sessions. What it asks varies, so it gets the real terminal: `Front.lend` stops the screen and draws it whole again after. Its errors are kept too, as that covers them.
+- **Three things that would have broken it.** Ctrl-C reaches both programs, so ours does not listen to it meanwhile. The SDK remembers `~/.aws/config` as it first read it, so it is read again with `ignoreCache`, which is why `@smithy/core` is a dependency of its own: it has to be the same copy the clients use. A saved key goes before the session, so its removal is offered.
+- **What is missing after a login** (`readiness` in `models.ts`) comes from the list of `/model`: enabled, not enabled or not in the region. It is a statement and stops nothing, as AWS enables some models at their first use.
+- **Known limits.** Tried with an `aws` of the tests on a pseudo-terminal, not with a real sign-in. An explorer in the background that starts a command while the terminal is lent listens to Ctrl-C again.
+
 ### Writing while it works (2026-12-30)
 
 David asked to write while it works. The editor stays on the screen, Enter queues the message, and it is sent when the turn ends.
@@ -1460,6 +1470,7 @@ src/
     profiles.ts       the only module that reads or writes the file of the profiles
     profile-session.ts what the view of the profiles does to that file and to the session
     credentials.ts    the only module that reads or writes the key of /login
+    aws-login.ts      runs `aws login` in the terminal of the person
     bedrock-auth.ts   gives the key to the Bedrock clients, words their errors and knows the shape of a key
     key-reach.ts      which commands take the saved key without naming it
     login.ts          /login and /logout, and which credential is used

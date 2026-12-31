@@ -60,7 +60,7 @@ export function bedrockError(error: unknown, apiKey?: string): unknown {
   if (apiKey && refusesKey(error)) {
     error.message = `Amazon Bedrock refused the saved API key (${error.message}) /login saves a new one (xsidian-shell login outside the screen), and /logout goes back to your AWS credentials.`
   } else if (error.name === 'CredentialsProviderError' && error.message === EXPIRED_LOGIN) {
-    error.message = `${error.message} \`aws login\` renews it, or /login gives Amazon Bedrock an API key instead.`
+    error.message = `${error.message} \`aws login\` renews it, and so does /login, which can also take an API key instead.`
   }
   return error
 }

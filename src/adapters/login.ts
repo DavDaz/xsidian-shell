@@ -1,5 +1,6 @@
 // /login and /logout, on the screen and on the command line: what can be logged in to, the key it takes, and which
 // credential is used.
+import type { AwsLogin } from './aws-login.ts'
 import { resolveModel, type Config, type ModelFlags } from './config.ts'
 import { KEY_TEXT, removeKey, saveKey } from './credentials.ts'
 import type { Provider, ProviderLogin } from './extensions.ts'
@@ -8,7 +9,12 @@ import { clean } from './report.ts'
 import type { ModelOptions } from './strands/agent.ts'
 import type { Front } from './terminal.ts'
 
-const LOGINS = [{ id: 'bedrock', name: 'Amazon Bedrock (API key)' }] as const
+/** Listed also without its package, as who looks for it here has to learn what it needs. */
+const CLAUDE = { id: 'claude', name: 'Anthropic (Claude Code)', package: 'xsidian-claude-bridge' }
+
+const NO_AWS_CLI = `The AWS CLI was not found, and it is what signs in with the browser. Install it, version 2.32 or later, and write /login again:
+https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html
+Or choose the API key, which needs nothing installed.`
 
 const WHERE = 'Keys are made in the Amazon Bedrock console, under API keys. A short-term key expires: after that, log in again.'
 
@@ -44,8 +50,13 @@ export interface LoginDependencies {
   env?: NodeJS.ProcessEnv
   /** Asks AWS about a key, spending no tokens. */
   check(options: ModelOptions & { apiKey: string }): Promise<KeyCheck>
-  /** Those of the installed packages, whose models have a login of their own. */
+  /** Whether the model can be used, or what is missing. It spends no tokens either. */
+  ready(options: ModelOptions): Promise<string>
+  aws: AwsLogin
+  /** Those of the installed packages, whose models may have a login of their own. Without it, none was loaded. */
   packages?: Pick<Provider, 'id' | 'login'>[]
+  /** The packages that did not load, each with its reason. */
+  problems?: string[]
 }
 
 type Asked = Pick<Front, 'print' | 'prompts'>
@@ -79,7 +90,69 @@ async function packageLogin(id: string, login: ProviderLogin, { print, prompts }
   }
 }
 
-/** Whether a key was saved. `to`: what to log in to, when it was said. */
+/** What Claude needs, when its package gives no login. */
+function claudeHelp({ packages, problems = [] }: LoginDependencies): string {
+  const add = `xsidian-shell add npm:${CLAUDE.package}`
+  const steps = `Run this outside the screen, accept its code, and open the screen again:\n${add}`
+  if (!packages) return `Claude is used through the package ${CLAUDE.package}, which only the screen loads. Install it, then write /login on the screen:\n${add}`
+  const failed = problems.find((one) => one.startsWith(`${CLAUDE.package}: `))
+  if (failed) return `The package ${CLAUDE.package} did not load: ${failed.slice(CLAUDE.package.length + 2)}\nTo install it again: ${steps}`
+  if (packages.some(({ id }) => id === CLAUDE.id)) {
+    return `The installed ${CLAUDE.package} is an older version, which cannot say whether you are logged in. Its models are in /model ${CLAUDE.id}.\nTo update it: ${steps}`
+  }
+  return `The package ${CLAUDE.package} is not installed, or its code was not accepted. ${steps}`
+}
+
+/** What of the environment the SDK takes before the session of `aws login`. */
+function beforeSession(profile: string | undefined, env: NodeJS.ProcessEnv): string[] {
+  return [
+    ...(env.AWS_BEARER_TOKEN_BEDROCK !== undefined ? ['AWS_BEARER_TOKEN_BEDROCK'] : []),
+    ...(env.AWS_ACCESS_KEY_ID && !profile && !env.AWS_PROFILE ? ['AWS_ACCESS_KEY_ID'] : []),
+  ]
+}
+
+/** Signs in with `aws login`, which keeps the session. Whether it did. */
+async function awsLogin({ print, prompts }: Asked, { home, flags, config, env = process.env, aws, ready }: LoginDependencies): Promise<boolean> {
+  if (!aws.installed()) {
+    print(`\n${NO_AWS_CLI}`)
+    return false
+  }
+  const where = await prompts.select<string>({
+    message: 'Where is your browser?',
+    options: [
+      { value: 'here', label: 'On this computer' },
+      { value: 'remote', label: 'On another one', hint: 'as over SSH: you open a link there, and paste here the code it gives' },
+    ],
+    initialValue: env.SSH_CONNECTION || env.SSH_TTY ? 'remote' : 'here',
+  })
+  if (prompts.isCancel(where)) {
+    print('\nNothing was changed.')
+    return false
+  }
+
+  const profile = flags.profile ?? config.aws.profile
+  const { done, said } = await aws.login([...(where === 'remote' ? ['--remote'] : []), ...(profile ? ['--profile', profile] : [])])
+  if (!done) {
+    print(`\n\`aws login\` did not finish, so nothing changed${said ? `: ${said}` : '.'}\nIt needs the AWS CLI 2.32 or later: \`aws --version\` says yours.`)
+    return false
+  }
+  print('\nSigned in to AWS.')
+
+  if (flags.login && !flags.profile) {
+    const remove = await prompts.confirm({ message: 'The saved API key is used before your AWS account. Remove it?' })
+    if (remove === true) {
+      await removeKey(home)
+      flags.login = undefined
+    }
+  }
+  if (!flags.login || flags.profile) {
+    for (const name of beforeSession(profile, env)) print(`\n${name} of the environment is used before your AWS account: unset it and open xsidian-shell again to use the account.`)
+  }
+  print(`\nIn use: ${credentialInUse(flags, config, env)}.\n${await ready(resolveModel(config, flags, 'chat'))}`)
+  return true
+}
+
+/** Whether what is used changed. `to`: what to log in to, when it was said. */
 export async function login(to: string | undefined, { print, prompts }: Asked, deps: LoginDependencies): Promise<boolean> {
   const { home, flags, config, today } = deps
   const packages = (deps.packages ?? []).filter(({ login }) => login)
@@ -94,14 +167,21 @@ export async function login(to: string | undefined, { print, prompts }: Asked, d
     const picked = await prompts.select<string>({
       message: 'Log in to what?',
       options: [
-        ...LOGINS.map(({ id, name }) => ({ value: id as string, label: name, hint: flags.login ? `saved on ${flags.login.saved}` : 'not saved' })),
+        { value: 'aws', label: 'Amazon Bedrock with your AWS account', hint: 'recommended: opens the browser, with no key to copy' },
+        { value: 'bedrock', label: 'Amazon Bedrock (API key)', hint: flags.login ? `saved on ${flags.login.saved}` : 'not saved' },
         ...packages.map(({ id, login }) => ({ value: `${PACKAGE}${id}`, label: login!.name, hint: 'from a package' })),
+        ...(packages.some(({ id }) => id === CLAUDE.id) ? [] : [{ value: `${PACKAGE}${CLAUDE.id}`, label: CLAUDE.name, hint: 'from a package' }]),
       ],
     })
     if (prompts.isCancel(picked)) return nothing()
+    if (picked === 'aws') return awsLogin({ print, prompts }, deps)
     const own = packages.find(({ id }) => picked === `${PACKAGE}${id}`)
     if (own) {
       await packageLogin(own.id, own.login!, { print, prompts })
+      return false
+    }
+    if (picked === `${PACKAGE}${CLAUDE.id}`) {
+      print(`\n${claudeHelp(deps)}`)
       return false
     }
   }
@@ -126,6 +206,7 @@ export async function login(to: string | undefined, { print, prompts }: Asked, d
   flags.login = { key, saved: today }
   const accepted = result.kind === 'accepted' ? 'Amazon Bedrock accepted the key. ' : ''
   print(`\n${accepted}Saved in ~/.xsidian-shell, in a file only your user can read.\n${inUse()}`)
+  if (result.kind === 'accepted') print(`\n${await deps.ready(resolveModel(config, flags, 'chat'))}`)
   return true
 }
 

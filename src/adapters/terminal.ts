@@ -26,6 +26,8 @@ export interface Front {
   windowed?: boolean
   /** Shows what one run of an agent does, as it does it. `about`: what it works on. */
   watch(phase: Phase, model: string, about?: string): RunWatch
+  /** Leaves the terminal to another program, which the person uses, until `use` ends. */
+  lend<T>(use: () => Promise<T>): Promise<T>
 }
 
 /** The ordinary text field shows what is in it, so it does not take a key. */
@@ -51,7 +53,7 @@ export function consoleWatch(print: Front['print'], phase: Phase): RunWatch {
 /** The plain terminal, where each question is asked on its own. */
 export function consoleFront(): Front {
   const print = (text: string) => console.log(text)
-  return { print, prompts: clack, interactive: Boolean(process.stdin.isTTY && process.stdout.isTTY), watch: (phase) => consoleWatch(print, phase) }
+  return { print, prompts: clack, interactive: Boolean(process.stdin.isTTY && process.stdout.isTTY), watch: (phase) => consoleWatch(print, phase), lend: (use) => use() }
 }
 
 /** Gives no answer, instead of waiting forever, when nobody can be asked. */

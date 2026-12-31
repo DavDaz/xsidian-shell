@@ -869,6 +869,7 @@ test('on the screen a turn of reports that breaks before it starts is not tried 
 
 const KEY = 'made-up-key-QZXJ-0123456789'
 const PASTED = `\x1b[200~${KEY}\x1b[201~`
+const DOWN = '\x1b[B'
 const keyFile = (home: string) => join(home, '.xsidian-shell', 'credentials.json')
 
 function saveKey(home: string, content = JSON.stringify({ bedrock: { key: KEY, saved: '2026-12-30' } }), mode = 0o600) {
@@ -930,6 +931,7 @@ test('on the screen /login saves a key that requests use and commands do not get
 
   await send('/login')
   await sees('Amazon Bedrock (API key)')
+  await press(DOWN)
   await press('\r')
   await sees('Amazon Bedrock API key (not shown)')
   await press(PASTED)
@@ -968,6 +970,86 @@ test('on the screen /login saves a key that requests use and commands do not get
   expect(written()).not.toContain('QZXJ')
 }, 30_000)
 
+/** An `aws` of the test, found before any other: it asks for a code as `aws login --remote` does, and saves a session. */
+function fakeAws(home: string) {
+  const bin = join(tempDirectory(), 'bin')
+  write(bin, 'aws', `#!/bin/bash
+echo "ARGS $*"
+printf "Code: "
+read -r code
+[ "$code" = good ] || { echo "Wrong code" >&2; exit 1; }
+printf '[profile dev]\\nregion = us-east-1\\naws_access_key_id = FRESH\\naws_secret_access_key = made-up\\n' > "$AWS_CONFIG_FILE"
+`)
+  chmodSync(join(bin, 'aws'), 0o755)
+  return { PATH: `${bin}:${process.env.PATH}`, AWS_CONFIG_FILE: join(home, 'aws-config') }
+}
+
+const DEV = JSON.stringify({ aws: { profile: 'dev' } })
+
+test('on the screen /login leaves the terminal to aws login, and the conversation goes on with that account', async () => {
+  const home = tempDirectory()
+  const project = tempRepo({ 'a.ts': 'a\n', 'xsidian-shell.config.json': DEV })
+  const server = await bedrockServer({
+    model: () => ({ name: 'strands_structured_output', input: { done: true, summary: 'Hello there.', checks: [], commit: '', risks: [] } }),
+  })
+  // The first session, which the SDK reads and remembers.
+  write(home, 'aws-config', '[profile dev]\nregion = us-east-1\naws_access_key_id = STALE\naws_secret_access_key = made-up\n')
+  const { child, press, send, sees } = terminal(home, project, [], { ...server.env, ...fakeAws(home) })
+  await sees('Spent 0 tokens')
+  await send('hello')
+  await sees('Context: ')
+
+  const choose = async () => {
+    await send('/login')
+    await sees('Amazon Bedrock with your AWS account')
+    await press('\r')
+    await sees('Where is your browser?')
+    await press(DOWN)
+    await press('\r')
+    await sees('ARGS login --remote --profile dev')
+    await sees('Code: ')
+  }
+
+  await choose()
+  // It ends aws, and not xsidian-shell.
+  await press('\x03')
+  await sees('`aws login` did not finish, so nothing changed')
+  await choose()
+  await press('bad\r')
+  await sees('so nothing changed: Wrong code')
+  await choose()
+  await press('good\r')
+  await sees('Signed in to AWS.')
+  await sees('In use: the AWS profile dev of the configuration.')
+  await sees('Ready: ')
+
+  await send('hello again')
+  await sees('Context: ')
+  await send('/exit')
+  expect(await child.exited).toBe(0)
+
+  const signed = server.received.filter(({ api }) => api === 'runtime').map(({ authorization }) => /Credential=(\w+)/.exec(authorization ?? '')?.[1])
+  expect(signed).toEqual(['STALE', 'FRESH'])
+}, 60_000)
+
+test('login on the command line signs in to AWS too', async () => {
+  const home = tempDirectory()
+  const project = tempRepo({ 'xsidian-shell.config.json': DEV })
+  const server = await bedrockServer()
+  const { child, press, sees } = terminal(home, project, ['login'], { ...server.env, ...fakeAws(home) })
+  await sees('Log in to what?')
+  await press('\r')
+  await sees('Where is your browser?')
+  await press('\r')
+  await sees('ARGS login --profile dev')
+  await press('good\r')
+  await sees('Signed in to AWS.')
+  await sees('Ready: ')
+
+  expect(await child.exited).toBe(0)
+  expect(server.received[0]?.authorization).toContain('Credential=FRESH/')
+}, 30_000)
+
 test('login on the command line asks in a hidden field, and logout removes the key', async () => {
   const home = tempDirectory()
   const project = tempRepo({ 'a.ts': 'a\n' })
@@ -981,7 +1063,7 @@ test('login on the command line asks in a hidden field, and logout removes the k
   expect(await first.child.exited).toBe(0)
   expect(first.written()).not.toContain('QZXJ')
   expect([statSync(keyFile(home)).mode & 0o777, statSync(join(home, '.xsidian-shell')).mode & 0o777]).toEqual([0o600, 0o700])
-  expect(server.received.map((request) => request.authorization)).toEqual([`Bearer ${KEY}`])
+  expect(new Set(server.received.map((request) => request.authorization))).toEqual(new Set([`Bearer ${KEY}`]))
 
   const second = terminal(home, project, ['logout'], server.env)
   await second.sees('Removed the saved Amazon Bedrock API key.')
@@ -995,6 +1077,7 @@ test('login on the command line of a refused key saves nothing and fails', async
   // Outside a repository, as nothing of a project is needed.
   const { child, press, sees, written } = terminal(home, tempDirectory(), ['login'], server.env)
   await sees('Log in to what?')
+  await press(DOWN)
   await press('\r')
   await sees('Amazon Bedrock API key (not shown)')
   await press(KEY)

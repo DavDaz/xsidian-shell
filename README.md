@@ -55,7 +55,7 @@ xsidian-shell --continue                        # opens it with the last saved c
 xsidian-shell "add a budgets screen"            # sizes it, asks or explores if needed, then does it
 xsidian-shell "where is the session checked?"   # answers it
 xsidian-shell resume                            # continues the large change of this branch
-xsidian-shell login                             # saves an API key of Amazon Bedrock; logout removes it
+xsidian-shell login                             # signs in to AWS with the browser, or saves an API key; logout removes the key
 xsidian-shell doctor                            # checks Git, the configuration, the files and the credential; calls no model
 xsidian-shell add npm:<package>                 # installs skills or models, see Packages
 ```
@@ -74,9 +74,19 @@ To keep the cost down:
 - `read_file` gives 400 lines at a time and reaches the first 1 MB of a file, a tool result has at most 20,000 characters and each explorer reads at most 40,000 in all.
 - The last 2 turns of an agent are kept for its report, which for an explorer lists at most 8 files, 5 conventions and 3 questions.
 
-## Signing in with an API key
+## Signing in
 
-Nothing needs to be done to go on with your AWS credentials. To use an API key of Amazon Bedrock instead, write `/login` on the screen, or run `xsidian-shell login`. Keys are made in the Amazon Bedrock console, under API keys. A short-term key expires: log in again then.
+Nothing needs to be done to go on with AWS credentials that already work. Otherwise write `/login` on the screen, or run `xsidian-shell login`, and choose:
+
+- **Amazon Bedrock with your AWS account**, the easiest: it opens the browser and there is no key to copy. It runs `aws login` of the [AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html), 2.32 or later, in your terminal. When your browser is on another computer, as over SSH, say so: you open a link there and paste back the code it gives. The session is kept by the AWS CLI in `~/.aws`, for the profile of `--profile` or of the configuration, or else the default one; xsidian-shell keeps nothing of it. A saved API key would be used before it, so you are asked whether to remove it, and a variable of the environment that goes before it is named.
+- **Amazon Bedrock (API key)**, with [a key you paste](#signing-in-with-an-api-key).
+- **Anthropic (Claude Code)**, always listed. It needs the package `xsidian-claude-bridge`: when it is missing, did not load or is too old to say whether you are logged in, `/login` gives the command to run.
+
+After signing in to Amazon Bedrock it says whether the model of the conversation can be used, or what is missing: that it is not enabled in your account, or not in your region. This spends no tokens.
+
+### Signing in with an API key
+
+Keys are made in the Amazon Bedrock console, under API keys. A short-term key expires: log in again then.
 
 - **The key is pasted in a field that never shows it.** What you paste there is not in the history, the up arrow or an error, and is not put in what an agent is given. No argument takes it, as it would stay in the history of your shell, so `login` needs a terminal and nothing can be piped into it. A pasted `export AWS_BEARER_TOKEN_BEDROCK=…` gives its value.
 - **A key written anywhere else is not taken.** A message, an answer to a question, a request or an argument that holds a long-term key (`ABSK…`), a short-term one (`bedrock-api-key-…`) or `AWS_BEARER_TOKEN_BEDROCK=<value>` is not sent, shown or kept for the up arrow, and you are told to use `/login`. Whatever follows `/login` or `/logout`, written against it or apart, other than `bedrock`, is treated the same, whatever its shape; so is `xsidian-shell login` or `logout` with anything else. So a message that starts with a path such as `/login/form` is read as the command: start it with another word. What you type is in sight while you type it; on the command line it also stays in the history of your shell, and in the field of a question it stays in sight, also if you cancel it.
@@ -110,7 +120,7 @@ Nothing needs to be done to go on with your AWS credentials. To use an API key o
 | `/commands` | Opens a menu of commands, with one for now: [Models and profiles](#models-and-efforts-of-each-agent), the model and effort of each agent |
 | `/agents` | Shows the explorers, planners, workers and reviewers of this session, and [what each one did](#the-agents) |
 | `/jobs` | Shows the commands left running in the background, and [stops them](#background-commands) |
-| `/login [bedrock]` | [Saves an API key](#signing-in-with-an-api-key) of Amazon Bedrock, pasted where it is not shown |
+| `/login [bedrock]` | [Signs in](#signing-in) to AWS with the browser, saves an API key of Amazon Bedrock, or says how Claude is. With `bedrock` it asks for the key at once |
 | `/logout` | Removes the saved key |
 | `/commit` | Commits what xsidian-shell changed |
 | `/judge [from]` | Has two judges look at a change, and corrects what blocks it if you say so. [Judging a change](#judging-a-change) |

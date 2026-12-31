@@ -71,6 +71,23 @@ export const offeredByAws: Offered = async (options) => {
   return found.map(({ id, model }) => ({ id, enabled: !refused.has(model) }))
 }
 
+/** Whether the model of `options` can be used from where they point, or what is missing. Spends no tokens. */
+export async function readiness(options: ModelOptions, offered?: Offered): Promise<string> {
+  const model = clean(options.model)
+  if (namesProvider(options.model)) return `The conversation uses ${model}, of a package: /model on the screen chooses one of Amazon Bedrock.`
+  const region = await bedrockRegion(options)
+  try {
+    const found = (await listBedrockModels(options, offered)).find(({ id }) => id === options.model)
+    if (found?.enabled) return `Ready: ${found.name} can be used in ${region}.`
+    const missing = found
+      ? `${found.name} is not enabled in your account, in ${region}. AWS enables some at their first use; if it is refused, /model on the screen lists those that are enabled.`
+      : `${model} is not among the models of ${region}. Choose another with /model on the screen, or another region with --region or aws.region in the configuration.`
+    return `One thing is missing: ${missing}`
+  } catch (error) {
+    return `It could not be seen whether ${model} can be used in ${region}. ${(error as Error).message}`
+  }
+}
+
 /** What the account offers and the catalog knows, which is what can use tools, by name. */
 export async function listBedrockModels(options: ModelOptions, offered: Offered = offeredByAws): Promise<ModelEntry[]> {
   const offers = await offered(options).catch((thrown: unknown) => {

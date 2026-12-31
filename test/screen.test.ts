@@ -1700,3 +1700,36 @@ test('the spinner turns under a draft of many lines and leaves the scrollback', 
   await next(screen)()
   expect(terminal.written).not.toContain('\x1b[3J')
 })
+
+test('lends the terminal to another program, and then goes on with what was there', async () => {
+  const { terminal, screen } = open()
+  screen.print('Before')
+  await terminal.press()
+
+  const given = await screen.lend(async () => {
+    expect(terminal.stopped).toBe(true)
+    // What is printed meanwhile is not written over the other program.
+    const written = terminal.written
+    screen.print('Meanwhile')
+    await Bun.sleep(50)
+    expect(terminal.written).toBe(written)
+    return 'done'
+  })
+
+  expect([given, terminal.stopped]).toEqual(['done', false])
+  await terminal.press()
+  expect(terminal.onScreen()).toContain('Before')
+  expect(terminal.onScreen()).toContain('Meanwhile')
+  const message = screen.read()
+  await terminal.type('hi')
+  await terminal.press(ENTER)
+  expect(await message).toBe('hi')
+})
+
+test('takes the terminal back also when the other program fails', async () => {
+  const { terminal, screen } = open()
+
+  await expect(screen.lend(() => Promise.reject(new Error('no')))).rejects.toThrow('no')
+
+  expect(terminal.stopped).toBe(false)
+})

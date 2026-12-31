@@ -135,7 +135,7 @@ test('an expired aws login says how to go on, and only that one', () => {
   const EXPIRED = 'Your session has expired. Please reauthenticate.'
   const said = (error: Error) => (bedrockError(error) as Error).message
 
-  expect(said(failure('CredentialsProviderError', EXPIRED))).toBe(`${EXPIRED} \`aws login\` renews it, or /login gives Amazon Bedrock an API key instead.`)
+  expect(said(failure('CredentialsProviderError', EXPIRED))).toBe(`${EXPIRED} \`aws login\` renews it, and so does /login, which can also take an API key instead.`)
   expect(said(failure('CredentialsProviderError', 'Could not load credentials from any providers'))).toBe('Could not load credentials from any providers')
   expect(said(failure('ExpiredTokenException', EXPIRED))).toBe(EXPIRED)
 })
@@ -161,7 +161,7 @@ test('the error of a session of aws login that expired is the one told apart', a
   const { stream, sent } = await probe({ profile: 'old' }, { home, env: { AWS_ENDPOINT_URL_SIGNIN: `http://127.0.0.1:${signIn.port}` } })
   await signIn.stop(true)
 
-  expect(stream).toBe('CredentialsProviderError: Your session has expired. Please reauthenticate. `aws login` renews it, or /login gives Amazon Bedrock an API key instead.')
+  expect(stream).toBe('CredentialsProviderError: Your session has expired. Please reauthenticate. `aws login` renews it, and so does /login, which can also take an API key instead.')
   expect(sent).toEqual([])
 })
 

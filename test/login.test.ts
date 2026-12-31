@@ -4,8 +4,9 @@ import { join } from 'node:path'
 import { defaultConfig, resolveModel, type Config, type ModelFlags } from '../src/adapters/config.ts'
 import { loadKey } from '../src/adapters/credentials.ts'
 import type { ProviderLogin } from '../src/adapters/extensions.ts'
-import { credentialInUse, login, logout, tidyKey } from '../src/adapters/login.ts'
+import { credentialInUse, login, logout, tidyKey, type LoginDependencies } from '../src/adapters/login.ts'
 import type { KeyCheck } from '../src/adapters/models.ts'
+import type { ModelOptions } from '../src/adapters/strands/agent.ts'
 import type { Front } from '../src/adapters/terminal.ts'
 import { tempDirectory } from './temp-repo.ts'
 
@@ -25,7 +26,8 @@ test.each([
 })
 
 interface Answers {
-  select?: string | symbol
+  /** An array gives its answers in order. */
+  select?: string | symbol | string[]
   password?: string | symbol
   confirm?: boolean | symbol
 }
@@ -35,7 +37,8 @@ function front(answers: Answers) {
   const asked: { kind: string; message: string; options?: unknown; initialValue?: unknown }[] = []
   const ask = (kind: keyof Answers) => async (question: { message: string; options?: unknown; initialValue?: unknown }) => {
     asked.push({ kind, ...question })
-    return answers[kind]
+    const answer = answers[kind]
+    return Array.isArray(answer) ? answer.shift() : answer
   }
   const prompts = {
     select: ask('select'),
@@ -48,6 +51,7 @@ function front(answers: Answers) {
 
 function dependencies(result: KeyCheck = { kind: 'accepted' }, flags: ModelFlags = {}, config = defaultConfig()) {
   const checked: object[] = []
+  const signedIn: string[][] = []
   const home = tempDirectory()
   return {
     home,
@@ -60,6 +64,15 @@ function dependencies(result: KeyCheck = { kind: 'accepted' }, flags: ModelFlags
       checked.push(options)
       return result
     },
+    ready: async ({ apiKey }: ModelOptions) => `Ready with ${apiKey ? 'a key' : 'AWS'}.`,
+    signedIn,
+    aws: {
+      installed: () => true,
+      login: async (args: string[]) => {
+        signedIn.push(args)
+        return { done: true, said: '' }
+      },
+    },
   }
 }
 
@@ -70,7 +83,11 @@ test('/login lists what can be logged in to with its state, and what is used now
 
   expect(said()).toContain('In use: your AWS credentials (environment, profile or role)')
   expect(asked).toHaveLength(1)
-  expect(asked[0]?.options).toEqual([{ value: 'bedrock', label: 'Amazon Bedrock (API key)', hint: 'not saved' }])
+  expect(asked[0]?.options).toEqual([
+    { value: 'aws', label: 'Amazon Bedrock with your AWS account', hint: 'recommended: opens the browser, with no key to copy' },
+    { value: 'bedrock', label: 'Amazon Bedrock (API key)', hint: 'not saved' },
+    { value: 'package/claude', label: 'Anthropic (Claude Code)', hint: 'from a package' },
+  ])
   expect(said()).toContain('Nothing was saved.')
 })
 
@@ -84,6 +101,7 @@ test('an accepted key is tidied, checked in the region in use, saved and used fr
   expect(await loadKey(deps.home)).toEqual({ key: KEY, saved: '2026-12-30' })
   expect(resolveModel(deps.config, deps.flags, 'work').apiKey).toBe(KEY)
   expect(said()).toContain('Amazon Bedrock accepted the key')
+  expect(said()).toEndWith('Ready with a key.')
   expect(said()).toContain('In use: the Amazon Bedrock API key saved with /login on 2026-12-30')
   expect(said()).not.toContain(KEY)
 })
@@ -144,6 +162,8 @@ test.each([
   expect(asked[1]).toMatchObject({ kind: 'confirm', message: 'Save it anyway?', initialValue: false })
   expect((await loadKey(deps.home)) !== undefined).toBe(saved)
   expect(said()).not.toContain('accepted the key')
+  // It could not be asked about a moment ago.
+  expect(said()).not.toContain('Ready with')
 })
 
 test('logging in changes nothing in the environment', async () => {
@@ -267,4 +287,112 @@ test('a package that cannot say it is told with its reason, and ends there', asy
 
   expect(said()).toContain('Anthropic (Claude Code): its state could not be read: Claude Code was not found')
   expect(asked.at(-1)?.kind).toBe('confirm')
+})
+
+test.each<[string, string, ModelFlags, Config, string[]]>([
+  ['here', 'here', {}, defaultConfig(), []],
+  ['on another computer', 'remote', {}, defaultConfig(), ['--remote']],
+  ['with the profile of the configuration', 'here', {}, withProfile, ['--profile', 'dev']],
+  ['with --profile, which wins', 'remote', { profile: 'ci' }, withProfile, ['--remote', '--profile', 'ci']],
+])('signing in to AWS runs aws login %s, and says whether Bedrock can be used', async (_, where, flags, config, args) => {
+  const { front: screen, asked, said } = front({ select: ['aws', where] })
+  const deps = dependencies(undefined, flags, config)
+
+  expect(await login(undefined, screen, deps)).toBe(true)
+
+  expect(deps.signedIn).toEqual([args])
+  expect(asked.map((one) => one.kind)).toEqual(['select', 'select'])
+  expect(said()).toEndWith('Ready with AWS.')
+  expect(await loadKey(deps.home)).toBeUndefined()
+})
+
+test.each([
+  [{}, 'here'],
+  [{ SSH_CONNECTION: '10.0.0.1 1 10.0.0.2 22' }, 'remote'],
+])('with %p the browser is taken to be %s', async (env, where) => {
+  const { front: screen, asked } = front({ select: ['aws', 'here'] })
+
+  await login(undefined, screen, { ...dependencies(), env })
+
+  expect(asked[1]).toMatchObject({ message: 'Where is your browser?', initialValue: where })
+})
+
+test('without the AWS CLI it says how to get it, and asks nothing more', async () => {
+  const { front: screen, asked, said } = front({ select: ['aws'] })
+  const deps = dependencies()
+
+  expect(await login(undefined, screen, { ...deps, aws: { ...deps.aws, installed: () => false } })).toBe(false)
+
+  expect(asked).toHaveLength(1)
+  expect(said()).toContain('The AWS CLI was not found')
+  expect(said()).toContain('https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html')
+})
+
+test('an aws login that does not finish leaves the saved key, and says why', async () => {
+  const { front: screen, said } = front({ select: ['aws', 'here'], password: KEY })
+  const deps = dependencies()
+  await login('bedrock', screen, deps)
+
+  const aws = { installed: () => true, login: async () => ({ done: false, said: "Invalid choice: 'login'" }) }
+  expect(await login(undefined, screen, { ...deps, aws })).toBe(false)
+
+  expect(said()).toContain("`aws login` did not finish, so nothing changed: Invalid choice: 'login'")
+  expect(said()).toContain('2.32')
+  expect((await loadKey(deps.home))?.key).toBe(KEY)
+  expect(deps.flags.login?.key).toBe(KEY)
+})
+
+test.each([
+  ['yes', true, true],
+  ['no', false, false],
+  ['cancel', CANCEL, false],
+])('a saved key would go before the session of AWS, so it is removed on yes: %s', async (_, confirm, removed) => {
+  const { front: screen, asked, said } = front({ select: ['aws', 'here'], password: KEY, confirm })
+  const deps = dependencies()
+  await login('bedrock', screen, deps)
+
+  expect(await login(undefined, screen, deps)).toBe(true)
+
+  expect(asked.at(-1)).toMatchObject({ kind: 'confirm', message: 'The saved API key is used before your AWS account. Remove it?' })
+  expect((await loadKey(deps.home)) === undefined).toBe(removed)
+  expect(deps.flags.login === undefined).toBe(removed)
+  expect(said()).toEndWith(removed ? 'Ready with AWS.' : 'Ready with a key.')
+})
+
+test.each<[string, Record<string, string>, ModelFlags, boolean]>([
+  ['AWS_BEARER_TOKEN_BEDROCK', ENV, {}, true],
+  ['AWS_ACCESS_KEY_ID', { AWS_ACCESS_KEY_ID: 'none' }, {}, true],
+  ['AWS_ACCESS_KEY_ID', { AWS_ACCESS_KEY_ID: 'none' }, { profile: 'ci' }, false],
+  ['AWS_ACCESS_KEY_ID', { AWS_ACCESS_KEY_ID: 'none', AWS_PROFILE: 'ci' }, {}, false],
+])('%s of the environment is told when it goes before the session: %p %p', async (name, env, flags, told) => {
+  const { front: screen, said } = front({ select: ['aws', 'here'] })
+
+  await login(undefined, screen, { ...dependencies(undefined, flags), env })
+
+  expect(said().includes(`${name} of the environment is used before your AWS account`)).toBe(told)
+})
+
+const ADD = 'xsidian-shell add npm:xsidian-claude-bridge'
+
+test.each<[string, Pick<LoginDependencies, 'packages' | 'problems'>, string]>([
+  ['on the command line, which loads no package', {}, 'write /login on the screen'],
+  ['without its package', { packages: [] }, 'is not installed, or its code was not accepted'],
+  ['with one that brings no login', { packages: [{ id: 'claude' }] }, 'is an older version'],
+  ['with one that did not load', { packages: [], problems: ['other: no', 'xsidian-claude-bridge: took too long'] }, 'did not load: took too long'],
+])('Claude is listed %s, and says what to do', async (_, given, told) => {
+  const { front: screen, asked, said } = front({ select: 'package/claude' })
+
+  expect(await login(undefined, screen, { ...dependencies(), ...given })).toBe(false)
+
+  expect(asked).toHaveLength(1)
+  expect(said()).toContain(told)
+  expect(said()).toContain(ADD)
+})
+
+test('Claude is listed once when its package brings a login', async () => {
+  const { front: screen, asked } = front({ select: CANCEL })
+
+  await login(undefined, screen, { ...dependencies(), packages: [packaged({ loggedIn: true, detail: '' })] })
+
+  expect((asked[0]?.options as { value: string }[]).filter(({ value }) => value === 'package/claude')).toHaveLength(1)
 })
