@@ -32,15 +32,18 @@ export interface SavedConversation {
   savedAt: string
 }
 
+/** Says of a text of a body, by the names that lead to it, that it is written as it is. */
+export type Verbatim = (path: string[]) => boolean
+
 /** A copy of plain data without what has the shape of a key, in any text of it, names of fields included. */
-function withoutKeys<V>(value: V): V {
-  return JSON.parse(
-    JSON.stringify(value, (_, one: unknown) => {
-      if (typeof one === 'string') return withoutKeyShapes(one)
-      if (one === null || typeof one !== 'object' || Array.isArray(one)) return one
-      return Object.fromEntries(Object.entries(one).map(([name, held]) => [withoutKeyShapes(name), held]))
-    }),
-  )
+function withoutKeys<V>(value: V, verbatim: Verbatim): V {
+  const taken = (one: unknown, path: string[]): unknown => {
+    if (typeof one === 'string') return verbatim(path) ? one : withoutKeyShapes(one)
+    if (Array.isArray(one)) return one.map((held, at) => taken(held, [...path, String(at)]))
+    if (one === null || typeof one !== 'object') return one
+    return Object.fromEntries(Object.entries(one).map(([name, held]) => [withoutKeyShapes(name), taken(held, [...path, name])]))
+  }
+  return taken(JSON.parse(JSON.stringify(value)), []) as V
 }
 
 const missing = (error: NodeJS.ErrnoException) => {
@@ -63,7 +66,16 @@ async function contents(path: string): Promise<string | undefined> {
   }
 }
 
-export function openConversations<T>({ home, root, body, now = () => new Date() }: { home: string; root: string; body: z.ZodType<T>; now?: () => Date }) {
+export interface Options<T> {
+  home: string
+  root: string
+  body: z.ZodType<T>
+  now?: () => Date
+  /** Of the texts of a body. None, unless given. */
+  verbatim?: Verbatim
+}
+
+export function openConversations<T>({ home, root, body, now = () => new Date(), verbatim = () => false }: Options<T>) {
   const data = join(home, DATA_FOLDER)
   const all = join(data, CONVERSATIONS)
   const mine = join(all, projectName(root))
@@ -180,7 +192,7 @@ export function openConversations<T>({ home, root, body, now = () => new Date() 
 
     /** Writes the file in course, or a new one. What is given is taken as it is now. */
     async save(title: string, value: T): Promise<void> {
-      const taken = withoutKeys({ title, value })
+      const taken = { title: withoutKeys(title, () => false), value: withoutKeys(value, verbatim) }
       return inTurn(async () => {
         await write(taken.title, taken.value).catch((error: Error) => {
           if (error instanceof XsidianError) throw error
@@ -223,13 +235,20 @@ export function openConversations<T>({ home, root, body, now = () => new Date() 
       return inTurn(async () => {
         if (!(await reachable())) return 0
         let removed = 0
+        const failed: string[] = []
         for (const entry of await readdir(all, { withFileTypes: true })) {
           if (!entry.isDirectory() || !PROJECT.test(entry.name)) continue
           const path = join(all, entry.name)
-          removed += await tidyFolder(path, entry.name)
-          // Only an empty one goes.
-          await rmdir(path).catch(() => {})
+          try {
+            removed += await tidyFolder(path, entry.name)
+            // Only an empty one goes.
+            await rmdir(path).catch(() => {})
+          } catch (error) {
+            failed.push((error as Error).message)
+          }
         }
+        // Said once the others are done.
+        if (failed.length > 0) throw new XsidianError(failed.join('; '))
         return removed
       })
     },

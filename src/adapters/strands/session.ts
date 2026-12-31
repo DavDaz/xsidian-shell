@@ -14,7 +14,7 @@ import {
   type JSONValue,
   type Model,
 } from '@strands-agents/sdk'
-import type { z } from 'zod'
+import { z } from 'zod'
 import { addTokens, toolTurns, writingRule, type AgentRequest, type AgentResponse, type ContextUse, type RunWatch, type Tokens } from '../../core/agent-runner.ts'
 import { AgentError } from '../../core/errors.ts'
 import { clean, visible } from '../report.ts'
@@ -136,11 +136,31 @@ const ANSWERED = '(end of that answer)'
 const UNFINISHED = '(that did not finish)'
 const STOPPED = 'Stopped.'
 
+const anyBlock = z.looseObject({})
+/** The fields of a block, by the name that says what it is. Strands takes them as they come. */
+const BLOCKS: Record<string, z.ZodType> = {
+  text: z.string(),
+  json: z.json(),
+  toolUse: z.looseObject({ name: z.string(), toolUseId: z.string(), input: z.json().optional() }),
+  toolResult: z.looseObject({ toolUseId: z.string(), status: z.enum(['success', 'error']), content: z.array(z.lazy(() => Block)) }),
+  reasoning: z.looseObject({ text: z.string().optional(), signature: z.string().optional(), redactedContent: z.string().optional() }),
+}
+const Block: z.ZodType = z.record(z.string(), z.unknown()).superRefine((block, context) => {
+  for (const [name, held] of Object.entries(block)) {
+    const read = (BLOCKS[name] ?? anyBlock).safeParse(held)
+    if (!read.success) context.addIssue({ code: 'custom', message: `a ${name} block is not one: ${z.prettifyError(read.error)}` })
+  }
+})
+/** A block of a wrong shape would be taken, and break a later call. */
+const Shaped = z.array(z.looseObject({ content: z.array(Block), trackingId: z.string().optional(), metadata: z.looseObject({}).optional() }))
+
 /**
  * Read by an agent of their own: loading one empties its messages before it reads them, and keeps the blocks it does
  * not know, which no model would take. Throws when they cannot be read whole.
  */
 export function readMessages(model: Model, { schemaVersion, messages }: SavedSnapshot): Message[] {
+  const shaped = Shaped.safeParse(messages)
+  if (!shaped.success) throw new Error(z.prettifyError(shaped.error))
   const agent = new Agent({ model, printer: false })
   agent.loadSnapshot({ scope: 'agent', schemaVersion, createdAt: new Date().toISOString(), data: { messages }, appData: {} })
   const blocks = agent.messages.flatMap((message) => message.content)

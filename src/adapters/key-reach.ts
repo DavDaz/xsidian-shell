@@ -22,7 +22,10 @@ const SAVED_NAME = '00000000-0000-0000-0000-000000000000.json'
 
 /** A path as the command means it. */
 export function resolvePath(path: string, { folder, home }: Place): string {
-  const expanded = path.replace(/^(~|\$HOME|\$\{HOME\})(?=\/|$)/, () => home).replace(/^(\$PWD|\$\{PWD\})(?=\/|$)/, () => folder)
+  // `~name` is the home of that user, and the user of this one is named as its folder is.
+  const user = `~${posix.basename(home)}`
+  const written = path === user || path.startsWith(`${user}/`) ? `~${path.slice(user.length)}` : path
+  const expanded = written.replace(/^(~|\$HOME|\$\{HOME\})(?=\/|$)/, () => home).replace(/^(\$PWD|\$\{PWD\})(?=\/|$)/, () => folder)
   return posix.resolve(folder, expanded)
 }
 

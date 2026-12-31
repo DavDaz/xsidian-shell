@@ -4,7 +4,6 @@ import { parseArgs } from 'node:util'
 import { parseCommand, type Command } from './adapters/arguments.ts'
 import { holdsKey, KEY_NOT_TAKEN } from './adapters/bedrock-auth.ts'
 import { compactAtOf, CONFIG_FILE, defaultConfig, followed, loadConfig, namesProvider, PHASES, readCompactAt, resolveModel, type Config, type ModelFlags, type Phase } from './adapters/config.ts'
-import { openConversations } from './adapters/conversations.ts'
 import { loadKey, type SavedKey } from './adapters/credentials.ts'
 import { GitHistory } from './adapters/git-history.ts'
 import { GitProject } from './adapters/git-project.ts'
@@ -20,7 +19,7 @@ import { profileActions, withoutGone } from './adapters/profile-session.ts'
 import { loadProfiles } from './adapters/profiles.ts'
 import { clean, cleanLines, formatBaseline, formatChange, formatCodeWarning, formatCommit, formatCompactAt, formatContext, formatError, formatExtensions, formatExtensionsSection, formatFinal, formatGoingOn, formatHeader, formatInstalled, formatJudgment, judgedLines, formatJobEnded, formatNotes, formatLarge, formatOffered, formatPackages, formatReply, formatReport, formatSaving, formatSkillsSection, formatStep, formatTask, formatTokens, outputTail, visible } from './adapters/report.ts'
 import { openProbe } from './adapters/probe.ts'
-import { createEnding, createSavedSession, SavedSession, type Ending } from './adapters/saved-session.ts'
+import { createEnding, createSavedSession, openSaved, type Ending } from './adapters/saved-session.ts'
 import { createStrandsConversation, createStrandsRunner, logWarningsTo } from './adapters/strands/agent.ts'
 import type { Writer } from './adapters/strands/tools.ts'
 import type { Delegating } from './adapters/strands/coding-tools/delegate.ts'
@@ -703,6 +702,7 @@ async function screen(flags: ModelFlags, warnings: string[], goOn: boolean) {
   logWarningsTo(front.print)
   const restoreConsole = consoleTo(front.print)
   let close = async () => {}
+  let opening = Promise.resolve()
 
   try {
     // Read once: a package added while the screen is open counts from the next time. What it says goes below the
@@ -721,7 +721,7 @@ async function screen(flags: ModelFlags, warnings: string[], goOn: boolean) {
     const { chat, conversation, jobs, background } = open
     const sessions = createSavedSession({
       home: homedir(),
-      store: openConversations({ home: homedir(), root: project.root, body: SavedSession }),
+      store: openSaved(homedir(), project.root),
       chat,
       conversation,
       todo: open.todo,
@@ -755,10 +755,15 @@ async function screen(flags: ModelFlags, warnings: string[], goOn: boolean) {
     })
 
     sessions.tidy(front.later)
-    // One that cannot be opened is said, and the screen opens empty.
-    if (goOn) await sessions.continueLast().catch((error: unknown) => print(`\n${formatError(error)}`))
+    // Read from at once, as what is typed before the first read is lost: what was sent waits for it instead.
+    opening = sessions.open(goOn)
+    const read: Screen['read'] = async (due) => {
+      const message = await front.read(due)
+      await opening
+      return message
+    }
 
-    await runSession(front, {
+    await runSession({ ...front, read }, {
       say: (text) => sessions.during(() => converse(open, text, flags, front)),
       reports: {
         due: background.due,
@@ -814,6 +819,7 @@ async function screen(flags: ModelFlags, warnings: string[], goOn: boolean) {
       doctor: () => doctor(front, async () => flags),
     })
   } finally {
+    await opening
     await close()
     await front.close()
     restoreConsole()

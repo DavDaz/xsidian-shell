@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { judgeCommand } from '../src/adapters/command-policy.ts'
 import { homedir } from 'node:os'
+import { basename } from 'node:path'
 
 /** A project in the home, one level under it. */
 const at = { folder: `${homedir()}/project` }
@@ -522,4 +523,20 @@ describe('the folder of the saved conversations', () => {
     expect(judged(`cat ${saved}/0f/a.json`).reason).toBe(`${saved}/0f/a.json may hold secrets`)
     expect(judged("grep -r x ~ --exclude='cred*'").reason).toContain('the saved conversations')
   })
+})
+
+test('the home written with the name of its user counts as the home, for the key and the conversations', () => {
+  const user = `~${basename(homedir())}`
+  for (const command of [
+    `cat ${user}/.xsidian-shell/*`,
+    `cp ${user}/.xsidian-shell/conversations/*/*.json /tmp/x`,
+    `grep -r key ${user}`,
+    `cd ${user}/.xsidian-shell && cat conversations/*/*`,
+    `tar czf /tmp/x.tgz ${user}/.xsidian-shell`,
+  ]) {
+    expect([command, judgeCommand(command).action]).toEqual([command, 'block'])
+  }
+  for (const command of [`cat ${user}x/.xsidian-shell/*`, `cat ~nobody/notes.txt`, `ls ${user}`, `cat ${user}/notes.txt`]) {
+    expect([command, judgeCommand(command).action]).toEqual([command, 'run'])
+  }
 })

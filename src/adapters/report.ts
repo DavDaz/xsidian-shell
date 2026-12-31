@@ -45,6 +45,9 @@ export function visible(command: string): string {
   return command.replace(/[^\P{C}\n\t]|[\p{Zl}\p{Zp}]/gu, (char) => `\\u{${char.codePointAt(0)!.toString(16)}}`)
 }
 
+/** A text that was saved, with the controls that turn its direction in sight: they would show it other than it is. */
+export const upright = (text: string) => text.replace(/\p{Bidi_Control}/gu, (char) => visible(char))
+
 /** Like `clean`, for text whose lines and indentation matter. */
 export function cleanLines(text: string): string {
   return text.replace(/\t/g, '  ').split(/\r?\n/).map((line) => line.replace(/\p{Cc}/gu, '')).join('\n')
@@ -146,7 +149,7 @@ const short = (text: string, most: number) => {
 
 export function formatReopened({ title, savedAt, said, answer, tasks, moved, elsewhere, model, lost, held }: Reopened): string {
   const changed = moved.length > 0 ? ` Changed: ${moved.map(clean).join(', ')}.` : ''
-  return [
+  const lines = [
     `Going on with: ${clean(title)} (saved ${formatWhen(savedAt)})`,
     said.length > 0 && ['You wrote:', ...said.map((one) => `  - ${short(one, 200)}`)].join('\n'),
     answer && `Last answer: ${short(answer, 300)}`,
@@ -157,8 +160,16 @@ export function formatReopened({ title, savedAt, said, answer, tasks, moved, els
     lost.length > 0 && `Lost, as they were not handed over: the reports of ${lost.map(clean).join(', ')}.`,
     held && `/commit would answer: ${clean(held)}`,
   ]
-    .filter(Boolean)
-    .join('\n')
+  // All of it comes from a file.
+  return upright(lines.filter(Boolean).join('\n'))
+}
+
+/** Said as a fresh screen opens on what an earlier one left to commit. */
+export function formatWaiting(files: string[], held: boolean): string {
+  const named = files.slice(0, 3).map((file) => upright(clean(file))).join(', ')
+  const more = files.length > 3 ? ` and ${files.length - 3} more` : ''
+  const them = files.length > 1 ? 'them' : 'it'
+  return `Left to commit from before: ${named}${more}. /commit ${held ? `would refuse ${them} for now, and says why.` : `commits ${them}.`}`
 }
 
 /** A path as a person writes it. */

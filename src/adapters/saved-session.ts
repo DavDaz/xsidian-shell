@@ -7,9 +7,9 @@ import type { Background } from '../core/background.ts'
 import type { createChat } from '../core/chat.ts'
 import { XsidianError } from '../core/errors.ts'
 import { SavedChat } from '../core/saved-chat.ts'
-import type { Conversations } from './conversations.ts'
+import { openConversations, type Conversations } from './conversations.ts'
 import type { Jobs } from './jobs.ts'
-import { clean, cleanLines, formatContext, formatError, formatReopened, formatSaving, formatWhen, visible } from './report.ts'
+import { clean, cleanLines, formatContext, formatError, formatReopened, formatSaving, formatWaiting, formatWhen, upright, visible } from './report.ts'
 import { changeSettings } from './settings.ts'
 import { SavedMessages, type StrandsConversation } from './strands/agent.ts'
 import { createTodoList, SavedTodo, type TodoList } from './strands/coding-tools/todo.ts'
@@ -27,6 +27,20 @@ export const SavedSession = z.strictObject({
   ended: z.strictObject({ commands: names, explorers: names, unread: names }),
 })
 export type SavedSession = z.infer<typeof SavedSession>
+
+/**
+ * The signature and the redacted content of a thought are binary as base64, which the provider checks: what reads as a
+ * key in them is not one, and taking it out would break the thought.
+ */
+const proofOfThought = (path: string[]) => {
+  const [part, list, , content, , block, field, ...deeper] = path
+  return (
+    part === 'conversation' && list === 'messages' && content === 'content' && block === 'reasoning' && (field === 'signature' || field === 'redactedContent') && deeper.length === 0
+  )
+}
+
+/** The saved conversations of a project. */
+export const openSaved = (home: string, root: string) => openConversations({ home, root, body: SavedSession, verbatim: proofOfThought })
 
 /** How long a program that is to end waits for a save in course. */
 const ENDING_MS = 2_000
@@ -90,6 +104,8 @@ export interface SessionDependencies {
 const hash = (text: string) => createHash('sha256').update(text).digest('hex')
 
 const TITLE = 60
+/** The title of what is kept of a screen where nothing was said. */
+const NOTHING_SAID = '(nothing said)'
 
 /** The first message of the person, in a line. */
 function titleOf(said: string): string {
@@ -127,10 +143,38 @@ export function createSavedSession({ home, store, chat, conversation, todo, jobs
   /** The last failure said, until a save works. */
   let failure: string | undefined
 
+  /**
+   * With nothing said there is no conversation to save, and what /commit goes by may have changed all the same: it goes
+   * into the last one saved, where the next screen takes it from, and its words and messages stay. With none saved,
+   * one is made only when there is something to commit.
+   */
+  async function carry(): Promise<void> {
+    const [last] = (await store.list()).saved
+    if (!last) {
+      const { changes } = await chat.save(hash)
+      // Nothing of the words or the messages: one just deleted is not brought back.
+      const { head, branch, hashes } = changes
+      const words = { said: [], lastMessage: '', wanted: [], decided: [], head, branch, hashes }
+      const nothing = { todo: createTodoList().save(), ended: { commands: [], explorers: [], unread: [] } }
+      if (changes.pending.length > 0) await store.save(NOTHING_SAID, { chat: { words, changes }, ...nothing })
+      return
+    }
+    const held = await store.read(last.id)
+    const { words, changes } = held.body.chat
+    // One saved since by another terminal holds what this one does not, which is taken along first.
+    await chat.inherit(changes, hash)
+    const now = (await chat.save(hash)).changes
+    if (Bun.deepEquals({ ...now, stamp: '', seen: [] }, { ...changes, stamp: '', seen: [] })) return
+    const inCourse = store.current() === last.id
+    held.take()
+    await store.save(last.title, { ...held.body, chat: { words, changes: now } })
+    if (!inCourse) store.startNew()
+  }
+
   async function write(): Promise<void> {
     const state = await chat.save(hash)
-    const [first] = state.said
-    if (first === undefined) return
+    const [first] = state.words.said
+    if (first === undefined) return carry()
     const messages = conversation.save()
     await store.save(titleOf(first), {
       chat: state,
@@ -144,14 +188,14 @@ export function createSavedSession({ home, store, chat, conversation, todo, jobs
     })
   }
 
-  /** Writes the conversation in course, unless saving is off or nothing was said. False when it could not. */
-  async function save(): Promise<boolean> {
+  /** Writes the conversation in course, unless saving is off. False when it could not. */
+  async function save(work = write): Promise<boolean> {
     if (!on) return true
     let saved = true
     // Also before the next message, as it takes a checkpoint of the tree.
     await ending.holding(async () => {
       try {
-        await write()
+        await work()
         failure = undefined
       } catch (error) {
         saved = false
@@ -164,14 +208,17 @@ export function createSavedSession({ home, store, chat, conversation, todo, jobs
     return saved
   }
 
+  /** Those saved, saying which files cannot be read. */
   async function listed() {
-    const { saved, broken } = await store.list()
-    if (broken.length > 0) print(`\nThese files are broken or of another version, and are left as they are:\n${broken.map((path) => `  ${visible(path)}`).join('\n')}`)
-    return saved
+    const found = await store.list()
+    if (found.broken.length > 0) print(`\nThese files are broken or of another version, and are left as they are:\n${found.broken.map((path) => `  ${visible(path)}`).join('\n')}`)
+    return found
   }
 
+  type Listed = Awaited<ReturnType<typeof listed>>
+
   /** Takes a saved conversation in the place of the one in course, whole or not at all. */
-  async function restore({ id, title, savedAt }: Awaited<ReturnType<typeof listed>>[number]): Promise<void> {
+  async function restore({ id, title, savedAt }: Listed['saved'][number]): Promise<void> {
     const held = await store.read(id)
     const { body } = held
     const messages = body.conversation
@@ -204,7 +251,7 @@ export function createSavedSession({ home, store, chat, conversation, todo, jobs
       `\n${formatReopened({
         title,
         savedAt,
-        said: body.chat.said.slice(-3),
+        said: body.chat.words.said.slice(-3),
         answer: messages && lastAnswer(messages.messages),
         tasks: todo().open(),
         moved,
@@ -216,6 +263,23 @@ export function createSavedSession({ home, store, chat, conversation, todo, jobs
     )
     print(formatContext(conversation.context()))
   }
+
+  const nothing = ({ broken }: Listed, otherwise: string) =>
+    broken.length > 0 ? 'None of the saved conversations of this project can be read' : otherwise
+
+  /** Goes on with the last one. False when there is none. */
+  async function continueLast(found?: Listed): Promise<boolean> {
+    const listing = found ?? (await listed())
+    const [last] = listing.saved
+    if (!last) {
+      print(`\n${nothing(listing, 'No conversation of this project is saved yet')}, so this is a new one.`)
+      return false
+    }
+    await restore(last)
+    return true
+  }
+
+  const unreadBefore = (error: unknown) => print(`\nWhat was left to commit before could not be read: ${cleanLines(formatError(error))}`)
 
   return {
     save,
@@ -236,19 +300,20 @@ export function createSavedSession({ home, store, chat, conversation, todo, jobs
 
     /** `/continue`: one of those saved is opened or deleted. */
     async continueMenu(): Promise<void> {
-      const saved = await listed()
-      if (saved.length === 0) return print('\nNo conversation of this project is saved.')
+      const listing = await listed()
+      const { saved } = listing
+      if (saved.length === 0) return print(`\n${nothing(listing, 'No conversation of this project is saved')}.`)
       const current = store.current()
 
       const id = await prompts.select<string>({
         message: 'Which saved conversation?',
-        options: saved.map(({ id, title, savedAt }) => ({ value: id, label: clean(title), hint: `${formatWhen(savedAt)}${id === current ? ', this one' : ''}` })),
+        options: saved.map(({ id, title, savedAt }) => ({ value: id, label: upright(clean(title)), hint: `${formatWhen(savedAt)}${id === current ? ', this one' : ''}` })),
       })
       if (prompts.isCancel(id)) return
       const picked = saved.find((one) => one.id === id)!
 
       const action = await prompts.select<'open' | 'delete' | 'cancel'>({
-        message: clean(picked.title),
+        message: upright(clean(picked.title)),
         options: [
           { value: 'open', label: 'Open it' },
           { value: 'delete', label: 'Delete it' },
@@ -259,9 +324,11 @@ export function createSavedSession({ home, store, chat, conversation, todo, jobs
       if (prompts.isCancel(action) || action === 'cancel') return
 
       if (action === 'delete') {
-        const sure = await prompts.confirm({ message: `Delete “${clean(picked.title)}”? It cannot be brought back.`, initialValue: false })
+        const sure = await prompts.confirm({ message: `Delete “${upright(clean(picked.title))}”? It cannot be brought back.`, initialValue: false })
         if (prompts.isCancel(sure) || sure !== true) return
         await store.remove(picked.id)
+        // What /commit goes by is of the project, so it does not go with the file. The one in course is not brought back.
+        await save(picked.id === current ? carry : write)
         return print(picked.id === current && on ? '\nDeleted. This conversation goes on, and is saved again with your next message.' : '\nDeleted.')
       }
 
@@ -274,12 +341,36 @@ export function createSavedSession({ home, store, chat, conversation, todo, jobs
       if (left && !on) print('The one you were in was not saved, as saving is off.')
     },
 
-    /** `--continue`: the last one of this project, as the screen opens. */
-    async continueLast(): Promise<void> {
-      const [last] = await listed()
-      if (!last) return print('\nNo conversation of this project is saved yet, so this is a new one.')
-      await restore(last)
+    /**
+     * As the screen opens. What `/commit` goes by is taken from the last one saved, whether it is gone on with or not
+     * (`goOn`, of `--continue`). Nothing here stops the screen from opening.
+     */
+    async open(goOn: boolean): Promise<void> {
+      let found: Listed | undefined
+      try {
+        found = await listed()
+        const [last] = found.saved
+        if (last) await chat.inherit((await store.read(last.id)).body.chat.changes, hash)
+      } catch (error) {
+        unreadBefore(error)
+      }
+      if (goOn) {
+        try {
+          if (await continueLast(found)) return
+        } catch (error) {
+          print(`\n${formatError(error)}`)
+        }
+      }
+      try {
+        const { files, held } = await chat.waiting()
+        if (files.length > 0) print(`\n${formatWaiting(files, held !== undefined)}`)
+      } catch (error) {
+        unreadBefore(error)
+      }
     },
+
+    /** `--continue`: the last one of this project. */
+    continueLast,
 
     /** `/autosave`: applies at once, and for next time. */
     async autosave(to: string | undefined): Promise<void> {

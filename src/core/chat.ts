@@ -13,7 +13,7 @@ import type { Answer } from './phases/triage.ts'
 import { blocks, differences, snapshot } from './phases/verify.ts'
 import { problems, TEST_CASES, UPDATE_DOCS, work, type Author, type Outcome, type WorkDependencies } from './phases/work.ts'
 import type { History, Project, Shell, Workspace } from './project.ts'
-import { byFile, keptOf, outcomeOf, type SavedChat } from './saved-chat.ts'
+import { byFile, keptOf, outcomeOf, type SavedChanges, type SavedChat } from './saved-chat.ts'
 import { ChatTurn, DOUBTFUL_RISK, HIGH_RISKS, REPLY_LANGUAGE, type Triage } from './schemas.ts'
 import { since } from './since.ts'
 import { stoppableShell, stoppableVerifier } from './stoppable.ts'
@@ -83,7 +83,9 @@ const GO_ON =
 /** Nobody said what risks a change made outside has, and in doubt it is reviewed. */
 const MOVED_RISK = { item: 6, reason: 'files changed here are not as they were when the conversation was closed' }
 
-const committable = (status: Outcome['status']) => status === 'verified' || status === 'unverified'
+const committable = (status: Outcome['status'] | undefined) => status === 'verified' || status === 'unverified'
+/** How many states a save remembers it came from. An older one that is opened again is only taken with more care. */
+const KEPT_STAMPS = 500
 
 /** The reports as the agent reads them. `now`: the tree as it is, to say what changed since each one started. */
 function handedOver(reports: Report[], now: Map<string, string>): string {
@@ -184,12 +186,18 @@ export function createChat({ conversation, project, workspace, history, tasks, j
   let last: Outcome | undefined
   /** What a review blocks, until a later one finds it fixed. */
   let blocked: { files: Set<string>; problems: string } | undefined
+  /** Some of `unreviewed` are there only because they moved while closed, until a review concludes on them. */
+  let moved = false
+  /** The state last saved, the ones it came from, and what it held. */
+  let stamp: string | undefined
+  const seen = new Set<string>()
+  let stamped: string | undefined
 
   async function uncommitted(): Promise<string[]> {
     await workspace.checkpoint()
     const changes = await workspace.changes()
     for (const set of [pending, theirs, byChecks, unreviewed]) for (const file of set) if (!changes.includes(file)) set.delete(file)
-    if (unreviewed.size === 0) unjudged = []
+    if (unreviewed.size === 0) [unjudged, moved] = [[], false]
     // Undone by hand or committed, there is nothing left to block.
     if (blocked && ![...blocked.files].some((file) => changes.includes(file))) blocked = undefined
     return changes
@@ -303,6 +311,8 @@ export function createChat({ conversation, project, workspace, history, tasks, j
     const context = await projectContext(project)
     // After the checks, so what they leave behind is not taken for the work of the message.
     const tree = await snapshot(workspace)
+    // What the agent itself changes is told from this one, which has the carried files too.
+    const start = new Map(tree)
     // As if this message had changed them, so they are checked and reviewed with it.
     const carried = new Set(unreviewed)
     for (const file of carried) tree.delete(file)
@@ -311,6 +321,12 @@ export function createChat({ conversation, project, workspace, history, tasks, j
     let found: ChatTurn['large']
     /** The risks the agent named for what it changed. Undefined until it answers. */
     let named: Triage['risks'] | undefined
+    /** Whether the agent changed something in the message, apart from what the checks and the format did. */
+    let touched = false
+    /** As the agent leaves the tree, before anything of the program writes in it. */
+    const look = async () => {
+      touched ||= differences(start, await snapshot(workspace)).length > 0
+    }
     let handed = false
     /** The reports that go before the prompt, once. Taken as the agent is run, so it has them whatever comes of it. */
     async function withReports(prompt: string): Promise<string> {
@@ -323,10 +339,12 @@ export function createChat({ conversation, project, workspace, history, tasks, j
     }
     const worker: AgentRunner = {
       async run(request) {
-        const response = await conversation.run({ ...request, prompt: await withReports(request.prompt) }).catch((error: unknown) => {
+        const response = await conversation.run({ ...request, prompt: await withReports(request.prompt) }).catch(async (error: unknown) => {
           if (error instanceof AgentError) unjudged.push(...(error.risks ?? []))
+          await look()
           throw error
         })
+        await look()
         const said = response.data as ChatTurn
         found = said.large
         unjudged.push(...said.risks, ...(response.risks ?? []))
@@ -392,7 +410,9 @@ export function createChat({ conversation, project, workspace, history, tasks, j
       changed(outcome.files, tree)
       for (const file of outcome.checkFiles ?? []) byChecks.add(file)
       if (outcome.files.length > 0) {
-        last = outcome
+        // A message that only had what moved while closed checked does not finish what had not ended well.
+        const unfinished = moved && !touched && !committable(last?.status)
+        if (!unfinished) last = moved && !touched ? { ...outcome, commit: outcome.commit ?? last?.commit } : outcome
         ;[wanted, decided] = [[], []]
       }
 
@@ -402,7 +422,9 @@ export function createChat({ conversation, project, workspace, history, tasks, j
       else unreviewed.clear()
       if (outcome.review?.status === 'rejected') {
         blocked = { files: new Set([...(blocked?.files ?? []), ...outcome.files]), problems: problems(outcome.review) }
-      } else if (outcome.review?.status === 'approved') blocked = undefined
+      }
+      // Nor does the review of what only moved lift a block: a chat that was never closed would not run one.
+      else if (outcome.review?.status === 'approved' && (touched || !moved)) blocked = undefined
 
       return { ...outcome, tokens, ...(named ? { risks: named } : {}) }
     }
@@ -483,7 +505,7 @@ export function createChat({ conversation, project, workspace, history, tasks, j
   }
 
   /** Where the project is, to know later if it moved. */
-  async function position(hash: (text: string) => string): Promise<Pick<SavedChat, 'head' | 'branch' | 'hashes'>> {
+  async function position(hash: (text: string) => string): Promise<Pick<SavedChanges, 'head' | 'branch' | 'hashes'>> {
     await workspace.checkpoint()
     const [head, branch, tree] = await Promise.all([history.forkOf('HEAD'), history.branch(), snapshot(workspace)])
     return { head, branch, hashes: [...tree].map(([file, diff]) => ({ file, hash: hash(diff) })) }
@@ -492,22 +514,88 @@ export function createChat({ conversation, project, workspace, history, tasks, j
   /** It forgets nothing, not even a file that has no changes now: that is for the next message or commit. */
   async function save(hash: (text: string) => string): Promise<SavedChat> {
     const at = await position(hash)
-    return {
-      said: [...said],
-      lastMessage,
-      wanted: [...wanted],
-      decided: [...decided],
-      ...(note ? { note } : {}),
+    const changes = {
       pending: [...pending],
       theirs: [...theirs],
       byChecks: [...byChecks],
       unjudged: [...unjudged],
       unreviewed: [...unreviewed],
+      moved,
       broken,
       ...(blocked ? { blocked: { files: [...blocked.files], problems: blocked.problems } } : {}),
       ...(last ? { last: keptOf(last) } : {}),
       ...at,
     }
+    const content = JSON.stringify(changes)
+    if (content !== stamped) {
+      if (stamp) seen.add(stamp)
+      stamp = hash(JSON.stringify([...seen, content]))
+      stamped = content
+    }
+    return {
+      words: { said: [...said], lastMessage, wanted: [...wanted], decided: [...decided], ...(note ? { note } : {}), ...at },
+      changes: { stamp: stamp!, seen: [...seen].slice(-KEPT_STAMPS), ...changes },
+    }
+  }
+
+  /** Whether all a saved state held is known here, as this one is it or came from it. */
+  const knows = (other: string) => other === stamp || seen.has(other)
+
+  /**
+   * Takes a saved state of the project along with the one in use, so that it only holds back more: nothing of it is
+   * let go. `now`: the uncommitted files, as hashes of their diffs. One already known is left out, or it would bring
+   * back what was solved since.
+   */
+  function absorb(other: SavedChanges, now: Map<string, string>): void {
+    if (knows(other.stamp)) return
+    const inUse = [...pending].filter((file) => now.has(file))
+    const unknown = other.pending.filter((file) => !pending.has(file))
+    const theirLast = other.last && outcomeOf(other.last)
+
+    if (inUse.length === 0) {
+      if (unknown.length > 0) last = theirLast
+    } else {
+      if (theirLast && committable(last?.status) && !committable(theirLast.status)) last = theirLast
+      // Neither message covers what the other changed.
+      if (last && unknown.some((file) => now.has(file))) last = { ...last, commit: undefined }
+    }
+
+    for (const file of other.pending) pending.add(file)
+    for (const file of other.theirs) theirs.add(file)
+    for (const file of other.byChecks) byChecks.add(file)
+    for (const file of other.unreviewed) unreviewed.add(file)
+    moved ||= other.moved
+    broken ||= other.broken
+    if (other.blocked) {
+      blocked = {
+        files: new Set([...(blocked?.files ?? []), ...other.blocked.files]),
+        problems: [...new Set([blocked?.problems, other.blocked.problems])].filter(Boolean).join('\n'),
+      }
+    }
+
+    // Nothing checked them as they are now, so they are treated as those of a message that broke.
+    const since = differences(byFile(other.hashes), now)
+    const unchecked = other.pending.filter((file) => since.includes(file) && now.has(file))
+    const risks = [...unjudged, ...other.unjudged, ...(unchecked.length > 0 ? [MOVED_RISK] : [])]
+    unjudged = risks.filter((risk, at) => risks.findIndex((one) => one.item === risk.item && one.reason === risk.reason) === at)
+    if (unchecked.length > 0) {
+      broken = true
+      moved = true
+      for (const file of unchecked) unreviewed.add(file)
+    }
+
+    for (const one of [...other.seen, other.stamp]) seen.add(one)
+    stamped = undefined
+    known = undefined
+  }
+
+  /**
+   * As the screen opens: what `/commit` goes by is of the project, so it is taken from the last conversation saved,
+   * without its words.
+   */
+  async function inherit(changes: SavedChanges, hash: (text: string) => string): Promise<void> {
+    const at = await position(hash)
+    absorb(changes, byFile(at.hashes))
   }
 
   /**
@@ -519,43 +607,24 @@ export function createChat({ conversation, project, workspace, history, tasks, j
     return () => take(saved, at)
   }
 
-  function take(saved: SavedChat, at: Awaited<ReturnType<typeof position>>): { moved: string[]; elsewhere: boolean } {
+  function take({ words, changes }: SavedChat, at: Awaited<ReturnType<typeof position>>): { moved: string[]; elsewhere: boolean } {
     const now = byFile(at.hashes)
-    const moved = differences(byFile(saved.hashes), now)
-    const elsewhere = saved.head !== at.head || saved.branch !== at.branch
+    const since = differences(byFile(words.hashes), now)
+    const elsewhere = words.head !== at.head || words.branch !== at.branch
 
-    said = [...saved.said]
-    lastMessage = saved.lastMessage
-    ;[wanted, decided] = [[...saved.wanted], [...saved.decided]]
-    note = [saved.note, movedNote(moved, elsewhere)].filter(Boolean).join('\n\n') || undefined
+    said = [...words.said]
+    lastMessage = words.lastMessage
+    ;[wanted, decided] = [[...words.wanted], [...words.decided]]
+    note = [words.note, movedNote(since, elsewhere)].filter(Boolean).join('\n\n') || undefined
     known = undefined
-
-    for (const file of saved.pending) pending.add(file)
-    for (const file of saved.theirs) theirs.add(file)
-    for (const file of saved.byChecks) byChecks.add(file)
-    for (const file of saved.unreviewed) unreviewed.add(file)
-    unjudged.push(...saved.unjudged)
-    broken ||= saved.broken
-    if (saved.blocked) {
-      blocked = {
-        files: new Set([...(blocked?.files ?? []), ...saved.blocked.files]),
-        problems: [...new Set([blocked?.problems, saved.blocked.problems])].filter(Boolean).join('\n'),
-      }
-    }
-    if (saved.last && (!last || !committable(saved.last.status))) last = outcomeOf(saved.last)
-
-    // Nothing checked them as they are now, so they are treated as those of a message that broke.
-    const unchecked = saved.pending.filter((file) => moved.includes(file) && now.has(file))
-    if (unchecked.length > 0) {
-      broken = true
-      for (const file of unchecked) unreviewed.add(file)
-      unjudged.push(MOVED_RISK)
-    }
-    return { moved, elsewhere }
+    absorb(changes, now)
+    return { moved: since, elsewhere }
   }
 
   return {
     save,
+    knows,
+    inherit,
     restoring,
     restore: async (saved: SavedChat, hash: (text: string) => string) => (await restoring(saved, hash))(),
     /** Goes to the agent with the next message. */
@@ -569,6 +638,12 @@ export function createChat({ conversation, project, workspace, history, tasks, j
     async held(): Promise<string | undefined> {
       const files = await changedFiles()
       return files.length > 0 ? refusalOf(files) : undefined
+    },
+    /** The files there are to commit, and why `commit` would refuse them, if so. */
+    async waiting(): Promise<{ files: string[]; held?: string }> {
+      const files = await changedFiles()
+      const held = files.length > 0 ? refusalOf(files) : undefined
+      return { files, ...(held ? { held } : {}) }
     },
     large,
     judge,

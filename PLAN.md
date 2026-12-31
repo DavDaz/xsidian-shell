@@ -1310,8 +1310,8 @@ David asked to use more of what Strands gives instead of copying gentle-shell, a
 - The messages, from `takeSnapshot({ include: ['messages'] })`. Not the system prompt, which each message sets again.
 - The tokens they take of the window, and the model.
 - The task list.
-- Of `core/chat.ts`: what the person said, `lastMessage`, `wanted`, `decided`, `note`, `pending`, `theirs`, `byChecks`, `unjudged`, `unreviewed`, `broken`, `blocked`, and of `last` only what `/commit` reads.
-- The commit of `HEAD`, the branch and a hash of the diff of each uncommitted file, to know if the project moved.
+- Of `core/chat.ts`, in two halves. The words of the conversation: what the person said, `lastMessage`, `wanted`, `decided`, `note`. What `/commit` goes by, which is of the project (see "After the verification"): `pending`, `theirs`, `byChecks`, `unjudged`, `unreviewed`, `moved`, `broken`, `blocked`, and of `last` only what `/commit` reads.
+- In each half, the commit of `HEAD`, the branch and a hash of the diff of each uncommitted file, to know if the project moved.
 
 **What is not saved:** approvals, which are asked again; the result of the checks, which run again; background commands and explorers, which end with the program. The agent is told that those ended.
 
@@ -1360,11 +1360,22 @@ David asked to use more of what Strands gives instead of copying gentle-shell, a
 
 - A program killed in the middle of a message goes back to the message before. What that message had newly changed is in the tree and is not taken by `/commit`. Ctrl-C while a command of the agent runs ends at once, and so does this.
 - Closing the terminal during a save also reaches the Git commands it runs, so it may fail and leave the one before.
-- With nothing said, nothing is saved: after `/judge` or `/resume` alone, what they left to commit is not known the next time.
-- With saving turned off, a file saved before keeps its older state: a later block is not in it.
+- With saving turned off, a file saved before keeps its older state: a later block is not in it. Each screen that opens still takes that state, so a block solved since is back. `/autosave off` does not reach a screen already open elsewhere, which goes on saving.
 - A Git repository rooted above the home folder could show the files to the read-only agents. As with the key, `ls` of the folder in the shell is not refused.
-- Each save writes the whole conversation again and runs Git once for each uncommitted file, so it takes longer as they grow. Not measured.
+- Each save writes the whole conversation again and runs Git once for each uncommitted file, so it takes longer as they grow. Measured by the verifier: 1.5 s with 150 uncommitted files and 3 s with 600. A signal waits 2 s, so then the last message may be lost, with the file whole.
 - A secret that a command printed stays in the file unless it has the shape of a key of Amazon Bedrock.
+- Two terminals: a screen that opens takes the state saved last. What only the other one blocked is not in it until its conversation is opened with `/continue`.
+- A state older than 30 days is deleted with its file: nothing of it is left to commit, and what it blocked is forgotten.
+
+**After the verification** (2026-12-31). An independent verification of the built program met S14 and found S4 broken: a block, an unfinished change or a commit message could be lost or swapped by closing and opening again.
+
+- **What `/commit` goes by is of the project,** as `/new` already treated it. Every opening of the screen takes it from the newest readable saved conversation (`chat.inherit`), with the rule of a project that moved, and none of its words. Every save then holds it whole. `/continue` changes words, messages, tasks and notes.
+- **Telling a solved block from a forgotten one.** Each saved state has a stamp, a hash of what it holds and of the stamps it came from, and lists those (the last 500). Opening a conversation whose stamp is the one in use, or in that list, takes nothing of its `/commit` half: the one in use had all of it, so what is gone was solved. A stamp that is not there (a file deleted, another terminal, saving off) is taken along, and only holds back more: the sets are added, the block stays, an unfinished status wins, and a commit message that does not cover both sides is dropped.
+- **What moved does not finish what was unfinished.** Files carried into a message because they moved while closed made its outcome the last change, even when the agent changed nothing. Until a review concludes on them, such a message replaces the last change only when that one could be committed, and its approval lifts no block: a chat never closed would not run that review. So a block on a file fixed by hand while closed stays until the agent changes something and a review approves it, or the person commits it. What the agent changed is read as it answers, so that the format command does not count.
+- **With nothing said,** as after `/commit` or `/judge` on a new screen, the `/commit` half goes into the newest saved conversation, whose words stay. With none saved, one titled `(nothing said)` is made if there is something to commit, holding only that half. Deleting a conversation from `/continue` keeps it the same way, with none of the words or messages of the deleted one.
+- **The first read does not wait for the opening.** What is typed before it is dropped, so `cli.ts` reads at once and hands the message on when the saved state has been taken.
+- **A differential test** (`test/saved-differential.test.ts`) plays random stories on a screen never closed and on one closed and opened again, and fails when the second accepts a commit the first refuses. It found the loss with nothing said and nothing saved, and the block lifted by the review of what moved. It does not play deletions, two terminals or saving turned off.
+- **Smaller ones:** a key is not taken out of the signature or the redacted content of a thought, which are binary and checked by the provider; the fields of saved blocks are checked, as Strands takes them as they come; `--continue` with only broken files says they cannot be read; `tidy` goes on past a folder it cannot read; `~name/` of the user of the home counts as `~` for the key and the conversations (18,135 commands compared with the policy before: 876 differ, all of them in that form, now blocked); controls that turn the direction of a saved text are shown.
 
 ## Resume a document in gentle-shell
 

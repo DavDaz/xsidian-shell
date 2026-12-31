@@ -208,7 +208,9 @@ The conversation of the screen outlives the program: a terminal that closes with
 - Where the project was: the commit, the branch and a hash of the change of each uncommitted file, never the change itself.
 - The names of the background commands and explorers that were running.
 
-Nothing is saved until you say something. Not saved: approvals, which are asked again; the result of the checks, which run again; and background commands and explorers, which end with the program.
+A conversation is kept once you say something in it. Before that, what `/commit` goes by goes into the last saved one, or, with none, into one titled `(nothing said)` if there is something to commit. Not saved: approvals, which are asked again; the result of the checks, which run again; and background commands and explorers, which end with the program.
+
+**What `/commit` goes by is of the project,** not of one conversation. Each time the screen opens, with `--continue` or without, it takes it from the last saved one, and when something was left to commit it says so in a line. `/continue` brings back the words, the messages and the tasks of another, and never lets through a commit that the screen would refuse.
 
 **Where, and for how long.** In `~/.xsidian-shell/conversations/`, a folder for each project, outside all of them. Only your user can read the files. Each is kept 30 days, and at most 20 for each project; the others are deleted as the screen opens.
 
@@ -217,16 +219,18 @@ Nothing is saved until you say something. Not saved: approvals, which are asked 
 **Going on with one.** `xsidian-shell --continue` opens the last one of the project, and `/continue` lists them, newest first, with the first thing you said and when. The one you pick replaces the conversation in course, which is saved first, and stops its [explorers in the background](#in-the-background), as `/new` does. [Background commands](#background-commands) go on. It then shows your last messages, the last answer, the tasks left, and what `/commit` would refuse.
 
 - **The project is as it was:** everything goes on, `/commit` included.
-- **It moved** (another commit or branch, or an uncommitted file that changed): you are told, and the agent is told to read the files again. A file it had changed, and that is not as it left it, is not committed until a message has it checked and reviewed.
+- **It moved** (another commit or branch, or an uncommitted file that changed): you are told, and the agent is told to read the files again. A file it had changed, and that is not as it left it, is not committed until a message has it checked and reviewed. When that change had not ended well, or a review blocked it, a message that changes nothing does not finish it or lift the block, also when you fixed it by hand: ask the agent to go on with it, or commit it yourself.
 - **What a review blocked stays blocked,** until a review finds it fixed or its files have no changes.
 - The agent is told which background commands and explorers ended, and which reports it never got.
 - With another model than the one it was held with, it goes on with the one in use, without the earlier thoughts.
 
-**Deleting.** `/continue`, pick one and `Delete it`. Deleting the folder `~/.xsidian-shell/conversations` deletes them all.
+**Deleting.** `/continue`, pick one and `Delete it`: what `/commit` goes by stays. Deleting the folder `~/.xsidian-shell/conversations` deletes them all, and that too.
 
-**Turning it off.** `/autosave off` applies at once and for every project, until `/autosave on`. Nothing more is written, and the files there are stay until they are 30 days old or you delete them. One saved before keeps the state it had then: what was blocked or changed afterwards is not in it.
+**Turning it off.** `/autosave off` applies at once and for every project, until `/autosave on`. Nothing more is written, and the files there are stay until they are 30 days old or you delete them. One saved before keeps the state it had then: what was blocked or changed afterwards is not in it, and a screen that opens still takes what `/commit` goes by from it. A screen already open in another terminal goes on saving until it is closed or told the same.
 
-A save that fails is said and the conversation goes on. A file that is broken or from another version is named, not opened and not overwritten. The same conversation open in two terminals goes on as two files.
+A save that fails is said and the conversation goes on. A file that is broken or from another version is named, not opened and not overwritten. The same conversation open in two terminals goes on as two files, and a screen that opens takes what `/commit` goes by from the one saved last.
+
+A save takes longer with many uncommitted files: about 1.5 s with 150 of them and 3 s with 600. A program ended by a signal waits 2 s for it, so with that many the last message may be lost; the file stays whole.
 
 ### Choosing the model
 

@@ -6,7 +6,7 @@ import { GitHistory } from '../src/adapters/git-history.ts'
 import { GitProject } from '../src/adapters/git-project.ts'
 import { GitWorkspace } from '../src/adapters/git-workspace.ts'
 import { openConversations } from '../src/adapters/conversations.ts'
-import { createEnding, createSavedSession, SavedSession } from '../src/adapters/saved-session.ts'
+import { createEnding, createSavedSession, openSaved, SavedSession } from '../src/adapters/saved-session.ts'
 import { loadSettings } from '../src/adapters/settings.ts'
 import { createShell } from '../src/adapters/shell.ts'
 import { createStrandsConversation } from '../src/adapters/strands/agent.ts'
@@ -179,7 +179,7 @@ test('a message is saved with its messages, tasks and what was left running, tit
   await say(`where\n\tis it? ${'and more '.repeat(20)}`)
 
   const saved = body(files(home)[0]!)
-  expect(saved.chat.said).toHaveLength(1)
+  expect(saved.chat.words.said).toHaveLength(1)
   expect(saved.conversation.model).toBe('demo/one')
   expect(JSON.stringify(saved.conversation.messages)).toContain('It is in a.ts.')
   expect(saved.todo).toEqual({ tasks: [{ id: 1, title: 'Check the owner', status: 'in_progress' }], next: 2 })
@@ -196,7 +196,7 @@ test('a message that fails is saved too', async () => {
 
   await say('where is it?').catch(() => {})
 
-  expect(body(files(home)[0]!).chat.said).toEqual(['where is it?'])
+  expect(body(files(home)[0]!).chat.words.said).toEqual(['where is it?'])
 })
 
 test('a save that fails is said once for each reason, stops nothing, and is said again after one that worked', async () => {
@@ -494,7 +494,7 @@ test('/autosave off writes nothing more, keeps the files and is remembered', asy
   await session.autosave('ON')
 
   // At once, with what was said meanwhile.
-  expect(body(file!).chat.said).toEqual(['first', 'second'])
+  expect(body(file!).chat.words.said).toEqual(['first', 'second'])
   expect((await loadSettings(home)).saveConversations).toBeUndefined()
   await expect(session.autosave('maybe')).rejects.toThrow('Write /autosave on or /autosave off')
 })
@@ -522,4 +522,238 @@ test('old conversations that cannot be deleted are said, and nothing waits for i
 
   expect(later.join()).toContain('Old conversations could not be deleted:')
   expect(printed).toEqual([])
+})
+
+const blockedByReview = expect.objectContaining({ status: 'unavailable', reason: expect.stringContaining('the review blocks') })
+
+/** A conversation whose change a review blocked, and the program that goes on after it. */
+async function blocked() {
+  const first = await program({ turns: [editing, risky] })
+  await first.say('only the owner may read them')
+  return first
+}
+
+test('a screen that opens fresh takes what /commit goes by from the newest conversation, and says it in a line', async () => {
+  const first = await blocked()
+
+  const next = await program({ root: first.root, home: first.home, turns: [answer('Hello.')] })
+  await next.session.open(false)
+
+  expect(next.printed).toEqual(['\nLeft to commit from before: a.ts. /commit would refuse it for now, and says why.'])
+  expect(await next.commit()).toEqual(blockedByReview)
+  await next.say('hello')
+  const saved = files(first.home).map(body).find((one) => one.chat.words.said[0] === 'hello')
+  expect(saved.chat.changes).toMatchObject({ pending: ['a.ts'], blocked: { files: ['a.ts'] } })
+  // The words and the messages of the earlier one stay in it.
+  expect(JSON.stringify(saved.conversation.messages)).not.toContain('only the owner')
+})
+
+test('what can be committed is said too, and nothing when nothing waits', async () => {
+  const first = await program({ turns: [editing, answer('Changed a.ts.')] })
+  const none = await program({ root: first.root, home: first.home })
+  await none.session.open(false)
+  expect(none.printed).toEqual([])
+  await first.say('make it two')
+
+  const next = await program({ root: first.root, home: first.home })
+  await next.session.open(false)
+
+  expect(next.printed).toEqual(['\nLeft to commit from before: a.ts. /commit commits it.'])
+})
+
+test('--continue says it with the conversation, and not twice', async () => {
+  const first = await blocked()
+
+  const next = await program({ root: first.root, home: first.home })
+  await next.session.open(true)
+
+  expect(next.said()).toContain('Going on with: only the owner may read them')
+  expect(next.said()).not.toContain('Left to commit from before')
+  expect(await next.commit()).toEqual(blockedByReview)
+})
+
+test('a commit with nothing said is kept for the next screen', async () => {
+  const first = await program({ turns: [editing, answer('Changed a.ts.')] })
+  await first.say('make it two')
+  const second = await program({ root: first.root, home: first.home })
+  await second.session.open(false)
+  await second.session.during(second.commit)
+
+  const third = await program({ root: first.root, home: first.home })
+  await third.session.open(false)
+
+  expect(third.printed).toEqual([])
+  const [file] = files(first.home)
+  expect(files(first.home)).toHaveLength(1)
+  expect(body(file!).chat.words.said).toEqual(['make it two'])
+  expect(body(file!).chat.changes.pending).toEqual([])
+})
+
+test('what another terminal saved since is not written over by one with nothing said', async () => {
+  const first = await program({ turns: [editing, answer('Changed a.ts.')] })
+  await first.say('make it two')
+  const idle = await program({ root: first.root, home: first.home })
+  await idle.session.open(false)
+  const other = await program({ root: first.root, home: first.home, turns: [{ name: 'edit', input: { path: 'b.ts', edits: [{ oldText: '1', newText: '2' }] } }, risky] })
+  await other.session.open(false)
+  await Bun.sleep(2)
+  await other.say('change b')
+
+  await idle.session.during(async () => {})
+
+  const next = await program({ root: first.root, home: first.home })
+  await next.session.open(false)
+  expect(await next.commit()).toEqual(blockedByReview)
+})
+
+test('when what was left to commit cannot be read, it is said and the screen opens', async () => {
+  const { session, home, said } = await program()
+  write(home, '.xsidian-shell/conversations', 'not a folder')
+
+  await session.open(false)
+
+  expect(said()).toContain('What was left to commit before could not be read:')
+  expect(said()).toContain('is not a folder')
+})
+
+test('--continue with only a broken file does not say that none is saved', async () => {
+  const one = await program()
+  await one.say('first talk')
+  const [file] = files(one.home)
+  writeFileSync(file!, '{')
+
+  const next = await program({ root: one.root, home: one.home })
+  await next.session.open(true)
+
+  expect(next.said()).toContain(file!)
+  expect(next.said()).toContain('None of the saved conversations of this project can be read, so this is a new one.')
+  expect(next.said()).not.toContain('No conversation of this project is saved')
+  await next.session.continueMenu()
+  expect(next.said()).not.toContain('No conversation of this project is saved')
+})
+
+test('a key is taken out of everything but the signature and the redacted content of a thought', async () => {
+  const one = await program()
+  await one.say('first talk')
+  const kept = body(files(one.home)[0]!)
+  const store = openSaved(one.home, one.root)
+  // As base64 of binary may read.
+  const proof = `ABSK${'A1b2'.repeat(8)}`
+  const content = [
+    { reasoning: { text: `I saw ${proof}`, signature: proof, redactedContent: proof } },
+    { toolUse: { name: 'x', toolUseId: '1', input: { reasoning: { signature: proof }, signature: proof } } },
+  ]
+
+  await store.save(`use ${proof}`, { ...kept, conversation: { ...kept.conversation, messages: [{ role: 'assistant', content, metadata: { signature: proof } }] } })
+
+  const written = files(one.home).map(body).find((held) => held.conversation.messages.length === 1)!
+  expect(written.conversation.messages[0]).toEqual({
+    role: 'assistant',
+    content: [
+      { reasoning: { text: 'I saw [API key]', signature: proof, redactedContent: proof } },
+      { toolUse: { name: 'x', toolUseId: '1', input: { reasoning: { signature: '[API key]' }, signature: '[API key]' } } },
+    ],
+    metadata: { signature: '[API key]' },
+  })
+})
+
+test.each([
+  ['a call with nothing in it', (message: any) => (message.content = [{ toolUse: {} }])],
+  ['a text that is not one', (message: any) => (message.content = [{ text: 5 }])],
+  ['a thought that is not one', (message: any) => (message.content = [{ reasoning: 5 }])],
+  ['metadata that is not one', (message: any) => (message.metadata = 5)],
+  ['a result with a text that is not one', (message: any) => (message.content = [{ toolResult: { toolUseId: '1', status: 'success', content: [{ text: 5 }] } }])],
+])('messages with %s are refused, and the conversation in use stays', async (_, change) => {
+  const other = await program()
+  await other.say('broken talk')
+  rewrite(files(other.home)[0]!, (saved) => change(saved.conversation.messages[0]))
+  const next = await program({ root: other.root, home: other.home })
+  await next.say('my talk')
+  const messages = JSON.stringify(next.conversation.save())
+  next.answers.push(option(1), 'open')
+
+  await expect(next.session.continueMenu()).rejects.toThrow(/cannot be opened/)
+
+  expect(JSON.stringify(next.conversation.save())).toBe(messages)
+  expect(next.forgotten()).toBe(0)
+})
+
+test('controls that turn the direction of a text are not printed from a saved conversation', async () => {
+  const first = await program({ model: 'demo/\u202Eeno', turns: [editing, answer('Changed \u2067a.ts.')] })
+  await first.say('make \u202Eit two')
+  write(first.root, 'c\u202Ed.ts', 'x\n')
+
+  const next = await program({ root: first.root, home: first.home })
+  next.answers.push(option(0), 'delete', false)
+  await next.session.continueMenu()
+  await next.session.continueLast()
+
+  const shown = next.said() + JSON.stringify(next.asked)
+  expect(shown).not.toMatch(/\p{Bidi_Control}/u)
+  expect(shown).toContain('make \\u{202e}it two')
+  expect(shown).toContain('demo/\\u{202e}eno')
+  expect(shown).toContain('c\\u{202e}d.ts')
+  expect(shown).toContain('Changed \\u{2067}a.ts.')
+})
+
+/** A judgment whose correction of a.ts ended badly, on a screen where nothing is said. */
+const judged = (screen: Awaited<ReturnType<typeof program>>) =>
+  screen.session.during(() =>
+    screen.chat.judge('HEAD', async () => {
+      write(screen.root, 'a.ts', '2\n')
+      const correction = { status: 'failed' as const, summary: 'fixed', checks: [], files: ['a.ts'], diff: '' }
+      return { status: 'escalated', checks: [], moved: [], findings: [], rounds: 1, files: ['a.ts'], corrections: [correction], tokens: { input: 0, output: 0, total: 0, cached: 0, cacheWrite: 0 } }
+    }),
+  )
+
+test('what a judgment left to commit is kept though nothing was said, and the next message goes in the same file', async () => {
+  const first = await program()
+  await judged(first)
+  expect(files(first.home)).toHaveLength(1)
+
+  const next = await program({ root: first.root, home: first.home })
+  await next.session.open(false)
+
+  expect(next.said()).toContain('Left to commit from before: a.ts. /commit would refuse it')
+  expect(await next.commit()).toMatchObject({ status: 'unavailable', reason: expect.stringContaining('ended as failed') })
+  await first.say('what happened?')
+  expect(files(first.home)).toHaveLength(1)
+  expect((await first.store.list()).saved.map(({ title }) => title)).toEqual(['what happened?'])
+})
+
+test.each([
+  ['the newest one, from a screen with nothing said', false],
+  ['the one in course', true],
+])('deleting %s keeps what /commit goes by', async (_, inCourse) => {
+  const older = await program()
+  await older.say('old talk')
+  const first = await program({ root: older.root, home: older.home, turns: [editing, risky] })
+  await first.session.open(false)
+  await Bun.sleep(2)
+  await first.say('only the owner may read them')
+  const screen = inCourse ? first : await program({ root: older.root, home: older.home })
+  if (!inCourse) await screen.session.open(false)
+  screen.answers.push(option(0), 'delete', true)
+
+  await screen.session.continueMenu()
+
+  expect((await screen.store.list()).saved.map(({ title }) => title)).toEqual(['old talk'])
+  const next = await program({ root: older.root, home: older.home })
+  await next.session.open(false)
+  expect(await next.commit()).toEqual(blockedByReview)
+})
+
+test('deleting the only conversation keeps what /commit goes by and none of what was said in it', async () => {
+  const first = await blocked()
+  first.answers.push(option(0), 'delete', true)
+
+  await first.session.continueMenu()
+
+  const [file] = files(first.home)
+  expect(files(first.home)).toHaveLength(1)
+  expect(readFileSync(file!, 'utf8')).not.toContain('only the owner')
+  expect((await first.store.list()).saved.map(({ title }) => title)).toEqual(['(nothing said)'])
+  const next = await program({ root: first.root, home: first.home })
+  await next.session.open(false)
+  expect(await next.commit()).toEqual(blockedByReview)
 })

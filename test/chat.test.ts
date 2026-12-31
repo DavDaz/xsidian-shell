@@ -1039,6 +1039,9 @@ const hash = (text: string) => createHash('sha256').update(text).digest('hex')
 
 type Options = NonNullable<Parameters<typeof setup>[0]>
 
+/** What a save writes, as it is read back. */
+const kept = async (chat: Awaited<ReturnType<typeof setup>>['chat']) => SavedChat.parse(JSON.parse(JSON.stringify(await chat.save(hash))))
+
 /** The program closed and opened again on the same project. `meanwhile`: what happens to it in between. */
 async function reopened(first: Awaited<ReturnType<typeof setup>>, options: Options = {}, meanwhile?: (root: string) => void) {
   const saved = JSON.parse(JSON.stringify(await first.chat.save(hash))) as unknown
@@ -1064,18 +1067,16 @@ test('saves what was said and what changed, with hashes and never the diff', asy
 
   const saved = await first.chat.save(hash)
 
-  expect(saved).toMatchObject({
-    said: ['Which format? CSV', 'make it two'],
-    lastMessage: 'make it two',
-    wanted: [],
+  expect(saved.words).toMatchObject({ said: ['Which format? CSV', 'make it two'], lastMessage: 'make it two', wanted: [], branch: 'main' })
+  expect(saved.changes).toMatchObject({
     pending: ['a.ts'],
     theirs: [],
     broken: false,
     last: { status: 'unverified', commit: 'feat: two', review: 'approved' },
     branch: 'main',
   })
-  expect(saved.head).toBe(execFileSync('git', ['rev-parse', 'HEAD'], { cwd: first.root, encoding: 'utf8' }).trim())
-  expect(saved.hashes.map(({ file }) => file)).toEqual(['a.ts', 'b.ts'])
+  expect(saved.changes.head).toBe(execFileSync('git', ['rev-parse', 'HEAD'], { cwd: first.root, encoding: 'utf8' }).trim())
+  expect(saved.changes.hashes.map(({ file }) => file)).toEqual(['a.ts', 'b.ts'])
   expect(JSON.stringify(saved)).not.toContain('+two')
   expect(SavedChat.parse(saved)).toEqual(saved)
 })
@@ -1198,7 +1199,7 @@ test('what is blocked is let go when its files have no changes', async () => {
   const next = await reopened(first, {}, (root) => write(root, 'a.ts', '1\n'))
 
   expect(await next.commit()).toMatchObject({ status: 'unavailable', reason: expect.stringContaining('nothing xsidian-shell changed') })
-  expect((await next.chat.save(hash)).blocked).toBeUndefined()
+  expect((await next.chat.save(hash)).changes.blocked).toBeUndefined()
 })
 
 test('a pending file undone by hand is told to the agent and holds nothing else back', async () => {
@@ -1266,7 +1267,7 @@ test('works in a repository without commits, and sees the first one', async () =
   await first.say('hello')
 
   const same = await reopened(first)
-  expect(same.saved.head).toBeUndefined()
+  expect(same.saved.words.head).toBeUndefined()
   expect(same.restored).toEqual({ moved: [], elsewhere: false })
 
   const later = await reopened(same, {}, (root) => git(root, 'commit', '--quiet', '-m', 'init'))
@@ -1375,4 +1376,218 @@ test('a restore that is prepared takes nothing until it is applied', async () =>
 
   expect(apply()).toEqual({ moved: [], elsewhere: false })
   expect(await next.chat.held()).toContain('the review blocks')
+})
+
+test('opening an older conversation after a restart keeps what a later one had blocked', async () => {
+  const first = await setup({ turns: [changing('a.ts', 'two\n'), changing('a.ts', 'three\n', risk)], reviews: [refusal] })
+  await first.say('make it two')
+  const older = await kept(first.chat)
+  first.chat.reset()
+  await first.say('make it three')
+  expect(await first.commit()).toEqual(blockedByReview)
+  const later = await kept(first.chat)
+
+  const next = await setup({ turns: [talking], reuse: first.root })
+  await next.chat.inherit(later.changes, hash)
+  await next.chat.restore(older, hash)
+  await next.say('have it checked')
+
+  expect(await next.commit()).toEqual(blockedByReview)
+})
+
+test('going on with a conversation does not turn an unfinished change into one to commit', async () => {
+  const unfinished: Turn = (root) => (write(root, 'a.ts', 'half\n'), answer('Half done.', { done: false }))
+  const first = await setup({ turns: [unfinished] })
+  await first.say('do it all')
+  const next = await reopened(first, {}, (root) => write(root, 'a.ts', 'half\n// by hand\n'))
+  await next.say('thanks')
+
+  expect((await next.commit()).status).toBe('unavailable')
+})
+
+test('a restored change is not committed with the message of one already committed', async () => {
+  const first = await setup({ turns: [changing('a.ts', 'two\n', { commit: 'fix: change a' })] })
+  await first.say('change a')
+  const saved = SavedChat.parse(await first.chat.save(hash))
+
+  const next = await setup({ turns: [changing('b.ts', 'two\n', { commit: 'fix: change b' })], reuse: first.root })
+  await next.say('change b')
+  await next.commit()
+  await next.chat.restore(saved, hash)
+
+  expect(await next.commit()).toMatchObject({ status: 'committed', message: 'fix: change a' })
+})
+
+const solved = { requirements: [{ id: 'R1', verdict: 'met', reason: 'seen' }, { id: 'R2', verdict: 'met', reason: 'fixed' }], findings: [] }
+
+/** The program opened again as the screen opens: with what the newest saved conversation says of the project. */
+async function opened(state: SavedChat, root: string, options: Options = {}) {
+  const next = await setup({ turns: [talking], ...options, reuse: root })
+  await next.chat.inherit(state.changes, hash)
+  return next
+}
+
+test('as it opens it takes what /commit goes by and none of the words, and saves it whole', async () => {
+  const first = await setup({ turns: [changing('a.ts', 'two\n', { ...risk, commit: 'feat: two' })], reviews: [refusal] })
+  first.chat.answered('Which format?', 'CSV')
+  await first.say('make it two')
+
+  const next = await opened(await kept(first.chat), first.root)
+
+  expect(await next.chat.waiting()).toEqual({ files: ['a.ts'], held: expect.stringContaining('the review blocks') })
+  const saved = await next.chat.save(hash)
+  expect(saved.words).toMatchObject({ said: [], lastMessage: '', wanted: [], decided: [] })
+  expect(saved.words.note).toBeUndefined()
+  expect(saved.changes).toMatchObject({ pending: ['a.ts'], blocked: { files: ['a.ts'] }, last: { status: 'rejected', commit: 'feat: two' } })
+  await next.say('where is it?')
+  expect(next.requests[0]?.prompt).toBe('where is it?')
+})
+
+test('what moved while closed is held back as it opens, with no conversation opened', async () => {
+  const first = await setup({ turns: [changing('a.ts', '2\n')] })
+  await first.say('make it two')
+  const saved = await kept(first.chat)
+  write(first.root, 'a.ts', '3\n')
+
+  const next = await opened(saved, first.root)
+
+  expect((await next.chat.waiting()).held).toContain(movedReason)
+})
+
+test('a block that a later review solved is not brought back by opening an older conversation', async () => {
+  const first = await setup({ turns: [changing('a.ts', '2\n', risk), changing('a.ts', '3\n')], reviews: [refusal, solved] })
+  await first.say('read them all')
+  const blockedThen = await kept(first.chat)
+  first.chat.reset()
+  await first.say('check the owner')
+
+  const next = await opened(await kept(first.chat), first.root)
+  await next.chat.restore(blockedThen, hash)
+
+  expect((await next.commit()).status).toBe('committed')
+})
+
+test('the same is so in the program that solved it', async () => {
+  const first = await setup({ turns: [changing('a.ts', '2\n', risk), changing('a.ts', '3\n')], reviews: [refusal, solved] })
+  await first.say('read them all')
+  const blockedThen = await kept(first.chat)
+  first.chat.reset()
+  await first.say('check the owner')
+
+  await first.chat.restore(blockedThen, hash)
+
+  expect((await first.commit()).status).toBe('committed')
+})
+
+test('what a conversation holds that the one in use never saw still holds the commit back', async () => {
+  const first = await setup({ turns: [changing('a.ts', '2\n', risk)], reviews: [refusal] })
+  await first.say('read them all')
+  const lost = await kept(first.chat)
+
+  // Its file was deleted, or it was saved by another terminal: the next one opens without it.
+  const next = await setup({ turns: [changing('b.ts', '2\n', { commit: 'fix: b' })], reuse: first.root })
+  await next.say('change b')
+  await next.chat.restore(lost, hash)
+
+  expect((await next.commit()).status).toBe('unavailable')
+})
+
+test('a commit message that does not cover all that is restored is not used', async () => {
+  const first = await setup({ turns: [changing('a.ts', 'two\n', { commit: 'fix: change a' })] })
+  await first.say('change a')
+  const saved = await kept(first.chat)
+  const next = await setup({ turns: [changing('b.ts', 'two\n', { commit: 'fix: change b' })], reuse: first.root })
+  await next.say('change b')
+
+  await next.chat.restore(saved, hash)
+
+  expect(await next.commit()).toMatchObject({ status: 'committed', message: 'chore: change a.ts and 1 more file' })
+})
+
+test('a change that broke before any other, edited by hand while closed, is not committed after a message that changes nothing', async () => {
+  const broke: Turn = (root) => {
+    write(root, 'a.ts', '2\n')
+    throw new TypeError('broken')
+  }
+  const first = await setup({ turns: [broke] })
+  await first.say('do it').catch(() => {})
+  const next = await reopened(first, {}, (root) => write(root, 'a.ts', '3\n'))
+  await next.say('thanks')
+
+  expect((await next.commit()).status).toBe('unavailable')
+})
+
+test('an unfinished change stays so through a second closing, until the agent changes something', async () => {
+  const unfinished: Turn = (root) => (write(root, 'a.ts', 'half\n'), answer('Half done.', { done: false }))
+  const first = await setup({ turns: [unfinished] })
+  await first.say('do it all')
+  const second = await reopened(first, {}, (root) => write(root, 'a.ts', 'half\n// by hand\n'))
+
+  const third = await reopened(second, { turns: [talking, changing('a.ts', 'whole\n', { commit: 'fix: finish' })] })
+  await third.say('thanks')
+  expect((await third.commit()).status).toBe('unavailable')
+  await third.say('finish it')
+
+  expect(await third.commit()).toMatchObject({ status: 'committed', message: 'fix: finish' })
+})
+
+test('a message that only has moved files checked keeps the message of the commit', async () => {
+  const first = await setup({ turns: [changing('a.ts', '2\n', { commit: 'feat: two' })] })
+  await first.say('make it two')
+  const next = await reopened(first, {}, (root) => write(root, 'a.ts', '3\n'))
+
+  await next.say('go on')
+
+  expect(await next.commit()).toMatchObject({ status: 'committed', message: 'feat: two' })
+})
+
+test('a block on another file than the older conversation changed still holds its commit back after a restart', async () => {
+  const first = await setup({ turns: [changing('b.ts', 'two\n'), changing('a.ts', 'three\n', risk)], reviews: [refusal] })
+  await first.say('change b')
+  const older = await kept(first.chat)
+  first.chat.reset()
+  await first.say('change a')
+  expect(await first.commit()).toEqual(blockedByReview)
+
+  const next = await opened(await kept(first.chat), first.root)
+  await next.chat.restore(older, hash)
+
+  expect(await next.commit()).toEqual(blockedByReview)
+})
+
+const doubt = { requirements: [], findings: [] }
+/** A block on a.ts, and a last change, on b.ts, that could be committed by itself. */
+const blockedThenOther = () => setup({ turns: [changing('a.ts', 'three\n', risk), changing('b.ts', 'two\n')], reviews: [refusal, doubt] })
+
+test.each(['a.ts', 'b.ts'])('a block is not lifted by a message that only has %s, moved while closed, reviewed again', async (edited) => {
+  const first = await blockedThenOther()
+  await first.say('change a')
+  await first.say('change b')
+
+  const next = await reopened(
+    first,
+    { turns: [talking, changing('a.ts', 'four\n', { commit: 'fix: the owner' })], reviews: [solved] },
+    (root) => write(root, edited, 'by hand\n'),
+  )
+  await next.say('have it checked')
+  expect(await next.commit()).toEqual(blockedByReview)
+  await next.say('fix it')
+
+  expect(await next.commit()).toMatchObject({ status: 'committed', message: 'fix: the owner' })
+})
+
+test('what moved is still not finished by a review after the agent stopped short of it', async () => {
+  const first = await blockedThenOther()
+  await first.say('change a')
+  await first.say('change b')
+  const stops: Turn = (root) => {
+    write(root, 'b.ts', 'half\n')
+    throw new AgentError('Out of turns', FAKE_TOKENS, 2)
+  }
+  const next = await reopened(first, { turns: [stops, talking], reviews: [solved] }, (root) => write(root, 'a.ts', 'by hand\n'))
+  await next.say('go on')
+
+  await next.say('thanks')
+
+  expect((await next.commit()).status).toBe('unavailable')
 })

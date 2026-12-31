@@ -1292,7 +1292,10 @@ test('on the screen what is no longer kept is deleted as it opens', async () => 
   const root = createHash('sha256').update(project).digest('hex').slice(0, 32)
   const id = '00000000-0000-4000-8000-000000000000'
   const body = { chat: {}, todo: { tasks: [], next: 1 }, ended: { commands: [], explorers: [], unread: [] } }
-  const chat = { said: ['old'], lastMessage: 'old', wanted: [], decided: [], pending: [], theirs: [], byChecks: [], unjudged: [], unreviewed: [], broken: false, hashes: [] }
+  const chat = {
+    words: { said: ['old'], lastMessage: 'old', wanted: [], decided: [], hashes: [] },
+    changes: { stamp: 'old', seen: [], pending: [], theirs: [], byChecks: [], unjudged: [], unreviewed: [], moved: false, broken: false, hashes: [] },
+  }
   write(home, `.xsidian-shell/conversations/${root}/${id}.json`, JSON.stringify({ version: 1, id, root: project, savedAt: '2020-01-01T00:00:00.000Z', title: 'old', body: { ...body, chat } }))
 
   const program = await opened(home, project)

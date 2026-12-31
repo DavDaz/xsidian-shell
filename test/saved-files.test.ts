@@ -360,3 +360,24 @@ test('one that is read becomes the file in course only once it is taken', async 
   expect(store.current()).toBe(first)
   expect(files(home)).toHaveLength(2)
 })
+
+test('tidy goes on with the other folders when one cannot be read, and says it', async () => {
+  const home = tempDirectory()
+  const folders: string[] = []
+  for (const root of ['/work/one', '/work/two', '/work/three']) {
+    await open(home, root).store.save(root, { said: [] })
+    folders.push(files(home).map(dirname).find((folder) => !folders.includes(folder))!)
+  }
+  const { store, time } = open(home)
+  time.set(Date.parse('2027-03-01T00:00:00Z'))
+  const locked = [...folders].sort()[1]!
+  chmodSync(locked, 0o000)
+
+  try {
+    await expect(store.tidy()).rejects.toThrow(locked)
+  } finally {
+    chmodSync(locked, 0o700)
+  }
+
+  expect(folders.filter((folder) => existsSync(folder))).toEqual([locked])
+})
