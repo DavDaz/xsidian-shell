@@ -204,11 +204,23 @@ test('what is in use is the model each agent runs with now, and the effort it is
 
   const current = actions.current()
 
-  expect(Object.keys(current).sort()).toEqual([...PHASES].sort())
+  // The agents of a review that follow the verifier are left to follow it.
+  expect(Object.keys(current).sort()).toEqual(PHASES.filter((phase) => !phase.startsWith('review-')).sort())
   expect(current.chat).toEqual({ model: 'demo/one' })
   // Ergo takes none.
   expect(current.plan).toEqual({ model: DEFAULT_MODEL })
   expect(current.verify).toEqual({ model: 'demo/two', effort: 'high' })
+})
+
+test('what is in use keeps an agent of a review that does not run as the verifier', () => {
+  const rows: Profile = { verify: { model: 'demo/two' }, 'review-risk': { model: 'demo/one' }, 'review-refuter': { effort: 'high' } }
+  const { actions } = session({ flags: { defaults: { name: 'everyday', rows }, model: undefined } })
+
+  const current = actions.current()
+
+  expect(current['review-risk']).toEqual({ model: 'demo/one' })
+  expect(current['review-refuter']).toEqual({ model: 'demo/two', effort: 'high' })
+  expect(current).not.toHaveProperty('review-validator')
 })
 
 test('the list of models is that of Bedrock and the packages, and says why one could not be read', async () => {
@@ -286,4 +298,13 @@ test('the session has a profile when it is the one in use with those rows, but t
 
   await actions.use('everyday', { chat: { model: 'demo/two' } })
   expect(actions.sessionHas({ name: 'everyday', rows: EVERYDAY })).toBe(false)
+})
+
+test('a review agent runs on what verify does, also when its own model is of no package', () => {
+  const rows: Profile = { verify: { model: 'demo/two', effort: 'high' }, 'review-risk': { model: 'demo/gone' }, 'review-refuter': { model: 'demo/one' } }
+  const { actions } = session({ flags: { defaults: { name: 'everyday', rows } } })
+
+  expect(actions.resolve({ name: 'everyday', rows }, 'review-risk')).toBe('demo/two')
+  expect(actions.resolve({ name: 'everyday', rows }, 'review-refuter')).toBe('demo/one')
+  expect(actions.resolve({ name: 'everyday', rows }, 'review-validator')).toBe('demo/two')
 })

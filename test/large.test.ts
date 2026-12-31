@@ -1447,3 +1447,16 @@ test('each task says which it is to whoever shows its work', async () => {
 
   expect(worker.requests.map((request) => request.about)).toEqual(['T1 Add the table', 'T2 Add the screen'])
 })
+
+test('the tasks of a risky feature have their lenses and their final review none', async () => {
+  const lensed = { ...approval, lenses: ['risk'], lensesReason: 'permissions' }
+  const { start, state, dependencies } = setup({ risks: risky, reviews: [lensed] })
+  const lens = fakeRunner({ findings: [] })
+  dependencies.verifier.lenses = { risk: lens.runner, resilience: lens.runner, readability: lens.runner, reliability: lens.runner }
+
+  const result = await start()
+
+  expect(result.status).toBe('finished')
+  expect(state.steps).toEqual(['plan', 'work', 'verify', 'review-risk', 'work', 'verify', 'review-risk', 'verify'])
+  expect(result.tokens.total).toBe(FAKE_TOKENS.total * 8)
+})

@@ -3,7 +3,7 @@
 // It knows nothing of files or of AWS.
 import { getKeybindings, Input, matchesKey, sliceByColumn, truncateToWidth, visibleWidth, wrapTextWithAnsi, type Component } from '@earendil-works/pi-tui'
 import { holdsKey, KEY_NOT_TAKEN } from '../bedrock-auth.ts'
-import { EFFORTS, PHASES, sameRows, type Effort, type NamedProfile, type Phase, type Profile, type Row } from '../config.ts'
+import { EFFORTS, isReview, PHASES, sameRows, type Effort, type NamedProfile, type Phase, type Profile, type Row } from '../config.ts'
 import type { Profiles } from '../profiles.ts'
 import { clean, cleanLines, formatError, visible } from '../report.ts'
 import { pad } from './agents.ts'
@@ -76,6 +76,12 @@ const AGENTS: Agent[] = [
   one('xsidian-ai-triage', 'triage', 'Sizes a request before anything is done.'),
   one('xsidian-ai-verify', 'verify', 'Reviews a risky change in a copy of the project.'),
   one('xsidian-ai-worker', 'work', 'Makes the changes: small ones, tasks, corrections and what is delegated.'),
+  one('review-risk', 'review-risk', 'Looks for what a change could expose, lose or break for good.'),
+  one('review-resilience', 'review-resilience', 'Looks at how a change behaves when something fails.'),
+  one('review-readability', 'review-readability', 'Looks at what others read or depend on: APIs, messages, docs.'),
+  one('review-reliability', 'review-reliability', 'Looks for wrong behavior that no test pins.'),
+  one('review-refuter', 'review-refuter', 'Tries to disprove what would block a change.'),
+  one('review-validator', 'review-validator', 'Checks the correction of what a review blocked.'),
 ]
 
 /** The view opens on the orchestrator. */
@@ -488,8 +494,13 @@ export function createProfilesView({ saved: given, actions, close, redraw }: Pro
     const model = row?.model
     const effort = row?.effort
     // As `resolveModel` and `sentEffort` decide it.
-    const sent = effort !== undefined && (model === undefined || model === used) && Boolean(actions.efforts(used)?.includes(effort))
-    return { model, used, effort, sent, newModel: model !== saved?.model, newEffort: effort !== saved?.effort }
+    const follows = isReview(phase) && !model && !effort
+    const from = follows ? draft.verify : row
+    const taken = from?.effort !== undefined && (from.model === undefined || from.model === used) && Boolean(actions.efforts(used)?.includes(from.effort))
+    const sent = !follows && taken
+    /** The effort of verify that a review row which says nothing is sent. */
+    const inherited = follows && taken ? from!.effort : undefined
+    return { model, used, effort, sent, inherited, newModel: model !== saved?.model, newEffort: effort !== saved?.effort }
   }
 
   function modelValue(phase: Phase, width: number): string {
@@ -506,8 +517,11 @@ export function createProfilesView({ saved: given, actions, close, redraw }: Pro
 
   /** `wide`: it has a column, so there is room to say it in words. */
   function effortValue(phase: Phase, wide: boolean): string {
-    const { effort, sent, newEffort } = values(phase)
-    if (effort === undefined) return newEffort ? value('–', true) : wide ? dim('–') : ''
+    const { effort, sent, inherited, newEffort } = values(phase)
+    if (effort === undefined) {
+      const none = inherited ? `→ ${inherited}` : '–'
+      return newEffort ? value(none, true) : inherited || wide ? dim(none) : ''
+    }
     if (sent) return value(effort, newEffort)
     return value(`${effort}${wide ? ' (not sent)' : ' ✗'}`, newEffort, dim)
   }

@@ -16,6 +16,7 @@ function recorder() {
   const told: unknown[] = []
   const watch: RunWatch = {
     text: (text) => told.push(['text', text]),
+    thought: (text) => told.push(['thought', text]),
     call: (call) => told.push(['call', call]),
     result: (result) => told.push(['result', result]),
     end: (end) => told.push(['end', end]),
@@ -59,6 +60,15 @@ test('tells the words, then the call, then what it gave, then how it ended', asy
     ['result', { id: 'call-1-0', ok: true, output: 'three' }],
     ['end', expect.objectContaining({ turns: 2, tokens: expect.objectContaining({ total: 220 }) })],
   ])
+})
+
+test('tells what the model thinks as it does, also before the answer, and nothing of an empty thought', async () => {
+  const { told, run } = converse(playing({ ...add, think: 'I must add.', say: 'Looking.' }, { ...add, think: ' ' }, { ...report, think: 'It is three.' }))
+
+  await run()
+
+  const said = (told as [string, unknown][]).filter(([kind]) => kind !== 'end').map(([kind, what]) => (typeof what === 'string' ? `${kind}: ${what}` : kind))
+  expect(said).toEqual(['thought: I must add.', 'text: Looking.', 'call', 'result', 'call', 'result', 'thought: It is three.'])
 })
 
 test('says what the run is about to whoever makes its watch', async () => {

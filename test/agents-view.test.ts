@@ -1,4 +1,5 @@
 // The view of /agents and Alt+A: the runs of the agents, and what the one pointed at did.
+import { agentName } from '../src/adapters/tui/steps.ts'
 import { afterEach, expect, test } from 'bun:test'
 import { createScreen, type Screen } from '../src/adapters/tui/screen.ts'
 import type { RunWatch } from '../src/core/agent-runner.ts'
@@ -46,6 +47,7 @@ function three(screen: Screen) {
   read(planner, 'plan.ts')
   planner.end({ tokens: SPENT, turns: 1, ms: 72_000 })
   const worker = screen.watch('work', MODEL, 'T1 Add the table')
+  worker.thought!('Which table?')
   worker.text('Reading first.')
   read(worker, 'table.ts')
   const reviewer = screen.watch('verify', MODEL, 'review')
@@ -69,7 +71,7 @@ test('lists the runs, those at work first and then the newest, beside all the fi
   expect(worker).toBeGreaterThan(-1)
   expect(reviewer).toBeGreaterThan(worker!)
   expect(planner).toBeGreaterThan(reviewer!)
-  for (const part of ['ergo-1.0', 'Reading first.', '✓ read_file table.ts', 'content of table.ts']) expect(seen).toContain(part)
+  for (const part of ['ergo-1.0', 'Which table?', 'Reading first.', '✓ read_file table.ts', 'content of table.ts']) expect(seen).toContain(part)
   expect(seen).not.toContain('content of review.ts')
   expect(terminal.onScreen().split('\n').filter((line) => line.startsWith('│')).join('\n')).not.toContain('Delegating')
 })
@@ -317,4 +319,15 @@ test('asks the alternate screen for the same keys, where the terminal keeps them
 
   expect(terminal.written).toContain(`${ENTERS}\x1b[>7u`)
   expect(terminal.written).toContain(`\x1b[<u${LEAVES}`)
+})
+
+test('each review agent has its own name', () => {
+  expect((['review-risk', 'review-resilience', 'review-readability', 'review-reliability', 'review-refuter', 'review-validator'] as const).map(agentName)).toEqual([
+    'risk lens',
+    'resilience lens',
+    'readability lens',
+    'reliability lens',
+    'refuter',
+    'validator',
+  ])
 })

@@ -33,6 +33,14 @@ export const HIGH_RISKS = `1. Data or irreversible effects that cannot be rebuil
 5. Delivery or environment: installers, releases, CI, deployment, dependencies.
 6. No test would catch a regression in what changes.`
 
+/** The focused readings of a risky change. The names are gentle-shell's. */
+export const LENSES = ['risk', 'resilience', 'readability', 'reliability'] as const
+export type Lens = (typeof LENSES)[number]
+
+/** The agents of a review besides the verifier, each with a model of its own. */
+export const REVIEW_PHASES = ['review-risk', 'review-resilience', 'review-readability', 'review-reliability', 'review-refuter', 'review-validator'] as const
+export type ReviewPhase = (typeof REVIEW_PHASES)[number]
+
 /** For the agents that mark the risks. */
 export const DOUBTFUL_RISK = 'Count a doubtful case only when a short look cannot tell whether one of 1 to 5 applies.'
 
@@ -211,6 +219,25 @@ export const Review = z.object({
     )
     .optional()
     .describe('Only when you ran commands in a copy: your probes worth keeping as tests of the project'),
+  /** Loose, so that a name nobody knows does not lose the review. */
+  lenses: z.array(z.string()).optional().describe(`Only when you are asked to choose lenses: the ones pertinent to this change, of ${LENSES.join(', ')}`),
+  lensesReason: z.string().optional().describe('Only with lenses: what was touched and how, in one sentence'),
 })
 
 export type Review = z.infer<typeof Review>
+
+/** What a lens answers. */
+export const LensReport = z.object({ findings: Review.shape.findings })
+
+export type LensReport = z.infer<typeof LensReport>
+
+/** What the refuter answers about the blockers it is given. */
+export const Refutation = z.object({
+  outcomes: z.array(
+    z.object({
+      id: z.string().describe('The id of the problem, as given'),
+      outcome: z.enum(['corroborated', 'refuted', 'inconclusive']),
+      reason: z.string().describe('What shows it, in one sentence'),
+    }),
+  ),
+})

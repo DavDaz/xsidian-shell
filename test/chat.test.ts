@@ -889,3 +889,14 @@ test.each([
   expect(await commit()).toMatchObject({ status: 'unavailable', reason: expect.stringMatching(why) })
   expect(await report()).toBeUndefined()
 })
+
+test('a review of the screen tells each of its agents under its own name', async () => {
+  const { say, run, steps } = await setup({ turns: [changing('a.ts', '2\n', risk)], reviews: [{ ...approval, lenses: ['risk'], lensesReason: 'permissions' }] })
+  const lens = fakeRunner({ findings: [] })
+  run.verifier.lenses = { risk: lens.runner, resilience: lens.runner, readability: lens.runner, reliability: lens.runner }
+
+  await say('only the owner may read them')
+
+  expect(steps).toEqual(['chat', 'verify', 'review-risk'])
+  expect(lens.requests).toHaveLength(1)
+})

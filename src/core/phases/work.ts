@@ -9,7 +9,7 @@ import { STOPPED } from '../stoppable.ts'
 import { NOT_STARTED, runChecks, type Check } from './checks.ts'
 import type { Exploration } from './explore.ts'
 import { findings, listAnswers, openDecisions, type Answer } from './triage.ts'
-import { blocks, correctsAgain, differences, proving, reviewChange, snapshot, type ProbeTest, type Verdict, type Verifier, type VerifyInput } from './verify.ts'
+import { blocks, correctsAgain, differences, proving, reviewChange, snapshot, type ProbeTest, type ReviewRun, type Verdict, type Verifier, type VerifyInput } from './verify.ts'
 
 const MAX_ATTEMPTS = 3
 const MAX_PROPOSED_CHECKS = 3
@@ -92,7 +92,8 @@ export interface WorkDependencies {
   verifier: Verifier
   /** Whether to spend a correction on what blocks the change. */
   correct(verdict: Verdict): Promise<boolean>
-  onReview(tokens: Tokens, turns: number, tools?: Record<string, number>, ms?: number): void
+  /** Once for each agent of a review, with its name. */
+  onReview(tokens: Tokens, turns: number, tools: Record<string, number> | undefined, ms: number | undefined, name: ReviewRun['name']): void
   /** When the person stops it: nothing more is run or asked. */
   signal?: AbortSignal
 }
@@ -479,7 +480,7 @@ export async function work(
     const input = { ...against!, checks, files, diff: await workspace.diff() }
     const result = await reviewChange(verifier, project, workspace, input, { first: verdict })
     spent.push(result.tokens)
-    onReview(result.tokens, result.turns, result.tools, result.ms)
+    for (const { name, tokens, turns, tools, ms } of result.runs) onReview(tokens, turns, tools, ms, name)
     return result.verdict
   }
 

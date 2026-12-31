@@ -2,6 +2,7 @@
 import { afterEach, expect, test } from 'bun:test'
 import { chmodSync, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { PHASES } from '../src/adapters/config.ts'
 import { renderDocument } from '../src/core/task-document.ts'
 import { fakeBedrock, REFUSED_KEY, type Answers } from './fake-bedrock.ts'
 import { modelEntry, modelSource } from './package-source.ts'
@@ -506,7 +507,7 @@ test('on the screen a profile used reaches the conversation, which keeps what wa
 
 test('on the screen the view edits, saves and keeps profiles, and makes one the default', async () => {
   const { send, press, sees, commands, stored, file, child } = await profiled({ mine: { chat: { model: 'demo/one' } }, other: {} })
-  const all = (row: object) => Object.fromEntries(['chat', 'explore', 'plan', 'triage', 'verify', 'work'].map((phase) => [phase, row]))
+  const all = (row: object) => Object.fromEntries(PHASES.map((phase) => [phase, row]))
   const before = file()
 
   await commands()
@@ -1147,4 +1148,67 @@ test('on the screen a command the agent writes over the folders above does not r
   const model = server.received.filter((request) => request.api === 'runtime')
   expect(model[1]!.body).toContain('Blocked, so it did not run')
   expect(model[1]!.body).not.toContain(KEY)
+}, 30_000)
+
+/**
+ * A model for the screen that changes a file with a risk and then answers every agent of its review. Each agent it is
+ * asked as is written to `asked`, with its model.
+ */
+const reviewing = (asked: string) => `import { appendFileSync } from 'node:fs'
+export default (xsidian) => {
+  class Reviewing extends xsidian.Model {
+    config = { modelId: 'reviewing' }
+    constructor(id) { super(); this.id = id }
+    updateConfig(config) { Object.assign(this.config, config) }
+    getConfig() { return this.config }
+    async *stream(messages, options) {
+      const said = JSON.stringify(options?.systemPrompt ?? '')
+      const results = messages.filter((message) => message.content.some((block) => block.type === 'toolResultBlock')).length
+      const who = said.includes('Your lens:') ? 'lens' : said.includes('Try to disprove') ? 'refuter' : said.includes('You check a change') ? 'verify' : 'chat'
+      const met = (id) => ({ id, verdict: 'met', reason: 'seen' })
+      const finding = { file: 'a.ts', line: 1, problem: 'No owner check', failingCase: 'Anyone reads it', severity: 'blocker' }
+      const validating = who === 'verify' && JSON.stringify(messages).includes('check of a correction')
+      let call
+      if (who === 'chat' && results === 0 && !JSON.stringify(messages).includes('These files are already changed')) call = ['edit', { path: 'a.ts', edits: [{ oldText: '1', newText: '2' }] }]
+      else if (who === 'chat') call = ['strands_structured_output', { done: true, summary: 'Answered.', checks: [], commit: '', risks: [{ item: 2, reason: 'permissions' }] }]
+      else if (who === 'lens') call = ['strands_structured_output', { findings: [finding] }]
+      else if (who === 'refuter') call = ['strands_structured_output', { outcomes: [{ id: 'B1', outcome: 'refuted', reason: 'guarded elsewhere' }] }]
+      else call = ['strands_structured_output', { requirements: [met(validating ? 'B1' : 'R1')], findings: [], lenses: ['risk'], lensesReason: 'who may read' }]
+      appendFileSync(${JSON.stringify(asked)}, who + ' ' + this.id + '\\n')
+      const [name, input] = call
+      yield { type: 'modelMessageStartEvent', role: 'assistant' }
+      yield { type: 'modelContentBlockStartEvent', start: { type: 'toolUseStart', name, toolUseId: 'call-' + messages.length } }
+      yield { type: 'modelContentBlockDeltaEvent', delta: { type: 'toolUseInputDelta', input: JSON.stringify(input) } }
+      yield { type: 'modelContentBlockStopEvent' }
+      yield { type: 'modelMessageStopEvent', stopReason: 'toolUse' }
+      yield { type: 'modelMetadataEvent', usage: { inputTokens: 1000, outputTokens: 10, totalTokens: 1010 } }
+    }
+  }
+  const models = ${JSON.stringify([modelEntry('one'), modelEntry('two'), modelEntry('three'), modelEntry('four')])}
+  xsidian.provider({ id: 'demo', models, create: (id) => new Reviewing(id) })
+}
+`
+
+test('on the screen a risky change is read by the lens chosen and its refuter, each on its own model', async () => {
+  const asked = join(tempDirectory(), 'asked')
+  const prepare = (project: string, home: string) => {
+    write(home, '.xsidian-shell/settings.json', '{"model":"demo/one"}')
+    write(project, 'xsidian-shell.config.json', JSON.stringify({ models: { verify: 'demo/two', 'review-risk': 'demo/three', 'review-refuter': 'demo/four' } }))
+    git(project, 'config', 'user.name', 't')
+    git(project, 'config', 'user.email', 't@t')
+    git(project, 'add', '--all')
+    git(project, 'commit', '--quiet', '-m', 'init')
+  }
+  const { send, sees, child } = await screen(reviewing(asked), prepare, [])
+
+  await send('make it two')
+  await sees('risk lens · three')
+  await sees('refuter · four')
+  await sees('Review: approved')
+  await sees('Lenses: risk. who may read')
+  await sees('Refuted: guarded elsewhere')
+  await send('/exit')
+
+  expect(await child.exited).toBe(0)
+  expect(readFileSync(asked, 'utf8').trim().split('\n')).toEqual(['chat one', 'chat one', 'verify two', 'lens three', 'refuter four'])
 }, 30_000)

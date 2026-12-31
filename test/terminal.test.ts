@@ -541,6 +541,9 @@ test('cancelling the offer leaves it', async () => {
 test.each([
   ['work', ['  · read_file a.ts', '  · read_skill tidy']],
   ['verify', ['  · read_file a.ts', '  · read_skill tidy']],
+  ['review-risk', ['  · read_file a.ts', '  · read_skill tidy']],
+  ['review-refuter', ['  · read_file a.ts', '  · read_skill tidy']],
+  ['review-validator', ['  · read_file a.ts', '  · read_skill tidy']],
   ['plan', ['  · read_skill tidy']],
   ['triage', []],
   ['explore', []],
@@ -549,6 +552,7 @@ test.each([
   const watch = consoleWatch((line) => printed.push(line), phase)
 
   watch.text('Looking.')
+  watch.thought?.('Hm.')
   watch.call({ id: '1', name: 'read_file', input: { path: 'a.ts' } })
   watch.result({ id: '1', ok: true, output: 'secret content' })
   watch.call({ id: '2', name: 'read_skill', input: { skill: 'tidy' } })

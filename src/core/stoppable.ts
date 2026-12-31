@@ -2,6 +2,7 @@
 import type { AgentRunner } from './agent-runner.ts'
 import type { Verifier } from './phases/verify.ts'
 import type { Shell } from './project.ts'
+import { LENSES, type Lens } from './schemas.ts'
 
 export const STOPPED = 'Stopped.'
 
@@ -14,15 +15,20 @@ export const stoppableShell = (shell: Shell, signal: AbortSignal): Shell => ({
 })
 
 export function stoppableVerifier(verifier: Verifier, signal: AbortSignal): Verifier {
-  const { probing } = verifier
+  const { probing, lenses, refuter, validator } = verifier
+  const stopped = (runner: AgentRunner) => stoppableRunner(runner, signal)
   return {
     ...verifier,
-    runner: stoppableRunner(verifier.runner, signal),
+    signal,
+    runner: stopped(verifier.runner),
+    ...(lenses ? { lenses: Object.fromEntries(LENSES.map((lens) => [lens, stopped(lenses[lens])])) as Record<Lens, AgentRunner> } : {}),
+    ...(refuter ? { refuter: stopped(refuter) } : {}),
+    ...(validator ? { validator: stopped(validator) } : {}),
     ...(probing
       ? {
-          probing: async (from?: string) => {
-            const copy = await probing(from)
-            return { ...copy, runner: stoppableRunner(copy.runner, signal) }
+          probing: async (from?: string, role?: 'validation') => {
+            const copy = await probing(from, role)
+            return { ...copy, runner: stopped(copy.runner) }
           },
         }
       : {}),

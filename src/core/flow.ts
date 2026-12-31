@@ -8,7 +8,7 @@ import { triage, type Answer } from './phases/triage.ts'
 import { smallBrief, smallReview, work, type Outcome, type WorkDependencies } from './phases/work.ts'
 import type { Project } from './project.ts'
 import { route, type Route } from './route.ts'
-import type { Question, Triage } from './schemas.ts'
+import type { Question, ReviewPhase, Triage } from './schemas.ts'
 
 export interface Findings {
   request: string
@@ -18,7 +18,7 @@ export interface Findings {
 }
 
 export interface Step {
-  name: 'triage' | 'explore' | 'plan' | 'work' | 'verify' | 'chat'
+  name: 'triage' | 'explore' | 'plan' | 'work' | 'verify' | 'chat' | ReviewPhase
   tokens: Tokens
   /** One entry per agent. */
   turns: number[]
@@ -128,7 +128,7 @@ export async function runFlow(dependencies: FlowDependencies, request: string): 
         onAttempt: (tokens, turns, tools, ms) => onStep({ name: 'work', tokens, turns: [turns], tools, ms }),
         verifier,
         correct,
-        onReview: (tokens, turns, tools, ms) => onStep({ name: 'verify', tokens, turns: [turns], tools, ms }),
+        onReview: (tokens, turns, tools, ms, name) => onStep({ name, tokens, turns: [turns], tools, ms }),
       },
       smallBrief(input),
       { review: smallReview(input), before },

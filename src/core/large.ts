@@ -525,7 +525,7 @@ class Run {
       onAttempt: (tokens, turns, tools, ms) => onStep({ name: 'work', tokens, turns: [turns], tools, ms }),
       verifier,
       correct,
-      onReview: (tokens, turns, tools, ms) => onStep({ name: 'verify', tokens, turns: [turns], tools, ms }),
+      onReview: (tokens, turns, tools, ms, name) => onStep({ name, tokens, turns: [turns], tools, ms }),
       signal,
     }
   }

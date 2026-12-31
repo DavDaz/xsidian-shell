@@ -48,7 +48,7 @@ function setup({ reviews = [met] as unknown[], replies = [done] as unknown[], co
     onReview: () => {},
     signal,
   }
-  return { verifier, worker, checkpoints, run: () => reviewFeature(dependencies, input) }
+  return { verifier, worker, checkpoints, dependencies, run: () => reviewFeature(dependencies, input) }
 }
 
 test('reviews everything since the feature started, without its document, and writes nothing', async () => {
@@ -163,3 +163,27 @@ test('once stopped, the feature gets no second correction', async () => {
   expect(worker.requests).toHaveLength(1)
 })
 
+
+test('the review of a whole feature has no lens nor refuter, and its correction is checked by the validator', async () => {
+  const lens = fakeRunner({ findings: [] })
+  const refuter = fakeRunner({ outcomes: [] })
+  const validator = fakeRunner({ requirements: [{ id: 'B1', verdict: 'met', reason: 'fixed' }], findings: [] })
+  const { run, verifier, dependencies } = setup({ reviews: [refused] })
+  dependencies.verifier = {
+    ...dependencies.verifier,
+    lenses: { risk: lens.runner, resilience: lens.runner, readability: lens.runner, reliability: lens.runner },
+    refuter: refuter.runner,
+    validator: validator.runner,
+  }
+  const named: string[] = []
+  dependencies.onReview = (_, __, ___, ____, name) => named.push(name)
+
+  const result = await run()
+
+  expect(result.verdict.status).toBe('approved')
+  expect(verifier.requests).toHaveLength(1)
+  expect(verifier.requests[0]!.instructions).not.toContain('lensesReason')
+  expect([lens.requests.length, refuter.requests.length, validator.requests.length]).toEqual([0, 0, 1])
+  expect(named).toEqual(['verify', 'review-validator'])
+  expect(result.tokens.total).toBe(FAKE_TOKENS.total * 3)
+})

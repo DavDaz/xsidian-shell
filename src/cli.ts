@@ -3,7 +3,7 @@ import { homedir } from 'node:os'
 import { parseArgs } from 'node:util'
 import { parseCommand, type Command } from './adapters/arguments.ts'
 import { holdsKey, KEY_NOT_TAKEN } from './adapters/bedrock-auth.ts'
-import { compactAtOf, CONFIG_FILE, defaultConfig, loadConfig, namesProvider, PHASES, readCompactAt, resolveModel, type Config, type ModelFlags, type Phase } from './adapters/config.ts'
+import { compactAtOf, CONFIG_FILE, defaultConfig, isReview, loadConfig, namesProvider, PHASES, readCompactAt, resolveModel, type Config, type ModelFlags, type Phase } from './adapters/config.ts'
 import { loadKey, type SavedKey } from './adapters/credentials.ts'
 import { GitHistory } from './adapters/git-history.ts'
 import { GitProject } from './adapters/git-project.ts'
@@ -37,12 +37,13 @@ import { completions, runSession } from './adapters/tui/session.ts'
 import { countRuns, formatStatus } from './adapters/tui/status.ts'
 import { createBackground } from './core/background.ts'
 import { XsidianError } from './core/errors.ts'
+import { LENSES, REVIEW_PHASES, type Lens } from './core/schemas.ts'
 import { createChat, type ChatRun } from './core/chat.ts'
 import { commitSmall } from './core/commit.ts'
 import { projectNotes } from './core/context.ts'
 import { runDoctor } from './core/doctor.ts'
 import { runFlow } from './core/flow.ts'
-import { addTokens, type Actions, type Tokens } from './core/agent-runner.ts'
+import { addTokens, type Actions, type AgentRunner, type Tokens } from './core/agent-runner.ts'
 import type { Project, Shell } from './core/project.ts'
 import { resumeLarge, startLarge, type LargeResult } from './core/large.ts'
 import pkg from '../package.json'
@@ -92,10 +93,12 @@ When the last task of a feature with a risk is done, a separate agent reviews al
 changed against every requirement, and what it blocks gets a correction, if you
 agree, and a second one if the same problem is still there, in a commit of its own.
 A change with a high risk is also checked by a separate agent, which runs its own
-probes in a temporary copy of the project. What it blocks gets a correction, if you
-agree, and a second one if the same problem is still there; a change still blocked
-is never committed by xsidian-shell. The tests it wrote are added to the project by
-the worker.
+probes in a temporary copy of the project. It then chooses which lenses read it too:
+risk, resilience, readability or reliability. What blocks is given to a refuter,
+which tries to disprove it. What still blocks gets a correction, if you agree,
+checked by a validator, and a second one if the same problem is still there; a
+change still blocked is never committed by xsidian-shell. The tests the first agent
+wrote are added to the project by the worker.
 resume continues the feature of the current branch, and can take the changes a
 task left uncommitted. Between tasks and on resume you can change something: the
 plan is rewritten and only the tasks it affects are done again. resume <feature>
@@ -201,6 +204,8 @@ function noteProfile(config: Config, flags: ModelFlags, loaded: Loaded, phases: 
   const changed = new Map<string, Phase[]>()
   for (const phase of phases) {
     const model = used(flags, phase)
+    // One of a review that runs as the verifier is not worth a word.
+    if (isReview(phase) && model === used(flags, 'verify')) continue
     if (model !== used({ ...flags, defaults: undefined }, phase)) changed.set(model, [...(changed.get(model) ?? []), phase])
   }
   if (!flags.defaults || changed.size === 0) return
@@ -240,20 +245,23 @@ async function openRun(flags: ModelFlags, front: Front, known?: Packages) {
   // The planner and the worker may read skills. The reviewer may not, so no skill has a say in its judgment.
   const planner = agent('plan', project, { skills })
   const worker = agent('work', project, { writer: { workspace, shell }, skills })
-  const reviewer = (read: Project, shell?: Shell) => agent('verify', read, { writer: shell && { shell } })
+  const reviewer = (read: Project, shell?: Shell, phase: Phase = 'verify') => agent(phase, read, { writer: shell && { shell } })
   const onBlocked = (command: string, reason: string) => print(`\nBlocked, not run (${reason}): ${visible(command)}`)
   const verifier = {
     runner: reviewer(project),
+    lenses: Object.fromEntries(LENSES.map((lens) => [lens, runner(`review-${lens}`)])) as Record<Lens, AgentRunner>,
+    refuter: runner('review-refuter'),
+    validator: runner('review-validator'),
     maxTurns: config.limits.verifyTurns,
     probeTurns: config.limits.probeTurns,
-    probing: (from?: string) =>
+    probing: (from?: string, role?: 'validation') =>
       openProbe(project.root, {
         from,
         loadExclusions,
         approve: (root) => createApprove(root, interactive, prompts),
         onBlocked,
         onRun: (command) => print(`\nRunning in the copy: ${visible(command)}`),
-        runner: reviewer,
+        runner: (copy, shell) => reviewer(copy, shell, role === 'validation' ? 'review-validator' : 'verify'),
       }),
   }
   const correct = createCorrect(interactive, prompts, print)
@@ -307,7 +315,7 @@ async function request(text: string, flags: ModelFlags, front: Front): Promise<b
   const { print, prompts } = front
   const { project, config, loaded, interactive, workspace, shell, worker, runner, retry, newCommand, verifier, correct, meter, onStep, onBaseline, large } =
     await openRun(flags, front)
-  noteProfile(config, flags, loaded, ['triage', 'explore', 'plan', 'work', 'verify'], print)
+  noteProfile(config, flags, loaded, ['triage', 'explore', 'plan', 'work', 'verify', ...REVIEW_PHASES], print)
 
   // Said before spending tokens. The flow checks again before it writes.
   if (interactive && (await new GitWorkspace(project.root, loadExclusions).changes()).length > 0) {
@@ -346,7 +354,7 @@ async function request(text: string, flags: ModelFlags, front: Front): Promise<b
 async function resume(feature: string | undefined, flags: ModelFlags, front: Front, signal?: AbortSignal, packages?: Packages): Promise<LargeResult> {
   const { config, loaded, large, meter } = await openRun(flags, front, packages)
   // On the screen the models in use are those of its header and of the steps.
-  if (!signal) noteProfile(config, flags, loaded, ['plan', 'work', 'verify'], front.print)
+  if (!signal) noteProfile(config, flags, loaded, ['plan', 'work', 'verify', ...REVIEW_PHASES], front.print)
   const result = await resumeLarge({ ...large, signal }, feature)
 
   front.print(`\n${formatLarge(result, signal !== undefined)}`)

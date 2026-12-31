@@ -36,6 +36,7 @@ function setup({
   format = undefined as string | undefined,
   author = undefined as Author | undefined,
   signal = undefined as AbortSignal | undefined,
+  agents = {} as Partial<WorkDependencies['verifier']>,
 } = {}) {
   const fake = fakeRunner(...replies)
   const commands: string[] = []
@@ -45,6 +46,7 @@ function setup({
   const verifier = fakeRunner(...reviews)
   const corrections: string[] = []
   const reviewed: number[] = []
+  const named: string[] = []
   const dependencies: WorkDependencies = {
     project: fakeProject(visible ?? files, contents),
     worker: worker ?? fake.runner,
@@ -69,9 +71,9 @@ function setup({
     maxTurns: 20,
     retry: async (check) => (offered.push(check.command), retries),
     onAttempt: (_, turns) => attempts.push(turns),
-    verifier: { runner: verifier.runner, maxTurns: 12 },
+    verifier: { runner: verifier.runner, maxTurns: 12, ...agents },
     correct: async (verdict) => (corrections.push(verdict.status), corrects),
-    onReview: (_, turns) => reviewed.push(turns),
+    onReview: (_, turns, __, ___, name) => (reviewed.push(turns), named.push(name)),
     signal,
   }
   const input: WorkInput = {
@@ -85,7 +87,7 @@ function setup({
   const asked = { context: 'NOTES', asked: 'Request:\nadd an alias', requirements: [{ id: 'R1', text: 'add an alias' }], risks: 'item 2' }
   const run = () => work(dependencies, smallBrief(input), { leftovers, expected: given, before, author, ...(review ? { review: asked } : {}) })
 
-  return { run, requests: fake.requests, reviews: verifier.requests, commands, remembered, attempts, offered, corrections, reviewed }
+  return { run, requests: fake.requests, reviews: verifier.requests, commands, remembered, attempts, offered, corrections, reviewed, named }
 }
 
 test('the worker writes, and a passing check verifies the change', async () => {
@@ -1076,4 +1078,24 @@ test('each attempt says which it is, and a correction that it is one', async () 
   const corrected = setup({ review: true, reviews: [refusal, fixed] })
   await corrected.run()
   expect(corrected.requests.map((request) => request.about)).toEqual([undefined, 'correction'])
+})
+
+test('each agent of a review is told apart, and what it spent is counted once', async () => {
+  const lensed = { ...approval, lenses: ['risk'], lensesReason: 'permissions' }
+  const lens = fakeRunner({ findings: [blocker] })
+  const refuter = fakeRunner({ outcomes: [{ id: 'B1', outcome: 'corroborated', reason: 'seen' }] })
+  const validator = fakeRunner(fixed)
+  const { run, named, reviews } = setup({
+    review: true,
+    reviews: [lensed],
+    agents: { lenses: { risk: lens.runner, resilience: lens.runner, readability: lens.runner, reliability: lens.runner }, refuter: refuter.runner, validator: validator.runner },
+  })
+
+  const outcome = await run()
+
+  expect(named).toEqual(['verify', 'review-risk', 'review-refuter', 'review-validator'])
+  expect([reviews.length, lens.requests.length, refuter.requests.length, validator.requests.length]).toEqual([1, 1, 1, 1])
+  // The worker and its correction, and the four of the review.
+  expect(outcome.tokens.total).toBe(FAKE_TOKENS.total * 6)
+  expect(outcome.review).toMatchObject({ status: 'approved', lenses: { ran: ['risk'], reason: 'permissions' } })
 })

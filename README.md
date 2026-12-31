@@ -130,7 +130,7 @@ Context ▰▰▱▱▱▱▱▱ 25% (133k to compact) · Spent 45k tokens, ~$0.
 
 The model is that of the conversation, followed by its [effort](#models-and-efforts-of-each-agent) when one is sent, such as `claude-sonnet-5-5 · high`. It says how much of the model's window the conversation takes, in yellow from 80%, how many tokens are left before the older messages are summarized by themselves, and what every agent spent since the screen opened, with those that failed and `/compact`. Both change as a run ends, not during it. `/new` empties the context and not what was spent. When a run used a model without a known price only the tokens are shown. While [explorers work in the background](#delegating) it says how many, such as `2 agents`, and while commands run there, such as `1 job`.
 
-**What it shows while it works.** What the agent says between tools appears with its format, and each tool it uses has a card: a glyph for the tool (`$` for a command, `≡` read, `✎` edit, `+` write, `⌕` grep, `⌖` find, `☷` ls), what it was asked, and a mark with the color of the frame: `·` yellow while it runs, `✓` green once it ends well, `✗` red when it fails and `–` dim when it was left without a result. A card shows only the call, and one that failed also the last 3 lines of what the tool gave. A command in a card is always whole, going on over more rows when it is long, and one left running says `(in the background)` after it. Explorers, the planner, the worker and the reviewer have a purple card of their own that says who the work is delegated to (`Delegating worker`), with what they work on, their model and their last 3 steps. While several work at once each card shows only its last step, so they fit, and the spinner counts them (`3 agents · 12s`). Once one ends well its card is one line, with the name in purple, its steps, tokens, cost and time; one that failed keeps why and its last steps, and one you stopped is marked `–`. When the agent [delegated](#delegating) them itself, the card of its call comes after theirs, once they are done, such as `✓ delegate explorer: map the store, map the routes`. An explorer [in the background](#delegating) has no card of its own here, only one line once it ends: `✓ explorer · map the store · 4 steps · 41k tokens · ~$0.041 · 12s`, `✗` with why, or `–` when you stopped it. **Ctrl+O** opens all of it, what ended included, with everything each tool gave, and closes it again. The terminal may jump to the end when you do. Expanding shows what the model was given, which may include private content of your files.
+**What it shows while it works.** What the agent thinks appears whole, in cyan italics, before what it does; the thoughts of the other agents are in their card once opened with Ctrl+O, and in [`/agents`](#the-agents). Only some models give their thoughts: the default one, Ergo, gave none when tried, Kimi K3.1 and gpt-oss do, and Claude only with an [effort](#models-and-efforts-of-each-agent) set. What the agent says between tools appears with its format, and each tool it uses has a card: a glyph for the tool (`$` for a command, `≡` read, `✎` edit, `+` write, `⌕` grep, `⌖` find, `☷` ls), what it was asked, and a mark with the color of the frame: `·` yellow while it runs, `✓` green once it ends well, `✗` red when it fails and `–` dim when it was left without a result. A card shows only the call, and one that failed also the last 3 lines of what the tool gave. A command in a card is always whole, going on over more rows when it is long, and one left running says `(in the background)` after it. Explorers, the planner, the worker and the reviewer have a purple card of their own that says who the work is delegated to (`Delegating worker`), with what they work on, their model and their last 3 steps. While several work at once each card shows only its last step, so they fit, and the spinner counts them (`3 agents · 12s`). Once one ends well its card is one line, with the name in purple, its steps, tokens, cost and time; one that failed keeps why and its last steps, and one you stopped is marked `–`. When the agent [delegated](#delegating) them itself, the card of its call comes after theirs, once they are done, such as `✓ delegate explorer: map the store, map the routes`. An explorer [in the background](#delegating) has no card of its own here, only one line once it ends: `✓ explorer · map the store · 4 steps · 41k tokens · ~$0.041 · 12s`, `✗` with why, or `–` when you stopped it. **Ctrl+O** opens all of it, what ended included, with everything each tool gave, and closes it again. The terminal may jump to the end when you do. Expanding shows what the model was given, which may include private content of your files.
 
 <a id="the-agents"></a>**The agents.** `/agents`, or **Alt+A** at any time, also while one works (not over [Models and profiles](#models-and-efforts-of-each-agent)), opens a view over the whole terminal: the runs of this session on the left, those at work first and then the newest, and on the right all that the one pointed at did, as it does it, with its model, steps and time, and its tokens and cost once it ends. The conversation is not listed, so a change that needed no plan, no review and no [delegate](#delegating) leaves the list empty.
 
@@ -222,6 +222,12 @@ Each agent may have a model and an effort, kept as profiles in `~/.xsidian-shell
 │   xsidian-ai-triage   inherit → global.amazon.ergo-1.0                  –              │
 │   xsidian-ai-verify   inherit → global.amazon.ergo-1.0                  low (not sent) │
 │   xsidian-ai-worker   global.anthropic.claude-haiku-5-5 *               –              │
+│   review-risk         inherit → global.amazon.ergo-1.0                  –              │
+│   review-resilience   inherit → global.amazon.ergo-1.0                  –              │
+│   review-readability  inherit → global.amazon.ergo-1.0                  –              │
+│   review-reliability  inherit → global.amazon.ergo-1.0                  –              │
+│   review-refuter      inherit → global.amazon.ergo-1.0                  –              │
+│   review-validator    inherit → global.amazon.ergo-1.0                  –              │
 │                                                                                        │
 │ The agent of the screen: it converses with you, edits and delegates.                   │
 │ Model: global.anthropic.claude-sonnet-5-5                                              │
@@ -230,7 +236,7 @@ Each agent may have a model and an effort, kept as profiles in `~/.xsidian-shell
 ╰────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
-The tabs are the profiles. Each row of the table is an agent: `orchestrator` is the agent of the screen (`chat` in the file), `xsidian-ai-worker` makes the changes (`work`), and `explore`, `plan`, `triage` and `verify` are the others. **The line of the columns, `Agent ▾`, can be pointed at too**: it stands for every agent, the orchestrator included. An empty row says `inherit` and what it comes to.
+The tabs are the profiles. Each row of the table is an agent: `orchestrator` is the agent of the screen (`chat` in the file), `xsidian-ai-worker` makes the changes (`work`), and `explore`, `plan`, `triage` and `verify` are the others. The six `review-…` ones are those of [a review](#lenses-refuter-and-validator), with the same name in the file: **one left empty takes the model and the effort of `verify`**. **The line of the columns, `Agent ▾`, can be pointed at too**: it stands for every agent, the orchestrator included. An empty row says `inherit` and what it comes to.
 
 Enter and `e` open a small window over the table, titled with what it changes and for whom. Enter picks and Esc closes only the window:
 
@@ -371,7 +377,7 @@ A change has a high risk when a mistake would be hard to detect, hard to undo, o
 After the checks, a new agent gets what was asked, the requirements, the risks, the check results and the diff. It does not get what the worker said about its own work. It reads and runs commands in a [temporary copy](#the-copy-where-a-review-runs-things) of the project, where it tries the change with cases of its own and compares a failure with the project as it was before. When the change touches code that something you did not ask about also uses, it runs that in both and compares what comes out. It gives a verdict per requirement and lists findings; the code decides:
 
 - **approved:** every requirement met and nothing blocks.
-- **inconclusive:** something could not be checked, the diff was over 60,000 characters, or the reviewer failed. It never counts as approval: a large task is committed only if you say so. A small change shows it and exits as usual.
+- **inconclusive:** something could not be checked, the diff was over 60,000 characters, or the reviewer or a [lens](#lenses-refuter-and-validator) failed. It never counts as approval: a large task is committed only if you say so. A small change shows it and exits as usual.
 - **rejected:** a requirement is not met or a finding blocks. If you agree, a worker gets a correction, the checks run again and only what blocked is reviewed again. When that review sees the same problem still there, a second correction follows without asking; a new problem, or one it could not check, earns none. If it stands, nothing is committed and xsidian-shell exits with code 1.
 
 A finding about a file that does not exist does not block. xsidian-shell offers no way to override a rejection: if you disagree, commit the change yourself and mark the task done in the document.
@@ -383,6 +389,26 @@ The reviewer proposes up to 5 test files, 20,000 characters in all. The program 
 - **approved:** another worker adds the ones that passed, as new files, and the checks and those tests run again. Anything else changed meanwhile makes the review inconclusive. A test that fails in your project fails the change.
 - **rejected**, and you agree to the correction: the worker that corrects gets them, and the ones it adds are run with the checks. A second correction is given only the ones not in the project yet. One that failed and that the reviewer marks as showing an advisory finding is left out and only listed, as `failed, advisory`: it may ask for what contradicts your tests. If the check of a correction approves, the new ones it proposes and that passed are added as after an approval.
 - Otherwise they are only listed, as the change may be dropped.
+
+### Lenses, refuter and validator
+
+As in gentle-shell, more agents look at a risky change after the reviewer. They only read, and see what the reviewer saw, not its answer.
+
+- **Lenses.** The reviewer names the ones this change needs, from 1 to 4, and why. When it names none, all four run, at most 3 at once.
+
+  | Lens | A mistake here could |
+  |---|---|
+  | `risk` | expose, lose or irreversibly change data, credentials, permissions or a contract others use |
+  | `resilience` | show when something fails: errors, retries, timeouts, partial writes, load, concurrency |
+  | `readability` | mislead who reads or depends on it: public APIs, output, messages, documents, structure |
+  | `reliability` | change behavior that tests should pin |
+
+- **Refuter.** When something blocks, one agent tries to disprove all of it at once. What it refutes becomes advisory, with the reason in the report; what it confirms or cannot tell still blocks. A blocker of the reviewer is not given to it when a test that shows one failed as the program ran it. An unmet requirement blocks whatever it says.
+- **Validator.** It checks a correction, in a copy as the reviewer. No lens runs again.
+
+A lens that does not finish keeps the change from being approved. If the reviewer itself fails, no lens runs. The final review of a feature has the reviewer and the validator only, as its risky tasks were read by the lenses.
+
+**Each lens is one more reading of the change, and is paid for.** With Ergo, one cost about 0.005 USD on a tiny project and 0.11 to 0.14 on a change of xsidian-shell itself, and the four took 5 minutes. The report names the ones that ran, and each has its cost and its line in `/agents`. A change without a risk is not reviewed, so it runs none.
 
 ### The copy where a review runs things
 
@@ -470,7 +496,8 @@ xsidian-shell does not run the extensions of Pi (`pi.extensions`), which are wri
     "plan": "global.amazon.ergo-1.0",
     "work": "global.amazon.ergo-1.0",
     "verify": "global.amazon.ergo-1.0",
-    "chat": "global.amazon.ergo-1.0"
+    "chat": "global.amazon.ergo-1.0",
+    "review-risk": "global.amazon.ergo-1.0"
   },
   "verify": ["npm test"],
   "format": "npx prettier --write --ignore-unknown",
@@ -484,13 +511,13 @@ xsidian-shell does not run the extensions of Pi (`pi.extensions`), which are wri
 | Field | Purpose | Default |
 |---|---|---|
 | `aws` | Region and profile. A [saved API key](#signing-in-with-an-api-key) is used instead of the profile | Your AWS environment |
-| `models` | Model for each step, a Bedrock ID or the [`<provider>/<model>`](#code-that-adds-models) of a package; `chat` is the agent of the screen | That of the [default profile](#models-and-efforts-of-each-agent), or `global.amazon.ergo-1.0` |
+| `models` | Model for each step, a Bedrock ID or the [`<provider>/<model>`](#code-that-adds-models) of a package; `chat` is the agent of the screen. `review-risk`, `review-resilience`, `review-readability`, `review-reliability`, `review-refuter` and `review-validator` are those of [a review](#lenses-refuter-and-validator), and take that of `verify` when left out | That of the [default profile](#models-and-efforts-of-each-agent), or `global.amazon.ergo-1.0` |
 | `verify` | Commands that check a change. They run without asking, unless one is delicate | None: the worker proposes them on a small change, the planner on a large one |
 | `format` | A command that takes file names, run on the changed files before the checks | None: nothing is formatted |
 | `exclude` | Folders or files xsidian-shell never reads. A name matches at any depth; a value with `/` is a path from the root. It replaces the default list | `.agents`, `.claude`, `.engram`, `.codegraph` |
 | `contextWindow` | Tokens an agent keeps in mind. Near that size its older messages are summarized. Each call sends all of it again, so a smaller one costs less | The window of the model, about a million for Ergo |
 | `compactAt` | Tokens at which the conversation of the screen is summarized, from 20,000. Its window, and so the room for an answer, stays as it is, and the other agents are not touched. Each later call costs less, and detail of the older messages is lost sooner | What was chosen with `/autocompact`, or near the end of the window |
-| `limits` | Maximum model turns per agent | `triageTurns` 4, `exploreTurns` 15, `planTurns` 8, `workTurns` 40, `verifyTurns` 12 (a review that only reads), `probeTurns` 20 (a review that runs things in its copy), `chatTurns` 100 (each message of the screen) |
+| `limits` | Maximum model turns per agent | `triageTurns` 4, `exploreTurns` 15, `planTurns` 8, `workTurns` 40, `verifyTurns` 12 (a review that only reads, each lens and the refuter), `probeTurns` 20 (a review that runs things in its copy), `chatTurns` 100 (each message of the screen) |
 
 A terminal option wins over this file, which wins over the [default profile](#models-and-efforts-of-each-agent) and over what was chosen with `/autocompact`, which win over the default. What you choose in a session goes over that until you leave: a profile used with `u` or `d` wins over `--model` and this file, `/model` wins over all for the conversation, and `/autocompact` wins over `compactAt`. For credentials the order is [another](#signing-in-with-an-api-key): the key of `/login` wins over `aws.profile`, and `--profile` wins over the key. Never put credentials here.
 

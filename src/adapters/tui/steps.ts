@@ -7,7 +7,7 @@ import type { Phase } from '../config.ts'
 import { estimateCost } from '../pricing.ts'
 import { clean, cleanLines, formatCall, formatElapsed, gist, thousands } from '../report.ts'
 import { card, inside } from './card.ts'
-import { markdown } from './markdown.ts'
+import { markdown, thought } from './markdown.ts'
 import { dim, green, magenta, red, yellow } from './paint.ts'
 
 /** The steps a closed window shows when it works alone. */
@@ -16,7 +16,18 @@ const LAST = 3
 /** The lines a card that failed shows of what its tool gave. */
 const WHY = 3
 
-const NAMES: Partial<Record<Phase, string>> = { explore: 'explorer', work: 'worker', verify: 'reviewer', plan: 'planner' }
+const NAMES: Partial<Record<Phase, string>> = {
+  explore: 'explorer',
+  work: 'worker',
+  verify: 'reviewer',
+  plan: 'planner',
+  'review-risk': 'risk lens',
+  'review-resilience': 'resilience lens',
+  'review-readability': 'readability lens',
+  'review-reliability': 'reliability lens',
+  'review-refuter': 'refuter',
+  'review-validator': 'validator',
+}
 
 export const agentName = (phase: Phase) => NAMES[phase] ?? phase
 
@@ -138,6 +149,7 @@ export function speaking(add: (part: Component) => void, { open, changed }: Seen
 
   return {
     text: (text) => say(markdown(text)),
+    thought: (text) => say(thought(text)),
     call: (call) => {
       const one = step(call)
       steps.push(one)
@@ -268,6 +280,10 @@ export function agentWindow(
     watch: {
       text: (text) => {
         told.push({ said: markdown(text) })
+        changed()
+      },
+      thought: (text) => {
+        told.push({ said: thought(text) })
         changed()
       },
       call: (call) => {
