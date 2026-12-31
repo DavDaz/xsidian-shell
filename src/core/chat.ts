@@ -473,7 +473,9 @@ export function createChat({ conversation, project, workspace, history, tasks, j
         ? 'Not committed: files it changed are not as they were when the conversation was closed. Send a message to have them checked, or commit them yourself.'
         : 'Not committed: the last change broke before it was checked whole. Ask to go on with it, or commit it yourself.'
     }
-    if (files.length === 0 || !last) return 'There is nothing xsidian-shell changed to commit.'
+    if (files.length === 0) return 'There is nothing xsidian-shell changed to commit.'
+    // Such as one that broke, whose files were edited by hand while closed.
+    if (!last) return 'Not committed: the last change did not end well. Ask to have it finished, or commit it yourself.'
     if (blocked && files.some((file) => blocked!.files.has(file))) {
       return 'Not committed: the review blocks what was changed. Ask to have it fixed, or commit it yourself.'
     }

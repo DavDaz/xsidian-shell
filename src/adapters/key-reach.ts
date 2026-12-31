@@ -16,9 +16,9 @@ export interface Place {
 
 /** The file, and what a save that was killed may leave of it. */
 const KEY_NAMES = [KEY_FILE, 'credentials-00000000-0000-0000-0000-000000000000.key']
-/** One as the folder of a project and a conversation in it are named, to try a pattern on. */
+/** The folder of a project and the conversations in it as they are named, to try a pattern on: one may start with any digit. */
 const SAVED_PROJECT = '0'.repeat(32)
-const SAVED_NAME = '00000000-0000-0000-0000-000000000000.json'
+const SAVED_NAMES = [...'0123456789abcdef'].map((digit) => `${'00000000-0000-0000-0000-000000000000'.replaceAll('0', digit)}.json`)
 
 /** A path as the command means it. */
 export function resolvePath(path: string, { folder, home }: Place): string {
@@ -82,7 +82,7 @@ function closed(filters: Filters): string[][] {
   const saved = { ...filters, excludedFolders: [...(filters.excludedFolders ?? []), ...(filters.pruned ?? [])] }
   return [
     ...(filtered(KEY_NAMES, [DATA_FOLDER], filters) ? [] : [data]),
-    ...(filtered([SAVED_NAME], [DATA_FOLDER, CONVERSATIONS], saved) ? [] : [[...data, CONVERSATIONS, SAVED_PROJECT]]),
+    ...(filtered(SAVED_NAMES, [DATA_FOLDER, CONVERSATIONS], saved) ? [] : [[...data, CONVERSATIONS, SAVED_PROJECT]]),
   ]
 }
 

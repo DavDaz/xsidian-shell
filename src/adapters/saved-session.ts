@@ -146,17 +146,20 @@ export function createSavedSession({ home, store, chat, conversation, todo, jobs
   /**
    * With nothing said there is no conversation to save, and what /commit goes by may have changed all the same: it goes
    * into the last one saved, where the next screen takes it from, and its words and messages stay. With none saved,
-   * one is made only when there is something to commit.
+   * one is made only when there is something to commit. `leaving`: one that is to be deleted, which does not count.
    */
-  async function carry(): Promise<void> {
-    const [last] = (await store.list()).saved
+  async function carry(leaving?: string): Promise<void> {
+    const last = (await store.list()).saved.find((one) => one.id !== leaving)
     if (!last) {
       const { changes } = await chat.save(hash)
       // Nothing of the words or the messages: one just deleted is not brought back.
       const { head, branch, hashes } = changes
       const words = { said: [], lastMessage: '', wanted: [], decided: [], head, branch, hashes }
       const nothing = { todo: createTodoList().save(), ended: { commands: [], explorers: [], unread: [] } }
-      if (changes.pending.length > 0) await store.save(NOTHING_SAID, { chat: { words, changes }, ...nothing })
+      if (changes.pending.length === 0) return
+      // Never into the one that goes.
+      if (leaving !== undefined) store.startNew()
+      await store.save(NOTHING_SAID, { chat: { words, changes }, ...nothing })
       return
     }
     const held = await store.read(last.id)
@@ -166,9 +169,10 @@ export function createSavedSession({ home, store, chat, conversation, todo, jobs
     const now = (await chat.save(hash)).changes
     if (Bun.deepEquals({ ...now, stamp: '', seen: [] }, { ...changes, stamp: '', seen: [] })) return
     const inCourse = store.current() === last.id
+    const back = store.hold()
     held.take()
     await store.save(last.title, { ...held.body, chat: { words, changes: now } })
-    if (!inCourse) store.startNew()
+    if (!inCourse) back()
   }
 
   async function write(): Promise<void> {
@@ -327,10 +331,14 @@ export function createSavedSession({ home, store, chat, conversation, todo, jobs
       if (action === 'delete') {
         const sure = await prompts.confirm({ message: `Delete “${upright(clean(picked.title))}”? It cannot be brought back.`, initialValue: false })
         if (prompts.isCancel(sure) || sure !== true) return
+        // What /commit goes by is of the project, so it does not go with the file: it is written elsewhere first, with
+        // saving off too, and nothing of what was said.
+        const keep = async () => {
+          await chat.inherit((await store.read(picked.id)).body.chat.changes, hash)
+          await carry(picked.id)
+        }
+        if (!(await attempt(keep))) return print('\nNot deleted, as what /commit goes by would be lost with it.')
         await store.remove(picked.id)
-        // What /commit goes by is of the project, so it does not go with the file. The one in course is not brought back.
-        // With saving off too: only that is written, and nothing of what was said.
-        await attempt(on && picked.id !== current ? write : carry)
         return print(picked.id === current && on ? '\nDeleted. This conversation goes on, and is saved again with your next message.' : '\nDeleted.')
       }
 

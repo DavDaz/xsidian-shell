@@ -1514,7 +1514,7 @@ test('a change that broke before any other, edited by hand while closed, is not 
   const next = await reopened(first, {}, (root) => write(root, 'a.ts', '3\n'))
   await next.say('thanks')
 
-  expect((await next.commit()).status).toBe('unavailable')
+  expect(await next.commit()).toMatchObject({ status: 'unavailable', reason: expect.stringContaining('the last change did not end well') })
 })
 
 test('an unfinished change stays so through a second closing, until the agent changes something', async () => {

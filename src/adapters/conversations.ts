@@ -2,7 +2,7 @@
 // outside every project. It knows nothing of what a body holds.
 import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
-import { chmod, lstat, open as openFile, readdir, rename, rm, rmdir, writeFile } from 'node:fs/promises'
+import { chmod, lstat, open as openFile, readdir, rename, rm, rmdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { XsidianError } from '../core/errors.ts'
@@ -149,8 +149,15 @@ export function openConversations<T>({ home, root, body, now = () => new Date(),
 
     const temporary = join(mine, `save-${randomUUID()}.tmp`)
     try {
-      await writeFile(temporary, source, { flag: 'wx', mode: 0o600 })
-      await chmod(temporary, 0o600)
+      const handle = await openFile(temporary, 'wx', 0o600)
+      try {
+        await handle.writeFile(source)
+        await handle.chmod(0o600)
+        // On the disk before it takes the place of the last good one.
+        await handle.sync()
+      } finally {
+        await handle.close()
+      }
       await rename(temporary, fileOf(id))
     } finally {
       await rm(temporary, { force: true })
@@ -204,6 +211,12 @@ export function openConversations<T>({ home, root, body, now = () => new Date(),
     /** Those of this project, newest first, and the files that are broken or of another version. */
     list(): Promise<{ saved: SavedConversation[]; broken: string[] }> {
       return inTurn(async () => ((await reachable()) && (await there(mine)) ? scan(mine, projectName(root)) : { saved: [], broken: [] }))
+    },
+
+    /** Gives what makes the file in course the one it is now, after writing in another. */
+    hold(): () => void {
+      const held = current
+      return () => void inTurn(async () => void (current = held))
     },
 
     /** The body of one, which becomes the file in course. */

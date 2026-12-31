@@ -480,6 +480,10 @@ describe('the folder of the saved conversations', () => {
     "grep -r x ~ --exclude='cred*'",
     "grep -r x ~/.xsidian-shell --exclude='cred*'",
     "grep -r x ~ --include='*.json' --exclude='cred*'",
+    // The name of one may start with any digit.
+    "grep -r x ~ --include='[a-f]*' --exclude='cred*'",
+    "grep -r x ~ --exclude='0*' --exclude='cred*'",
+    "find ~ -name 'a*.json' -exec cat {} +",
     "rg --hidden x ~ -g '!cred*'",
     "rg x ~/.xsidian-shell -g '!cred*'",
     "rsync -a --exclude='cred*' ~/ host:backup",

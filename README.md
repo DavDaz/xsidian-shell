@@ -224,7 +224,7 @@ A conversation is kept once you say something in it. Before that, what `/commit`
 - The agent is told which background commands and explorers ended, and which reports it never got.
 - With another model than the one it was held with, it goes on with the one in use, without the earlier thoughts.
 
-**Deleting.** `/continue`, pick one and `Delete it`: what `/commit` goes by stays, also with `/autosave off`, in the newest of the others or in one titled `(nothing said)`, without anything you said in it. Deleting the folder `~/.xsidian-shell/conversations` deletes them all, and that too.
+**Deleting.** `/continue`, pick one and `Delete it`: what `/commit` goes by stays, also with `/autosave off`, in the newest of the others or in one titled `(nothing said)`, without anything you said in it. When that cannot be written, nothing is deleted. Deleting the folder `~/.xsidian-shell/conversations` deletes them all, and that too.
 
 **Turning it off.** `/autosave off` applies at once and for every project, until `/autosave on`. Nothing more is written, and the files there are stay until they are 30 days old or you delete them. One saved before keeps the state it had then: what was blocked or changed afterwards is not in it, and a screen that opens still takes what `/commit` goes by from it. A screen already open in another terminal goes on saving until it is closed or told the same.
 

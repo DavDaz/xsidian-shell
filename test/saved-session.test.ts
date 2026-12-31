@@ -808,3 +808,45 @@ test('--continue also says what is left to commit', async () => {
 
   expect(next.said()).toContain('Left to commit from before: a.ts.')
 })
+
+test('a conversation is not deleted when what /commit goes by cannot be kept', async () => {
+  const home = tempDirectory()
+  const root = repository()
+  const first = await program({ root, home, turns: [editing, answer('Changed a.ts.')] })
+  await first.say('change a')
+
+  const next = await program({ root, home })
+  await next.session.open(false)
+  next.store.save = async () => {
+    throw new Error('No space left on device')
+  }
+  next.answers.push(option(0), 'delete', true)
+  await next.session.continueMenu()
+
+  expect((await next.store.list()).saved.map((one) => one.title)).toEqual(['change a'])
+  expect(next.said()).toContain('Not deleted')
+  expect(next.said()).not.toContain('Deleted.')
+})
+
+test('deleting another conversation does not take the one in course to a new file', async () => {
+  const home = tempDirectory()
+  const root = repository()
+  const mine = await program({ root, home, saving: false })
+  const older = await program({ root, home, turns: [answer('One.')] })
+  await older.say('one')
+  mine.answers.push(option(0), 'open')
+  await mine.session.continueMenu()
+  const course = mine.store.current()
+  for (const text of ['two', 'three']) {
+    const other = await program({ root, home, turns: [editing, answer('Changed a.ts.')] })
+    await other.say(text)
+    git(root, 'checkout', '--quiet', '--', 'a.ts')
+  }
+
+  mine.answers.push((options: { value: string; label: string }[]) => options.find((one) => one.label === 'two')!.value, 'delete', true)
+  await mine.session.continueMenu()
+  await mine.store.list()
+
+  expect(course).toBeDefined()
+  expect(mine.store.current()).toBe(course!)
+})
