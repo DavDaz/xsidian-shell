@@ -1,7 +1,7 @@
 // The view of "Models and profiles", over fakes: what it shows, what its keys change and what it asks to be done.
 import { afterEach, expect, test } from 'bun:test'
 import { sliceByColumn, visibleWidth } from '@earendil-works/pi-tui'
-import { PHASES, type Effort, type NamedProfile, type Phase, type Profile } from '../src/adapters/config.ts'
+import { followed, PHASES, type Effort, type NamedProfile, type Phase, type Profile } from '../src/adapters/config.ts'
 import type { Profiles } from '../src/adapters/profiles.ts'
 import { createProfilesView, type ModelList, type ProfileActions } from '../src/adapters/tui/profiles.ts'
 import { createScreen, type Screen } from '../src/adapters/tui/screen.ts'
@@ -54,7 +54,7 @@ function fakeActions(saved: Profiles, overrides: Partial<ProfileActions> = {}) {
   const actions: ProfileActions = {
     inUse: () => inUse,
     sessionHas: ({ name, rows }) => name === inUse && same(rows, session),
-    resolve: (profile: NamedProfile, phase: Phase) => profile.rows[phase]?.model ?? (phase.startsWith('review-') ? profile.rows.verify?.model : undefined) ?? ERGO,
+    resolve: (profile: NamedProfile, phase: Phase) => profile.rows[phase]?.model ?? profile.rows[followed(phase) ?? phase]?.model ?? ERGO,
     efforts: (model) => EFFORTS_OF[model],
     current: () => Object.fromEntries(PHASES.map((phase) => [phase, { model: ERGO }])),
     models: async () => copy(MODELS),
@@ -146,7 +146,7 @@ async function open({ columns = 100, rows = 30, saved = SAVED, overrides }: Size
 const lineWith = (screen: string, text: string) => screen.split('\n').find((line) => line.includes(text)) ?? ''
 
 /** The rows: the first is the line of the columns, which stands for every agent. */
-const AGENTS = ['Agent ▾', 'orchestrator', 'xsidian-ai-explore', 'xsidian-ai-plan', 'xsidian-ai-triage', 'xsidian-ai-verify', 'xsidian-ai-worker', 'review-risk', 'review-resilience', 'review-readability', 'review-reliability', 'review-refuter', 'review-validator']
+const AGENTS = ['Agent ▾', 'orchestrator', 'xsidian-ai-explore', 'xsidian-ai-plan', 'xsidian-ai-triage', 'xsidian-ai-verify', 'xsidian-ai-worker', 'review-risk', 'review-resilience', 'review-readability', 'review-reliability', 'review-refuter', 'review-validator', 'judge-a', 'judge-b', 'judge-fix']
 
 /** Moves to a row, from the one the view opens on, the orchestrator. */
 const to = (agent: string) => {
@@ -433,14 +433,14 @@ test.each([30, 60])('in a terminal of %p rows the window is over the table, not 
   const lines = () => view.render(100, rows).map(plain)
   const at = (text: string) => lines().findIndex((line) => line.includes(text))
   const header = at('Agent ▾')
-  const worker = at('xsidian-ai-worker')
+  const lower = at('review-risk')
 
   for (const [key, title] of [['e', '╭─ Effort ·'], [ENTER, '╭─ Model ·']] as const) {
     await terminal.press(key)
     const top = at(title)
     const bottom = lines().findLastIndex((line) => line.includes('╰') && line.indexOf('╰') > 0)
     expect(top).toBeGreaterThan(0)
-    expect(top).toBeLessThan(worker)
+    expect(top).toBeLessThan(lower)
     expect(bottom).toBeGreaterThan(header)
     await terminal.press(ESC)
   }
@@ -1053,6 +1053,17 @@ test('an effort of verify that is not sent is not shown as taken', async () => {
   const { seen } = await open({ saved: FOLLOWING, overrides: { resolve: () => LITE } })
 
   expect(lineWith(seen(), 'review-risk')).not.toContain('high')
+})
+
+test('a judge row that says nothing shows what it takes from verify, and that of the fix agent from work', async () => {
+  const { seen } = await open({ saved: { default: 'one', profiles: { one: { verify: { model: SONNET, effort: 'high' }, work: { model: LITE } } } } })
+
+  for (const judge of ['judge-a', 'judge-b']) {
+    expect(lineWith(seen(), judge)).toContain(`inherit → ${SONNET}`)
+    expect(lineWith(seen(), judge)).toMatch(/→ high +│/)
+  }
+  expect(lineWith(seen(), 'judge-fix')).toContain(`inherit → ${LITE}`)
+  expect(lineWith(seen(), 'judge-fix')).not.toContain('high')
 })
 
 test('the review rows say what each does, and a short terminal reaches the last', async () => {

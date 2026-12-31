@@ -27,6 +27,9 @@ const NAMES: Partial<Record<Phase, string>> = {
   'review-reliability': 'reliability lens',
   'review-refuter': 'refuter',
   'review-validator': 'validator',
+  'judge-a': 'judge A',
+  'judge-b': 'judge B',
+  'judge-fix': 'judge fix',
 }
 
 export const agentName = (phase: Phase) => NAMES[phase] ?? phase

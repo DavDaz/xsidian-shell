@@ -79,6 +79,8 @@ export interface History {
   isCommitted(path: string): Promise<boolean>
   /** The commit a feature started from: the one before the commit that last added this file. */
   startOf(path: string): Promise<string | undefined>
+  /** The last commit the current one shares with `ref`, or with the default branch. Undefined when there is none. */
+  forkOf(ref?: string): Promise<string | undefined>
   /** Commits these files only. It fails on one that may hold secrets. */
   commit(paths: string[], message: string, body: string): Promise<void>
   /** Commit hooks of the project, which these commits do not run. */

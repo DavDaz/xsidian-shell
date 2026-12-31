@@ -1,18 +1,20 @@
 // The conversation of the screen: each message goes to an agent that remembers, and what it changed is checked like
 // any other change. Nothing is committed until the person asks.
 import type { Background, Report } from './background.ts'
-import { AgentError } from './errors.ts'
+import { AgentError, XsidianError } from './errors.ts'
 import { addTokens, toolTurns, type AgentRunner, type Conversation, type Tokens } from './agent-runner.ts'
 import { commitSmall, type CommitDependencies, type Committed } from './commit.ts'
 import { projectContext } from './context.ts'
 import type { Step } from './flow.ts'
 import type { LargeInput, LargeResult } from './large.ts'
 import { baseline, settle, type Check, type NewCommand } from './phases/checks.ts'
+import type { Judgment } from './phases/judgment.ts'
 import type { Answer } from './phases/triage.ts'
-import { differences, snapshot } from './phases/verify.ts'
+import { blocks, differences, snapshot } from './phases/verify.ts'
 import { problems, TEST_CASES, UPDATE_DOCS, work, type Author, type Outcome, type WorkDependencies } from './phases/work.ts'
 import type { History, Project, Shell, Workspace } from './project.ts'
 import { ChatTurn, DOUBTFUL_RISK, HIGH_RISKS, REPLY_LANGUAGE, type Triage } from './schemas.ts'
+import { since } from './since.ts'
 import { stoppableShell, stoppableVerifier } from './stoppable.ts'
 
 /** What the reviewer is given of the messages of the person, the newest ones. */
@@ -100,6 +102,18 @@ function largeNote({ status, reason, path, tasks }: LargeResult): string {
   return [what, ...tasks.map((task) => `- ${task.id} ${task.status}: ${task.title}`), READ_AGAIN].join('\n')
 }
 
+/** What the agent is told of a judgment, which it did not see. */
+function judgmentNote({ status, reason, findings, files }: Judgment): string {
+  const standing = findings.filter((finding) => blocks(finding) && !finding.solved)
+  return [
+    `Since your last message two judges looked at a change, as the person asked. It ended as ${status}${reason ? `: ${reason}` : '.'}`,
+    ...standing.map(({ id, file, line, problem }) => `- ${id} ${file}${line ? `:${line}` : ''}: ${problem}`),
+    files.length > 0 && `A correction changed these files: ${files.join(', ')}. ${READ_AGAIN}`,
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
+
 /** What the commands did the last time, and the tree they did it on. */
 interface Known {
   /** The configured commands, as given. */
@@ -107,34 +121,6 @@ interface Known {
   checks: Check[]
   tree: Map<string, string>
   branch: string | undefined
-}
-
-/** A workspace that sees only what differs from `tree`, the files already changed before. */
-function since(workspace: Workspace, tree: Map<string, string>): Workspace {
-  /** The files that were changed before and are as they were. */
-  async function untouched(all: string[]): Promise<string[]> {
-    const still = all.filter((file) => tree.has(file))
-    const same = await Promise.all(still.map(async (file) => (await workspace.diff(all.filter((other) => other !== file))) === tree.get(file)))
-    return still.filter((_, index) => same[index])
-  }
-
-  return {
-    create: (path, content) => workspace.create(path, content),
-    edit: (path, from, to) => workspace.edit(path, from, to),
-    replace: (path, edits) => workspace.replace(path, edits),
-    write: (path, content) => workspace.write(path, content),
-    checkpoint: (from) => workspace.checkpoint(from),
-    async changes() {
-      const all = await workspace.changes()
-      const old = new Set(await untouched(all))
-      // One that was changed and no longer is, was changed back.
-      const reverted = [...tree.keys()].filter((file) => !all.includes(file))
-      return [...all.filter((file) => !old.has(file)), ...reverted].sort()
-    },
-    async diff(except = []) {
-      return workspace.diff([...except, ...(await untouched(await workspace.changes()))])
-    },
-  }
 }
 
 /** The last of what was written, as much as fits. */
@@ -226,6 +212,48 @@ export function createChat({ conversation, project, workspace, history, tasks, j
     }
   }
 
+  /** Notes the files as changed by xsidian-shell since `tree`, and which had other changes first. */
+  function changed(files: string[], tree: Map<string, string>): void {
+    for (const file of files) {
+      if (tree.has(file) && !pending.has(file)) theirs.add(file)
+      pending.add(file)
+    }
+  }
+
+  /**
+   * Has a change judged, and takes what was corrected as changed by xsidian-shell, for `commit`. `ref`: from where. Without
+   * it, what is not committed or, with nothing, what the branch did.
+   */
+  async function judge(ref: string | undefined, run: (from?: string) => Promise<Judgment>): Promise<Judgment> {
+    const dirty = await uncommitted()
+    const from = ref !== undefined || dirty.length === 0 ? await history.forkOf(ref) : undefined
+    if (ref !== undefined && from === undefined) throw new XsidianError(`${ref} is not a commit or a branch that shares history with this one.`)
+    if (dirty.length === 0 && from === undefined) {
+      throw new XsidianError('Nothing is uncommitted and the default branch is not known. Say from where, such as /judge HEAD~1.')
+    }
+
+    const tree = await snapshot(workspace)
+    // Those of the agent that are not committed yet, whose message covers them all.
+    const earlier = pending.size > 0 ? last : undefined
+    const result = await run(from).catch(async (error: unknown) => {
+      const files = await since(workspace, tree).changes()
+      changed(files, tree)
+      broken ||= files.length > 0
+      throw error
+    })
+
+    if (result.status !== 'not_judged') note = [note, judgmentNote(result)].filter(Boolean).join('\n\n')
+    const correction = result.corrections.findLast((one) => one.files.length > 0)
+    if (!correction || result.files.length === 0) return result
+    known = undefined
+    changed(result.files, tree)
+    for (const file of result.corrections.flatMap((one) => one.checkFiles ?? [])) byChecks.add(file)
+    // A correction does not finish what the agent left unfinished, so that one still decides.
+    const unfinished = earlier && earlier.status !== 'verified' && earlier.status !== 'unverified'
+    if (!unfinished) last = { ...correction, commit: earlier?.commit ?? result.corrections.find((one) => one.commit)?.commit }
+    return result
+  }
+
   /** Has a large change worked on, here or with /resume, and keeps what the agent has to be told of it. */
   async function large(run: () => Promise<LargeResult>): Promise<LargeResult> {
     // Its commits can leave the tree as clean as it was, with other code in it.
@@ -309,14 +337,6 @@ export function createChat({ conversation, project, workspace, history, tasks, j
       },
     }
 
-    /** Notes the files as changed by the agent, and which had other changes first. */
-    function changed(files: string[]): void {
-      for (const file of files) {
-        if (tree.has(file) && !pending.has(file)) theirs.add(file)
-        pending.add(file)
-      }
-    }
-
     /** Has the agent work on `prompt`, and notes what it changed. */
     async function send(prompt: string): Promise<Outcome & { tokens: Tokens; risks?: Triage['risks'] }> {
       const open = tasks()
@@ -342,7 +362,7 @@ export function createChat({ conversation, project, workspace, history, tasks, j
       ).catch(async (error: unknown) => {
         // Such as a reviewer that broke: what it had to see is still there.
         const files = await since(workspace, tree).changes()
-        changed(files)
+        changed(files, tree)
         broken ||= files.length > 0
         if (named) unjudged = named
         for (const file of files) unreviewed.add(file)
@@ -351,7 +371,7 @@ export function createChat({ conversation, project, workspace, history, tasks, j
       broken = false
 
       await remember(outcome, signal)
-      changed(outcome.files)
+      changed(outcome.files, tree)
       for (const file of outcome.checkFiles ?? []) byChecks.add(file)
       if (outcome.files.length > 0) {
         last = outcome
@@ -406,20 +426,25 @@ export function createChat({ conversation, project, workspace, history, tasks, j
     return handing(undefined, run, signal)
   }
 
-  async function commit({ offer, confirm }: Pick<CommitDependencies, 'offer' | 'confirm'>): Promise<Committed> {
-    const changes = await uncommitted()
-    const files = changes.filter((file) => pending.has(file))
-    const not = (reason: string): Committed => ({ status: 'unavailable', reason })
-
-    if (broken && files.length > 0) return not('Not committed: the last change broke before it was checked whole. Ask to go on with it, or commit it yourself.')
-    if (files.length === 0 || !last) return not('There is nothing xsidian-shell changed to commit.')
+  /** Why what xsidian-shell changed cannot be committed, if so. */
+  function refusalOf(files: string[]): string | undefined {
+    if (broken && files.length > 0) return 'Not committed: the last change broke before it was checked whole. Ask to go on with it, or commit it yourself.'
+    if (files.length === 0 || !last) return 'There is nothing xsidian-shell changed to commit.'
     if (blocked && files.some((file) => blocked!.files.has(file))) {
-      return not('Not committed: the review blocks what was changed. Ask to have it fixed, or commit it yourself.')
+      return 'Not committed: the review blocks what was changed. Ask to have it fixed, or commit it yourself.'
     }
     const { status } = last
     if (status !== 'verified' && status !== 'unverified') {
-      return not(`Not committed: the last change ended as ${status}. Ask to have it finished, or commit it yourself.`)
+      return `Not committed: the last change ended as ${status}. Ask to have it finished, or commit it yourself.`
     }
+  }
+
+  const changedFiles = async () => (await uncommitted()).filter((file) => pending.has(file))
+
+  async function commit({ offer, confirm }: Pick<CommitDependencies, 'offer' | 'confirm'>): Promise<Committed> {
+    const files = await changedFiles()
+    const reason = refusalOf(files)
+    if (reason !== undefined) return { status: 'unavailable', reason }
 
     const mixed = files.filter((file) => theirs.has(file))
     if (mixed.length > 0 && !(await confirm(`These files had changes before xsidian-shell touched them: ${mixed.join(', ')}. Commit them whole?`, false))) {
@@ -427,8 +452,8 @@ export function createChat({ conversation, project, workspace, history, tasks, j
     }
 
     const checkFiles = files.filter((file) => byChecks.has(file))
-    const committed = await commitSmall({ history, offer, confirm }, { ...last, files, checkFiles })
-    if (!committed) return not('There is nothing xsidian-shell changed to commit.')
+    const committed = await commitSmall({ history, offer, confirm }, { ...last!, files, checkFiles })
+    if (!committed) return { status: 'unavailable', reason: 'There is nothing xsidian-shell changed to commit.' }
     if (committed.status === 'committed') {
       for (const file of files.filter((one) => !committed.left.includes(one))) for (const set of [pending, unreviewed]) set.delete(file)
       known = undefined
@@ -440,7 +465,10 @@ export function createChat({ conversation, project, workspace, history, tasks, j
     say: (message: string, run: ChatRun, signal?: AbortSignal) => handing(message, run, signal),
     report,
     commit,
+    /** Why `commit` would refuse now, if so. */
+    refusal: async () => refusalOf(await changedFiles()),
     large,
+    judge,
     /** An answer to a question of the agent, which is something the person said too. */
     answered(question: string, answer: string) {
       said.push(`${question} ${answer}`)

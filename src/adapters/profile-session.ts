@@ -1,5 +1,5 @@
 // What the view of the profiles does to their file and to the models of the session.
-import { isReview, namesProvider, PHASES, resolveModel, sameRows, type Config, type ModelFlags, type NamedProfile, type Phase, type Profile } from './config.ts'
+import { followed, namesProvider, PHASES, resolveModel, sameRows, type Config, type ModelFlags, type NamedProfile, type Phase, type Profile } from './config.ts'
 import { modelsOf, sentEffort, type Loaded } from './extensions.ts'
 import { catalogModel, type ModelEntry } from './catalog.ts'
 import { listedModels, listModels, type Offered } from './models.ts'
@@ -95,9 +95,11 @@ export function profileActions({ home, config, flags, loaded, apply, offered }: 
         const effort = sentEffort(loaded, resolved)
         return { model: resolved.model, ...(effort ? { effort } : {}) }
       }
-      const verify = now('verify')
-      // One of a review that runs as the verifier is left out, so that it goes on following it.
-      const follows = (phase: Phase) => isReview(phase) && now(phase).model === verify.model && now(phase).effort === verify.effort
+      // One that runs as the one it follows is left out, so that it goes on following it.
+      const follows = (phase: Phase) => {
+        const other = followed(phase)
+        return other !== undefined && now(phase).model === now(other).model && now(phase).effort === now(other).effort
+      }
       return Object.fromEntries(PHASES.filter((phase) => !follows(phase)).map((phase) => [phase, now(phase)])) as Profile
     },
     models: async (current) => {

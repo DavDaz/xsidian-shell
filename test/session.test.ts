@@ -34,6 +34,7 @@ function fakeActions(overrides: Partial<Actions> = {}) {
     commands: async () => void done.push('commands'),
     jobs: () => void done.push('jobs'),
     doctor: async () => void done.push('doctor'),
+    judge: async (from) => void done.push(`judge ${from ?? ''}`.trim()),
     ...overrides,
   }
   return { done, actions }
@@ -56,6 +57,14 @@ test('/model asks for a model, with what was written after it', async () => {
   await runSession(screen, actions)
 
   expect(done).toEqual(['model', 'model sonnet'])
+})
+
+test('/judge is told from where, and sends no message', async () => {
+  const { done, actions } = fakeActions()
+
+  await runSession(fakeScreen('/judge', '/judge main'), actions)
+
+  expect(done).toEqual(['judge', 'judge main'])
 })
 
 test('/autocompact is told what was written after it', async () => {
@@ -182,7 +191,7 @@ test('completes the commands of /help, which speaks of no extension', async () =
 
   const offered = completions()
 
-  expect(offered.map((command) => command.name)).toEqual(['help', 'new', 'compact', 'model', 'commands', 'login', 'logout', 'agents', 'autocompact', 'jobs', 'commit', 'doctor', 'resume', 'exit'])
+  expect(offered.map((command) => command.name)).toEqual(['help', 'new', 'compact', 'model', 'commands', 'login', 'logout', 'agents', 'autocompact', 'jobs', 'commit', 'judge', 'doctor', 'resume', 'exit'])
   for (const { name } of offered) expect(help).toContain(`\n/${name}`)
   expect(offered.find((command) => command.name === 'model')?.description).toBe('[text] chooses the model of the conversation, for this session')
   expect(help).not.toContain('extension')

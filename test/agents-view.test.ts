@@ -331,3 +331,7 @@ test('each review agent has its own name', () => {
     'validator',
   ])
 })
+
+test('each agent of /judge has its own name', () => {
+  expect((['judge-a', 'judge-b', 'judge-fix'] as const).map(agentName)).toEqual(['judge A', 'judge B', 'judge fix'])
+})

@@ -204,8 +204,8 @@ test('what is in use is the model each agent runs with now, and the effort it is
 
   const current = actions.current()
 
-  // The agents of a review that follow the verifier are left to follow it.
-  expect(Object.keys(current).sort()).toEqual(PHASES.filter((phase) => !phase.startsWith('review-')).sort())
+  // The agents that follow another are left to follow it.
+  expect(Object.keys(current).sort()).toEqual(PHASES.filter((phase) => !/^(review|judge)-/.test(phase)).sort())
   expect(current.chat).toEqual({ model: 'demo/one' })
   // Ergo takes none.
   expect(current.plan).toEqual({ model: DEFAULT_MODEL })
@@ -221,6 +221,17 @@ test('what is in use keeps an agent of a review that does not run as the verifie
   expect(current['review-risk']).toEqual({ model: 'demo/one' })
   expect(current['review-refuter']).toEqual({ model: 'demo/two', effort: 'high' })
   expect(current).not.toHaveProperty('review-validator')
+})
+
+test('what is in use keeps a judge or the fix agent that does not run as the one it follows', () => {
+  const rows: Profile = { verify: { model: 'demo/two' }, work: { model: 'demo/one' }, 'judge-b': { model: 'demo/one' }, 'judge-fix': { model: 'demo/two' } }
+  const { actions } = session({ flags: { defaults: { name: 'everyday', rows }, model: undefined } })
+
+  const current = actions.current()
+
+  expect(current['judge-b']).toEqual({ model: 'demo/one' })
+  expect(current['judge-fix']).toEqual({ model: 'demo/two' })
+  expect(current).not.toHaveProperty('judge-a')
 })
 
 test('the list of models is that of Bedrock and the packages, and says why one could not be read', async () => {

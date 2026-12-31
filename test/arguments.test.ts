@@ -31,6 +31,8 @@ test.each([
   ['/commit', { name: 'commit' }],
   ['/agents', { name: 'agents' }],
   ['/commands', { name: 'commands' }],
+  ['/judge', { name: 'judge' }],
+  ['/judge HEAD~2', { name: 'judge', from: 'HEAD~2' }],
   ['/compact', { name: 'compact' }],
   ['/compact  the names of the tests ', { name: 'compact', focus: 'the names of the tests' }],
   ['/autocompact', { name: 'autocompact' }],
@@ -46,7 +48,7 @@ test.each([
 })
 
 // Nothing of this may spend tokens.
-test.each(['/', '/resum', '/exit now', '/agents now', '/commands now', '/jobs now', '/resume a b'])('does not take %p as a command', (text) => {
+test.each(['/', '/resum', '/exit now', '/agents now', '/commands now', '/jobs now', '/resume a b', '/judge a b'])('does not take %p as a command', (text) => {
   expect(parseInput(text)).toEqual({ name: 'unknown', input: text })
 })
 

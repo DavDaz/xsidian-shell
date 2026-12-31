@@ -203,3 +203,26 @@ test('a document added by the first commit starts there, and one never committed
   expect(await history.startOf('odd/tasks/x.md')).toBe(show(root, 'rev-parse', 'HEAD'))
   expect(await history.startOf('odd/tasks/y.md')).toBeUndefined()
 })
+
+test('forkOf gives the commit a branch left the default one at, or the one it shares with what is named', async () => {
+  const root = tempRepo({ 'a.ts': '1\n' })
+  const commit = (message: string) => git(root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--quiet', '--allow-empty', '-m', message)
+  git(root, 'symbolic-ref', 'HEAD', 'refs/heads/main')
+  commit('init')
+  const start = show(root, 'rev-parse', 'HEAD')
+  git(root, 'switch', '--quiet', '--create', 'feat/x')
+  commit('one')
+  const one = show(root, 'rev-parse', 'HEAD')
+  commit('two')
+  // The default branch goes on: what it got is not part of the change.
+  git(root, 'switch', '--quiet', 'main')
+  commit('other')
+  git(root, 'switch', '--quiet', 'feat/x')
+  const history = new GitHistory(root)
+
+  expect(await history.forkOf()).toBe(start)
+  expect(await history.forkOf('main')).toBe(start)
+  expect(await history.forkOf('HEAD~1')).toBe(one)
+  expect(await history.forkOf('nothing')).toBeUndefined()
+  expect(await history.forkOf('--all')).toBeUndefined()
+})

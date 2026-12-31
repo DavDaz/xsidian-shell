@@ -13,6 +13,8 @@ import type { LargeInput, LargeResult } from '../src/core/large.ts'
 import type { Offer } from '../src/core/commit.ts'
 import { ChatTurn } from '../src/core/schemas.ts'
 import { snapshot } from '../src/core/phases/verify.ts'
+import type { Judgment } from '../src/core/phases/judgment.ts'
+import type { Outcome } from '../src/core/phases/work.ts'
 import { AgentError } from '../src/core/errors.ts'
 import type { Step } from '../src/core/flow.ts'
 import type { z } from 'zod'
@@ -899,4 +901,129 @@ test('a review of the screen tells each of its agents under its own name', async
 
   expect(steps).toEqual(['chat', 'verify', 'review-risk'])
   expect(lens.requests).toHaveLength(1)
+})
+
+const judgment = (extra: Partial<Judgment> = {}): Judgment => ({
+  status: 'approved',
+  findings: [],
+  checks: [],
+  rounds: 0,
+  files: [],
+  corrections: [],
+  moved: [],
+  tokens: FAKE_TOKENS,
+  ...extra,
+})
+const fixedBy = (files: string[], extra: Partial<Outcome> = {}): Outcome => ({ status: 'verified', summary: 'Fixed', checks: [], files, diff: '', commit: 'fix: check the owner', ...extra })
+
+test('judges what is not committed, or with a clean tree the branch', async () => {
+  const { chat, root } = await setup()
+  const froms: (string | undefined)[] = []
+  const judging = async (from?: string) => (froms.push(from), judgment())
+  git(root, 'switch', '--quiet', '--create', 'feat/x')
+  write(root, 'a.ts', '2\n')
+
+  await chat.judge(undefined, judging)
+  git(root, 'commit', '--quiet', '--all', '-m', 'one')
+  await chat.judge(undefined, judging)
+  await chat.judge('HEAD', judging)
+  await expect(chat.judge('nowhere', judging)).rejects.toThrow('nowhere is not a commit or a branch that shares history with this one.')
+
+  const show = (ref: string) => execFileSync('git', ['rev-parse', ref], { cwd: root, encoding: 'utf8' }).trim()
+  expect(froms).toEqual([undefined, show('main'), show('HEAD')])
+})
+
+test('what a judgment corrected can be committed, whatever its verdict, and the agent is told', async () => {
+  const { chat, root, say, commit, requests, log } = await setup({ turns: [() => answer('ok')] })
+  await chat.judge(undefined, async () => {
+    write(root, 'a.ts', 'fixed\n')
+    return judgment({
+      status: 'escalated',
+      reason: 'Still blocking after 1 rounds: A1.',
+      rounds: 1,
+      files: ['a.ts'],
+      corrections: [fixedBy(['a.ts'])],
+      findings: [{ id: 'A1', judge: 'judge-a', file: 'a.ts', problem: 'No owner check', failingCase: 'Anyone reads them', severity: 'blocker', exists: true }],
+    })
+  })
+
+  await say('what happened?')
+  expect(requests[0]!.prompt).toContain('escalated')
+  expect(requests[0]!.prompt).toContain('No owner check')
+  expect(requests[0]!.prompt).toContain('a.ts')
+  expect((await commit()).status).toBe('committed')
+  expect(log()).toBe('fix: check the owner\n\na.ts')
+})
+
+test('a judgment that corrects nothing leaves nothing to commit', async () => {
+  const { chat, root, commit } = await setup()
+  write(root, 'a.ts', 'of the person\n')
+
+  await chat.judge(undefined, async () => judgment())
+
+  expect(await commit()).toEqual({ status: 'unavailable', reason: 'There is nothing xsidian-shell changed to commit.' })
+})
+
+test('a file the person had changed is asked about before it is committed with a correction', async () => {
+  const { chat, root, commit, asked } = await setup()
+  write(root, 'a.ts', 'of the person\n')
+  await chat.judge(undefined, async () => {
+    write(root, 'a.ts', 'fixed\n')
+    return judgment({ rounds: 1, files: ['a.ts'], corrections: [fixedBy(['a.ts'])] })
+  })
+
+  expect(await commit(false)).toEqual({ status: 'left' })
+  expect(asked).toEqual(['These files had changes before xsidian-shell touched them: a.ts. Commit them whole?'])
+})
+
+test('a correction that ended badly, or broke, is not committed', async () => {
+  const { chat, root, commit } = await setup()
+  await chat.judge(undefined, async () => {
+    write(root, 'a.ts', 'half\n')
+    return judgment({ status: 'escalated', reason: 'no', rounds: 1, files: ['a.ts'], corrections: [fixedBy(['a.ts'], { status: 'failed' })] })
+  })
+  expect(await commit()).toMatchObject({ status: 'unavailable', reason: expect.stringContaining('ended as failed') })
+
+  const breaking = chat.judge(undefined, async () => {
+    write(root, 'b.ts', 'half\n')
+    throw new Error('boom')
+  })
+  await expect(breaking).rejects.toThrow('boom')
+  expect(await commit()).toMatchObject({ status: 'unavailable', reason: expect.stringContaining('broke before it was checked whole') })
+})
+
+test.each([
+  ['failed', ['test "$(cat b.ts)" != broken'], {}],
+  ['incomplete', [] as string[], { done: false }],
+])('a judgment does not make committable a change that ended as %s', async (status, verify, said) => {
+  const { chat, root, say, commit } = await setup({ verify, turns: [(root) => (write(root, 'b.ts', 'broken\n'), answer('half', said))] })
+  await say('change b')
+  await chat.judge(undefined, async () => {
+    write(root, 'a.ts', 'fixed\n')
+    return judgment({ rounds: 1, files: ['a.ts'], corrections: [fixedBy(['a.ts'], { status: 'unverified' })] })
+  })
+
+  const refused = await chat.refusal()
+  expect(refused).toContain(`ended as ${status}`)
+  expect(await commit()).toEqual({ status: 'unavailable', reason: refused! })
+})
+
+test('a correction can be committed when the next one changed nothing', async () => {
+  const { chat, root, commit, log } = await setup()
+  await chat.judge(undefined, async () => {
+    write(root, 'a.ts', 'fixed\n')
+    const second = fixedBy([], { status: 'unchanged', commit: undefined })
+    return judgment({ status: 'escalated', reason: 'no', rounds: 2, files: ['a.ts'], corrections: [fixedBy(['a.ts']), second] })
+  })
+
+  expect(await chat.refusal()).toBeUndefined()
+  expect((await commit()).status).toBe('committed')
+  expect(log()).toBe('fix: check the owner\n\na.ts')
+})
+
+test('with a clean tree and no default branch known, a judgment asks from where', async () => {
+  const { chat, root } = await setup()
+  git(root, 'branch', '--quiet', '-m', 'trunk')
+
+  await expect(chat.judge(undefined, async () => judgment())).rejects.toThrow('Nothing is uncommitted and the default branch is not known. Say from where, such as /judge HEAD~1.')
 })

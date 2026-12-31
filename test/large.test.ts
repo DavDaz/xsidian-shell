@@ -139,6 +139,7 @@ function setup({
       },
       blocker: async () => state.blocker,
       startOf: async () => 'abc1234def',
+      forkOf: async () => undefined,
       isCommitted: async (path) => state.committed.get(path) === state.documents.get(name(path)),
       commit: async (paths, message, body) => {
         if ((state.failCommit && body) || (state.failing && message.includes(state.failing))) throw new XsidianError('git commit failed')

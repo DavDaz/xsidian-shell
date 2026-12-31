@@ -3,7 +3,7 @@ import { homedir } from 'node:os'
 import { parseArgs } from 'node:util'
 import { parseCommand, type Command } from './adapters/arguments.ts'
 import { holdsKey, KEY_NOT_TAKEN } from './adapters/bedrock-auth.ts'
-import { compactAtOf, CONFIG_FILE, defaultConfig, isReview, loadConfig, namesProvider, PHASES, readCompactAt, resolveModel, type Config, type ModelFlags, type Phase } from './adapters/config.ts'
+import { compactAtOf, CONFIG_FILE, defaultConfig, followed, loadConfig, namesProvider, PHASES, readCompactAt, resolveModel, type Config, type ModelFlags, type Phase } from './adapters/config.ts'
 import { loadKey, type SavedKey } from './adapters/credentials.ts'
 import { GitHistory } from './adapters/git-history.ts'
 import { GitProject } from './adapters/git-project.ts'
@@ -17,7 +17,7 @@ import { installDependencies, installPackage, listPackages, removePackage, type 
 import { createMeter, createSpending, estimateCost } from './adapters/pricing.ts'
 import { profileActions, withoutGone } from './adapters/profile-session.ts'
 import { loadProfiles } from './adapters/profiles.ts'
-import { clean, cleanLines, formatBaseline, formatChange, formatCodeWarning, formatCommit, formatCompactAt, formatContext, formatError, formatExtensions, formatExtensionsSection, formatFinal, formatGoingOn, formatHeader, formatInstalled, formatJobEnded, formatNotes, formatLarge, formatOffered, formatPackages, formatReply, formatReport, formatSkillsSection, formatStep, formatTask, formatTokens, outputTail, visible } from './adapters/report.ts'
+import { clean, cleanLines, formatBaseline, formatChange, formatCodeWarning, formatCommit, formatCompactAt, formatContext, formatError, formatExtensions, formatExtensionsSection, formatFinal, formatGoingOn, formatHeader, formatInstalled, formatJudgment, judgedLines, formatJobEnded, formatNotes, formatLarge, formatOffered, formatPackages, formatReply, formatReport, formatSkillsSection, formatStep, formatTask, formatTokens, outputTail, visible } from './adapters/report.ts'
 import { openProbe } from './adapters/probe.ts'
 import { createStrandsConversation, createStrandsRunner, logWarningsTo } from './adapters/strands/agent.ts'
 import type { Writer } from './adapters/strands/tools.ts'
@@ -40,8 +40,9 @@ import { XsidianError } from './core/errors.ts'
 import { LENSES, REVIEW_PHASES, type Lens } from './core/schemas.ts'
 import { createChat, type ChatRun } from './core/chat.ts'
 import { commitSmall } from './core/commit.ts'
-import { projectNotes } from './core/context.ts'
+import { projectContext, projectNotes } from './core/context.ts'
 import { runDoctor } from './core/doctor.ts'
+import { judge } from './core/phases/judgment.ts'
 import { runFlow } from './core/flow.ts'
 import { addTokens, type Actions, type AgentRunner, type Tokens } from './core/agent-runner.ts'
 import type { Project, Shell } from './core/project.ts'
@@ -204,8 +205,9 @@ function noteProfile(config: Config, flags: ModelFlags, loaded: Loaded, phases: 
   const changed = new Map<string, Phase[]>()
   for (const phase of phases) {
     const model = used(flags, phase)
-    // One of a review that runs as the verifier is not worth a word.
-    if (isReview(phase) && model === used(flags, 'verify')) continue
+    // One that runs as the one it follows is not worth a word.
+    const other = followed(phase)
+    if (other && model === used(flags, other)) continue
     if (model !== used({ ...flags, defaults: undefined }, phase)) changed.set(model, [...(changed.get(model) ?? []), phase])
   }
   if (!flags.defaults || changed.size === 0) return
@@ -264,6 +266,11 @@ async function openRun(flags: ModelFlags, front: Front, known?: Packages) {
         runner: (copy, shell) => reviewer(copy, shell, role === 'validation' ? 'review-validator' : 'verify'),
       }),
   }
+  const judging = {
+    judges: [runner('judge-a'), runner('judge-b')] as [AgentRunner, AgentRunner],
+    fixer: agent('judge-fix', project, { writer: { workspace, shell }, skills }),
+    judgeTurns: config.limits.verifyTurns,
+  }
   const correct = createCorrect(interactive, prompts, print)
   const meter = createMeter((phase) => resolveModel(config, flags, phase).model)
   const onStep = (step: Parameters<typeof formatStep>[0]) => {
@@ -306,7 +313,7 @@ async function openRun(flags: ModelFlags, front: Front, known?: Packages) {
     onFinal: (review: Parameters<typeof formatFinal>[0]) => print(`\n${formatFinal(review)}\n`),
   }
 
-  return { project, config, loaded, interactive, workspace, shell, worker, runner, retry, newCommand, verifier, correct, meter, onStep, onBaseline, large }
+  return { project, config, loaded, interactive, workspace, shell, worker, runner, judging, retry, newCommand, verifier, correct, meter, onStep, onBaseline, large }
 }
 
 const stopped = (large: LargeResult | undefined) => large?.status === 'failed' || large?.status === 'blocked'
@@ -625,6 +632,41 @@ async function converse({ chat, conversation, jobs, background, packages, answer
   print(formatContext(conversation.context()))
 }
 
+/** `/judge`: two judges look at a change, and what blocks it is corrected when the person says so. */
+async function judgeChange({ chat, packages }: Open, ref: string | undefined, flags: ModelFlags, front: Screen): Promise<void> {
+  const { print, prompts } = front
+  const { project, config, workspace, shell, judging, retry, verifier, onStep, meter } = await openRun(flags, front, packages)
+
+  const result = await chat.judge(ref, (from) =>
+    front.interruptible(async (signal) =>
+      judge(
+        {
+          ...judging,
+          project,
+          workspace,
+          shell,
+          verify: config.verify,
+          format: config.format,
+          maxTurns: config.limits.workTurns,
+          retry,
+          verifier,
+          signal,
+          correct: (blockers) => {
+            print(`\nThe judges block this change:\n${judgedLines(blockers)}`)
+            return createConfirm(true, prompts)('Let an agent correct it? If something still blocks, it tries once more.', true)
+          },
+          onRun: ({ turns, ...run }) => onStep({ ...run, turns: [turns] }),
+        },
+        { context: await projectContext(project), from },
+      ),
+    ),
+  )
+  print(`\n${formatJudgment(result, await chat.refusal())}`)
+  if (result.status === 'not_judged') return
+  if (result.status === 'escalated') front.giveBack()
+  print(`\nTokens:   ${formatTokens(result.tokens, meter.total())}`)
+}
+
 /** How long the explorers of the background have to end as the screen closes, so their models are closed. */
 const BACKGROUND_END_MS = 1_000
 
@@ -707,6 +749,7 @@ async function screen(flags: ModelFlags, warnings: string[]) {
         const committed = await chat.commit({ offer: createOffer(true, prompts), confirm: createConfirm(true, prompts) })
         print(`\n${formatCommit(committed)}`)
       },
+      judge: (from) => judgeChange(open, from, flags, front),
       compact: async (focus) => {
         const spent = await conversation.compact(focus)
         if (!spent) return print('\nNothing old enough to summarize.')

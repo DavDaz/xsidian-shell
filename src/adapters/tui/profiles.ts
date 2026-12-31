@@ -3,7 +3,7 @@
 // It knows nothing of files or of AWS.
 import { getKeybindings, Input, matchesKey, sliceByColumn, truncateToWidth, visibleWidth, wrapTextWithAnsi, type Component } from '@earendil-works/pi-tui'
 import { holdsKey, KEY_NOT_TAKEN } from '../bedrock-auth.ts'
-import { EFFORTS, isReview, PHASES, sameRows, type Effort, type NamedProfile, type Phase, type Profile, type Row } from '../config.ts'
+import { EFFORTS, followed, PHASES, sameRows, type Effort, type NamedProfile, type Phase, type Profile, type Row } from '../config.ts'
 import type { Profiles } from '../profiles.ts'
 import { clean, cleanLines, formatError, visible } from '../report.ts'
 import { pad } from './agents.ts'
@@ -82,6 +82,9 @@ const AGENTS: Agent[] = [
   one('review-reliability', 'review-reliability', 'Looks for wrong behavior that no test pins.'),
   one('review-refuter', 'review-refuter', 'Tries to disprove what would block a change.'),
   one('review-validator', 'review-validator', 'Checks the correction of what a review blocked.'),
+  one('judge-a', 'judge-a', 'Judges the changes for /judge, without seeing what the other finds.'),
+  one('judge-b', 'judge-b', 'Judges the same changes for /judge, apart from the first.'),
+  one('judge-fix', 'judge-fix', 'Corrects what the judges of /judge block.'),
 ]
 
 /** The view opens on the orchestrator. */
@@ -494,11 +497,12 @@ export function createProfilesView({ saved: given, actions, close, redraw }: Pro
     const model = row?.model
     const effort = row?.effort
     // As `resolveModel` and `sentEffort` decide it.
-    const follows = isReview(phase) && !model && !effort
-    const from = follows ? draft.verify : row
+    const other = followed(phase)
+    const follows = other !== undefined && !model && !effort
+    const from = follows ? draft[other] : row
     const taken = from?.effort !== undefined && (from.model === undefined || from.model === used) && Boolean(actions.efforts(used)?.includes(from.effort))
     const sent = !follows && taken
-    /** The effort of verify that a review row which says nothing is sent. */
+    /** The effort of the followed row that one which says nothing is sent. */
     const inherited = follows && taken ? from!.effort : undefined
     return { model, used, effort, sent, inherited, newModel: model !== saved?.model, newEffort: effort !== saved?.effort }
   }
