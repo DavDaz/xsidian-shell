@@ -1,4 +1,5 @@
 // The view of /agents and Alt+A: the runs of the agents, and what the one pointed at did.
+import { agentName } from '../src/adapters/tui/steps.ts'
 import { afterEach, expect, test } from 'bun:test'
 import { createScreen, type Screen } from '../src/adapters/tui/screen.ts'
 import type { RunWatch } from '../src/core/agent-runner.ts'
@@ -317,4 +318,15 @@ test('asks the alternate screen for the same keys, where the terminal keeps them
 
   expect(terminal.written).toContain(`${ENTERS}\x1b[>7u`)
   expect(terminal.written).toContain(`\x1b[<u${LEAVES}`)
+})
+
+test('each review agent has its own name', () => {
+  expect((['review-risk', 'review-resilience', 'review-readability', 'review-reliability', 'review-refuter', 'review-validator'] as const).map(agentName)).toEqual([
+    'risk lens',
+    'resilience lens',
+    'readability lens',
+    'reliability lens',
+    'refuter',
+    'validator',
+  ])
 })

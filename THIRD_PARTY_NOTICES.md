@@ -10,6 +10,7 @@ xsidian-shell includes code, texts and data from the projects below. Its depende
 | `src/adapters/strands/coding-tools/truncate.ts` | pi-coding-agent |
 | `src/adapters/strands/coding-tools/bash.ts`, `editing.ts`, `reading.ts`: names, parameters, descriptions and notices of the tools | pi-coding-agent |
 | `src/adapters/strands/coding-tools/ask.ts`, `todo.ts`: parameters, rules and texts of the tools | gentle-pi |
+| `src/core/phases/lenses.ts`: the names and scopes of the lenses, how they are chosen, and the outcomes of the refuter, rewritten | gentle-pi |
 | `src/adapters/bedrock-models.json` | pi-ai 1.12.0 |
 | `src/adapters/strands/agent.ts`, `effortFields` and `BUDGETS`: what each family of models is sent to ask for an effort | pi-ai 1.12.0 |
 

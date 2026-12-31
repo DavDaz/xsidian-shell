@@ -3,7 +3,7 @@
 import { addTokens, type Tokens } from '../agent-runner.ts'
 import type { Project } from '../project.ts'
 import type { Check } from './checks.ts'
-import { blocks, correctsAgain, proving, reviewChange, type Verdict, type Verification, type VerifyInput } from './verify.ts'
+import { blocks, correctsAgain, proving, reviewChange, type Reviewed, type Verdict, type VerifyInput } from './verify.ts'
 import { addTests, again, present, problems, provingTests, work, type Outcome, type ReviewRequest, type WorkDependencies } from './work.ts'
 
 /**
@@ -57,7 +57,9 @@ function joined(earlier: Outcome | undefined, later: Outcome): Outcome {
 }
 
 export async function reviewFeature(dependencies: WorkDependencies, { review, brief, from, except, checks }: FinalInput): Promise<FinalReview> {
-  const { project, workspace, verifier, correct, onReview } = dependencies
+  const { project, workspace, correct, onReview } = dependencies
+  // Its risky tasks had the lenses and the refuter, so the whole of it has neither.
+  const verifier = { ...dependencies.verifier, lenses: undefined, refuter: undefined }
   const spent: Tokens[] = []
 
   /** What the feature changed, its correction included. Later changes are compared with the current commit again. */
@@ -69,9 +71,9 @@ export async function reviewFeature(dependencies: WorkDependencies, { review, br
     return { files, diff }
   }
 
-  const reviewed = (result: Verification): Verdict => {
+  const reviewed = (result: Reviewed): Verdict => {
     spent.push(result.tokens)
-    onReview(result.tokens, result.turns, result.tools, result.ms)
+    for (const { name, tokens, turns, tools, ms } of result.runs) onReview(tokens, turns, tools, ms, name)
     return result.verdict
   }
 

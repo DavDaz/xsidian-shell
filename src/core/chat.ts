@@ -334,7 +334,7 @@ export function createChat({ conversation, project, workspace, history, tasks, j
           onAttempt: (tokens, turns, tools, ms) => onStep({ name: 'chat', tokens, turns: [turns], tools, ms }),
           verifier: stoppableVerifier(run.verifier, signal),
           correct,
-          onReview: (tokens, turns, tools, ms) => onStep({ name: 'verify', tokens, turns: [turns], tools, ms }),
+          onReview: (tokens, turns, tools, ms, name) => onStep({ name, tokens, turns: [turns], tools, ms }),
           signal,
         },
         [prompt, open && `Your task list, as it stands:\n${open}`, jobs()].filter(Boolean).join('\n\n'),

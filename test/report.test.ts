@@ -215,6 +215,13 @@ test('shows what each step spent', () => {
   )
 })
 
+test('the steps of the review agents line up among themselves', () => {
+  const [risk, readability] = (['review-risk', 'review-readability'] as const).map((name) => formatStep({ name, turns: [3], tokens: FAKE_TOKENS }))
+
+  expect(risk).toBe('review-risk        10 input (4 cached), 5 output, 15 total, turns: 3')
+  expect(readability).toBe('review-readability 10 input (4 cached), 5 output, 15 total, turns: 3')
+})
+
 test('shows how much of the input came from cache', () => {
   expect(formatTokens({ input: 100, output: 20, total: 120, cached: 60, cacheWrite: 0 })).toBe('100 input (60 cached), 20 output, 120 total')
 })
@@ -784,4 +791,43 @@ test('says where the conversation is summarized, and who chose it', () => {
   expect(formatCompactAt({ ...use, summaryAt: 983_616 }, { from: 'default' })).toBe('Summarizes at 983k tokens, near the end of the window.')
   // More than fits in this model.
   expect(formatCompactAt({ ...use, summaryAt: 33_616 }, { at: 150_000, from: 'chosen' })).toBe('Summarizes at 33k tokens, near the end of the window: the 150k chosen do not fit in this model.')
+})
+
+test('a review says which lenses ran and why, what failed, what found each finding and what was refuted', () => {
+  const finding = { file: 'a.ts', line: 3, problem: 'No timeout', failingCase: 'It hangs', exists: true }
+  const report = done({
+    status: 'verified',
+    review: {
+      status: 'inconclusive',
+      requirements: [],
+      findings: [
+        { ...finding, severity: 'blocker', lens: 'resilience' },
+        { ...finding, severity: 'advisory', refuted: 'it has one\u001b[2J' },
+      ],
+      lenses: { ran: ['resilience', 'risk'], reason: 'it calls\nout\u001b[2J', failed: [{ lens: 'risk', error: 'Too\u001b[2J long' }] },
+      unrefuted: 'limit\u001b[2J',
+    },
+  })
+
+  expect(report).toContain('Lenses: resilience, risk. it calls out[2J')
+  expect(report).toContain('The risk lens did not finish: Too[2J long')
+  expect(report).toContain('- blocker (resilience) a.ts:3: No timeout. Fails when: It hangs')
+  expect(report).toContain('- advisory a.ts:3: No timeout. Fails when: It hangs. Refuted: it has one[2J')
+  expect(report).toContain('The refuter failed, so what it was given still blocks: limit[2J')
+  expect(report).not.toContain('\u001b[2J a')
+  expect(report.replace(/\+const a = 1.*/s, '')).not.toContain('\u001b')
+})
+
+test('a review without lenses says nothing of them', () => {
+  const report = done({ review: { status: 'approved', requirements: [], findings: [] } })
+
+  expect(report).not.toContain('ens')
+  expect(report).toContain('Review: approved')
+})
+
+test('lenses that never started are not listed as run', () => {
+  const report = done({ review: { status: 'inconclusive', requirements: [], findings: [], lenses: { ran: [], failed: [{ lens: 'risk', error: 'Stopped.' }] } } })
+
+  expect(report).not.toContain('Lenses:')
+  expect(report).toContain('The risk lens did not finish: Stopped.')
 })

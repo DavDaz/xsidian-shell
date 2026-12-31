@@ -16,7 +16,18 @@ const LAST = 3
 /** The lines a card that failed shows of what its tool gave. */
 const WHY = 3
 
-const NAMES: Partial<Record<Phase, string>> = { explore: 'explorer', work: 'worker', verify: 'reviewer', plan: 'planner' }
+const NAMES: Partial<Record<Phase, string>> = {
+  explore: 'explorer',
+  work: 'worker',
+  verify: 'reviewer',
+  plan: 'planner',
+  'review-risk': 'risk lens',
+  'review-resilience': 'resilience lens',
+  'review-readability': 'readability lens',
+  'review-reliability': 'reliability lens',
+  'review-refuter': 'refuter',
+  'review-validator': 'validator',
+}
 
 export const agentName = (phase: Phase) => NAMES[phase] ?? phase
 

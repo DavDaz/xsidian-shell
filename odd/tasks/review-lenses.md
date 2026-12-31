@@ -18,8 +18,8 @@ Branch `feat/review-lenses`. No push nor merge without asking.
 
 ## Tasks
 
-- [ ] T1 Phases, models, rows of the view (S8). Route: inline. Risk: item 3 (`resolveModel`).
-- [ ] T2 Validator, lenses and refuter in the review, their cost and report (S2-S7, S9). Route: inline. Risk: item 2 (what can approve a change).
+- [x] T1 Phases, models, rows of the view (S8). Route: inline. Risk: item 3 (`resolveModel`). Commit: 1aefaad.
+- [x] T2 Validator, lenses and refuter in the review, their cost and report (S2-S7, S9). Route: inline. Risk: item 2 (what can approve a change). Commit: the one after it, with the documents of S10.
 - [ ] T3 Documents (S10), independent verification and native review. Route: verify.
 - [ ] T4 Paid trial, only with approval of the user.
 
@@ -29,3 +29,4 @@ Branch `feat/review-lenses`. No push nor merge without asking.
 - **L2 (decision)** The last one is read as the approval of the plan with the choice of gentle-shell in place of the table.
 - **L3 (evidence, T1 and T2)** Worker, test first (59 tests seen red), then the parent: a lens name nobody has is ignored, and the model of the old `/model` is not written for the review agents.
 - **L4 (evidence, independent verification)** S1-S10 met, no blocker; every attempt to get an approval that should not be failed. Fixed test first: "From what is in use" pinned the review rows, ids and lens names depended on their case, and the notice of the default profile repeated the review agents. Left, as they are rules from before: a blocker on a file that is not there does not block, and a model of a package that is gone in `models` stops a request even when that agent would not run.
+- **L5 (evidence)** `bun run build`: 2461 pass, 0 fail, executable compiled. The first commit was also checked alone.

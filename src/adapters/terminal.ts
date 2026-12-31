@@ -5,7 +5,7 @@ import type { ChatRun, PlanChoice } from '../core/chat.ts'
 import type { Choice, CommitDependencies } from '../core/commit.ts'
 import type { BlockedChoice, Decision, LargeDependencies, Next } from '../core/large.ts'
 import type { Question } from '../core/schemas.ts'
-import type { Phase } from './config.ts'
+import { isReview, type Phase } from './config.ts'
 import type { Answer, Ask } from './strands/coding-tools/ask.ts'
 import { holdsKey, KEY_NOT_TAKEN } from './bedrock-auth.ts'
 import { blockers, clean, cleanLines, formatCall, outputTail, visible } from './report.ts'
@@ -41,7 +41,7 @@ export function consoleWatch(print: Front['print'], phase: Phase): RunWatch {
   return {
     text: () => {},
     call: (call) => {
-      if (phase === 'work' || phase === 'verify' || (phase === 'plan' && call.name === 'read_skill')) print(formatCall(call))
+      if (phase === 'work' || phase === 'verify' || isReview(phase) || (phase === 'plan' && call.name === 'read_skill')) print(formatCall(call))
     },
     result: () => {},
     end: () => {},

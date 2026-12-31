@@ -1246,6 +1246,19 @@ David asked for the opening of the screen to look as that of Pi: `[Context]`, `[
 - The titles without content are left out, except `[Context]`: a project without notes is worth knowing. That the code of the extensions runs with all the permissions of the person is still said.
 - The warnings come after the three parts, not between them.
 
+### Lenses, refuter and validator (2026-12-31, branch `feat/review-lenses`)
+
+Phase 2 of "Models and profiles". David approved it with "haslo como gentle-shell", after a table of ours from risks to lenses was compared with it and had left `risk` out of the changes of a contract.
+
+- **Chosen, not mapped.** gentle-shell has no table: an agent chooses by the consequence of a mistake and gives a reason. Here `verify` does, as it has seen the whole change and did not make it. The code takes only the names there are, each once, and runs all four when none is left, as gentle-shell does with a high risk. So a model may choose fewer lenses than it should, but not skip the review, nor approve through them.
+- **`verify` stays.** The lenses only read: it is the one that probes, judges the requirements and writes tests. They get the first message it got, not its answer.
+- **The refuter can only lower a blocker, and only by saying `refuted`.** Left out, in doubt or failed, it still blocks. With several answers on one, any other wins. It gets no blocker of `verify` when a blocking test failed as the program ran it: a reading does not undo what was seen. Tests do not say which finding they show, so one keeps them all.
+- **A lens that fails** makes the review inconclusive, and the check of a correction does not make up for it, as no lens reads a correction.
+- **No lenses in the final review:** its risky tasks had them, and gentle-shell never gives its native review the accumulated branch.
+- **Models.** An agent of a review that says nothing follows `verify` at each level of the precedence, so a profile saved before gives them what reviews already had. The model of the old `/model` is not written for them.
+- **Known limits.** The lenses read the project and not the copy, so they do not see the tests `verify` wrote there. A change whose risk nobody names is not reviewed, so no lens helps it ("The risk of a message on the screen"). A `profiles.json` with one of the new rows is refused by an older xsidian-shell.
+- **Not tried with a real model:** the instructions, whether 12 turns are enough for a lens, what it costs, and whether four calls near each other are throttled.
+
 ## Resume a document in gentle-shell
 
 `gentle-shell` runs apart from Pi, in `~/.gentle-shell`, and uses the AWS credentials of the terminal.
@@ -1290,7 +1303,7 @@ src/
     task-document.ts  writes and reads odd/tasks/<feature>.md
     route.ts          triage data to route
     context.ts        project notes and file outline for the prompts
-    phases/           one function per step: triage, explore, plan, work, verify, final, delegate
+    phases/           one function per step: triage, explore, plan, work, verify, lenses, final, delegate
   adapters/           everything that touches the outside world
     strands/          agent.ts, session.ts, window.ts, tools.ts
       coding-tools/   the tools of the screen's agent

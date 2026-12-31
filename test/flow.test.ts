@@ -304,3 +304,14 @@ test('a small change is formatted with the configured command', async () => {
 
   expect(commands[0]).toStartWith('fmt ')
 })
+
+test('the steps of a review are each told under their own name', async () => {
+  const { dependencies, steps } = setup([triageData({ risks: [{ item: 2, reason: 'permissions' }] })])
+  const lens = fakeRunner({ findings: [] })
+  dependencies.writer.verifier.lenses = { risk: lens.runner, resilience: lens.runner, readability: lens.runner, reliability: lens.runner }
+
+  const result = await runFlow(dependencies, 'add an alias')
+
+  expect(steps).toEqual(['triage 3', 'work 3', 'verify 3', 'review-risk 3', 'review-resilience 3', 'review-readability 3', 'review-reliability 3'])
+  expect(result.tokens.total).toBe(FAKE_TOKENS.total * 7)
+})

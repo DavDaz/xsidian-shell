@@ -91,7 +91,8 @@ function usedTools(tools: Record<string, number> | undefined): string {
 const took = (ms: number | undefined) => (ms === undefined ? '' : `, ${Math.round(ms / 1000)}s`)
 
 export function formatStep({ name, tokens, turns, tools, ms }: Step, cost?: number): string {
-  return `${name.padEnd(9)} ${formatTokens(tokens)}, turns: ${turns.join(' + ')}${usedTools(tools)}${took(ms)}${price(cost)}`
+  // The review agents have longer names, and line up among themselves.
+  return `${name.padEnd(name.startsWith('review-') ? 18 : 9)} ${formatTokens(tokens)}, turns: ${turns.join(' + ')}${usedTools(tools)}${took(ms)}${price(cost)}`
 }
 
 /** What a step that ended in an error had spent. It has no turns when it was several agents. */
@@ -237,10 +238,23 @@ function requirementLine({ id, verdict, text, reason }: CheckedRequirement): str
   return `- ${clean(id)} ${verdict.replace('_', ' ')}: ${clean(text)} (${clean(reason)})`
 }
 
-function findingLine({ severity, file, line, problem, failingCase, exists, after }: CheckedFinding): string {
+function findingLine({ severity, file, line, problem, failingCase, exists, after, lens, refuted }: CheckedFinding): string {
   const at = line ? `:${line}` : ''
+  const found = lens ? ` (${lens})` : ''
+  const later = [after && `. After the correction: ${clean(after)}`, refuted !== undefined && `. Refuted: ${clean(refuted)}`].filter(Boolean).join('')
   const missing = exists ? '' : ' (NOT FOUND, so it does not block)'
-  return `- ${severity} ${clean(file)}${at}: ${clean(problem).replace(/\.+$/, '')}. Fails when: ${clean(failingCase)}${after ? `. After the correction: ${clean(after)}` : ''}${missing}`
+  return `- ${severity}${found} ${clean(file)}${at}: ${clean(problem).replace(/\.+$/, '')}. Fails when: ${clean(failingCase)}${later}${missing}`
+}
+
+/** Which lenses read the change and why, and those that did not finish. */
+function lensLines({ lenses, unrefuted }: Verdict): string[] {
+  if (!lenses && unrefuted === undefined) return []
+  const { ran = [], reason, failed = [] } = lenses ?? {}
+  return [
+    ...(ran.length > 0 ? [`Lenses: ${ran.join(', ')}.${reason ? ` ${clean(reason)}` : ''}`] : []),
+    ...failed.map(({ lens, error }) => `The ${lens} lens did not finish: ${clean(error)}`),
+    ...(unrefuted !== undefined ? [`The refuter failed, so what it was given still blocks: ${clean(unrefuted)}`] : []),
+  ]
 }
 
 /** Only what stops the change. */
@@ -267,6 +281,7 @@ function reviewed(verdict: Verdict): string {
   const { status, requirements, findings, cut, error, unprobed, moved = [] } = verdict
   return [
     `Review: ${status}`,
+    ...lensLines(verdict),
     ...requirements.map(requirementLine),
     ...findings.map(findingLine),
     ...(error ? [`The reviewer failed: ${clean(error)}`] : []),

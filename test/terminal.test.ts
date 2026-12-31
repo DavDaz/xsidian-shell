@@ -541,6 +541,9 @@ test('cancelling the offer leaves it', async () => {
 test.each([
   ['work', ['  · read_file a.ts', '  · read_skill tidy']],
   ['verify', ['  · read_file a.ts', '  · read_skill tidy']],
+  ['review-risk', ['  · read_file a.ts', '  · read_skill tidy']],
+  ['review-refuter', ['  · read_file a.ts', '  · read_skill tidy']],
+  ['review-validator', ['  · read_file a.ts', '  · read_skill tidy']],
   ['plan', ['  · read_skill tidy']],
   ['triage', []],
   ['explore', []],
