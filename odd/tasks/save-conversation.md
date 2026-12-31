@@ -25,7 +25,7 @@ Branch `feat/save-conversation`. No push nor merge without asking. No paid run w
 - [x] T1 State of the chat (S1-S4). Route: worker. Risk: item 2 (what `/commit` allows). Commit: b739895.
 - [x] T2 Messages and task list (S5, S6). Route: worker. Risk: none. Commit: 40f229e.
 - [x] T3 Files, limits and the closed folder (S7-S9, and the setting of S12). Route: worker. Risk: items 1 and 2. Commit: 6d14623.
-- [ ] T4 Screen, command line and documents (S10-S13), after T1-T3.
+- [x] T4 Screen, command line and documents (S10-S13). Route: worker. Risk: items 1, 2, 3 and 4. Commit: a38db43.
 - [ ] T5 Check S14 on the built program without a model, independent verification and native review.
 
 ## Log
@@ -34,3 +34,4 @@ Branch `feat/save-conversation`. No push nor merge without asking. No paid run w
 - **L2 (decision)** T1, T2 and T3 go to three workers at once, on files that do not overlap, as the context of the parent passed its backstop. T4 joins them.
 - **L3 (evidence, T1-T3)** Test first. T1: 108 pass. T2: 107 pass. T3: 479 pass, and 14,610 commands compared with the policy before it: 1,585 are stricter, all of them reaching the conversations, and none looser.
 - **L4 (limits, for PLAN.md)** A program killed in the middle of a message goes back to the message before; what that message had newly changed is in the tree and is not taken by `/commit`. A Git repository rooted above the home could show the files to the read-only agents. As with the key, `ls` of the folder in the shell is not refused.
+- **L5 (evidence, T4)** `bun run build`, run by the parent: 2733 pass, 0 fail, executable compiled. S14 passes from source on a pseudo-terminal with a package model and SIGKILL. The setting is `/autosave [on|off]`.
