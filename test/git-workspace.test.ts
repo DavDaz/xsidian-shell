@@ -155,6 +155,19 @@ describe('changes and diff', () => {
     expect((await workspace.diff()).match(/^\+j$/gm)).toHaveLength(1)
   })
 
+  test.each(['diff.noprefix', 'diff.mnemonicPrefix'])('names the files the same way when the person sets %s', async (setting) => {
+    const { root, workspace } = await open({ 'a.ts': 'one\n' })
+    git(root, 'config', setting, 'true')
+    await workspace.changes()
+    await workspace.edit('a.ts', 'one', 'two')
+    await workspace.create('b.ts', 'fresh\n')
+
+    const diff = await workspace.diff()
+
+    expect(diff).toContain('--- a/a.ts\n+++ b/a.ts\n')
+    expect(diff).toContain('--- /dev/null\n+++ b/b.ts\n')
+  })
+
   test('works in a repository without commits', async () => {
     const root = tempRepo()
     const workspace = new GitWorkspace(root, async () => [])

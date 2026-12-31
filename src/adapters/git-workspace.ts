@@ -84,7 +84,8 @@ export class GitWorkspace implements Workspace {
 
     const base = await this.base()
     const tracked = new Set(await this.names(['diff', '--name-only', '--no-renames', base, '--']))
-    const options = ['--no-color', '--no-ext-diff', '--no-textconv', '--no-renames']
+    // The prefixes are given because `diff.noprefix` and `diff.mnemonicPrefix` of the person change them.
+    const options = ['--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '--src-prefix=a/', '--dst-prefix=b/']
 
     const parts = await Promise.all(
       names.map(async (name) => {

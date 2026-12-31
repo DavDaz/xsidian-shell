@@ -1462,4 +1462,5 @@ odd/tasks/<feature>.md       large work only, committed
 - The Bedrock client uses HTTP/2.
 - Build with `--no-compile-autoload-dotenv` and `--no-compile-autoload-bunfig`, so files of the project where xsidian-shell runs are not loaded.
 - Run Git with `execFile` and separate arguments, never a shell string. Disable `core.fsmonitor`, a repository setting that runs commands.
+- The Git configuration of the person changes what `git diff` prints. The diff given to a reviewer sets its own prefixes, `a/` and `b/`: with `diff.noprefix` or `diff.mnemonicPrefix` it named the files in another way, and the tests failed only on that machine (2026-12-31).
 - Creating a file: `realpath` fails for a path that does not exist, so validate the nearest existing folder.
