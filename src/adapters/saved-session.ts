@@ -171,8 +171,12 @@ export function createSavedSession({ home, store, chat, conversation, todo, jobs
     const inCourse = store.current() === last.id
     const back = store.hold()
     held.take()
-    await store.save(last.title, { ...held.body, chat: { words, changes: now } })
-    if (!inCourse) back()
+    try {
+      await store.save(last.title, { ...held.body, chat: { words, changes: now } })
+    } finally {
+      // Also when it fails, or the next save would write over that one.
+      if (!inCourse) back()
+    }
   }
 
   async function write(): Promise<void> {

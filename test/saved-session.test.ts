@@ -850,3 +850,25 @@ test('deleting another conversation does not take the one in course to a new fil
   expect(course).toBeDefined()
   expect(mine.store.current()).toBe(course!)
 })
+
+test('a deletion that fails half way does not make the one in course write over another', async () => {
+  const home = tempDirectory()
+  const root = repository()
+  await (await program({ root, home })).say('old')
+  const edit: Call = { name: 'edit', input: { path: 'b.ts', edits: [{ oldText: '1', newText: '2' }] } }
+  const mine = await program({ root, home, turns: [edit, answer('Changed b.ts.'), answer('Fine.')] })
+  await mine.say('mine')
+  await (await program({ root, home, turns: [editing, answer('Changed a.ts.')] })).say('other')
+
+  const { save } = mine.store
+  mine.store.save = async () => {
+    mine.store.save = save
+    throw new Error('No space left on device')
+  }
+  mine.answers.push((options: { value: string; label: string }[]) => options.find((one) => one.label === 'old')!.value, 'delete', true)
+  await mine.session.continueMenu()
+  expect(mine.said()).toContain('Not deleted')
+  await mine.say('more')
+
+  expect((await mine.store.list()).saved.map((one) => one.title).sort()).toEqual(['mine', 'old', 'other'])
+})
