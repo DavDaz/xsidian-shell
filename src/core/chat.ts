@@ -13,6 +13,7 @@ import type { Answer } from './phases/triage.ts'
 import { blocks, differences, snapshot } from './phases/verify.ts'
 import { problems, TEST_CASES, UPDATE_DOCS, work, type Author, type Outcome, type WorkDependencies } from './phases/work.ts'
 import type { History, Project, Shell, Workspace } from './project.ts'
+import { byFile, keptOf, outcomeOf, type SavedChat } from './saved-chat.ts'
 import { ChatTurn, DOUBTFUL_RISK, HIGH_RISKS, REPLY_LANGUAGE, type Triage } from './schemas.ts'
 import { since } from './since.ts'
 import { stoppableShell, stoppableVerifier } from './stoppable.ts'
@@ -79,6 +80,10 @@ const REPORTS = 'Reports of explorers you left working in the background. The pr
 /** All that a turn of reports says besides them. */
 const GO_ON =
   'The person wrote nothing since your last message. Go on with what they asked, using the reports, or tell them what matters of them if nothing is left to do. Start nothing they did not ask for.'
+/** Nobody said what risks a change made outside has, and in doubt it is reviewed. */
+const MOVED_RISK = { item: 6, reason: 'files changed here are not as they were when the conversation was closed' }
+
+const committable = (status: Outcome['status']) => status === 'verified' || status === 'unverified'
 
 /** The reports as the agent reads them. `now`: the tree as it is, to say what changed since each one started. */
 function handedOver(reports: Report[], now: Map<string, string>): string {
@@ -112,6 +117,19 @@ function judgmentNote({ status, reason, findings, files }: Judgment): string {
   ]
     .filter(Boolean)
     .join('\n')
+}
+
+/** What the agent is told of a project that moved while the conversation was closed. */
+function movedNote(moved: string[], elsewhere: boolean): string | undefined {
+  if (moved.length === 0 && !elsewhere) return undefined
+  return [
+    'This conversation was closed and goes on now, and the project moved in between.',
+    elsewhere && 'It is on another commit or branch.',
+    moved.length > 0 && `These uncommitted files, as you knew them, changed: ${moved.join(', ')}.`,
+    READ_AGAIN,
+  ]
+    .filter(Boolean)
+    .join(' ')
 }
 
 /** What the commands did the last time, and the tree they did it on. */
@@ -249,7 +267,7 @@ export function createChat({ conversation, project, workspace, history, tasks, j
     changed(result.files, tree)
     for (const file of result.corrections.flatMap((one) => one.checkFiles ?? [])) byChecks.add(file)
     // A correction does not finish what the agent left unfinished, so that one still decides.
-    const unfinished = earlier && earlier.status !== 'verified' && earlier.status !== 'unverified'
+    const unfinished = earlier && !committable(earlier.status)
     if (!unfinished) last = { ...correction, commit: earlier?.commit ?? result.corrections.find((one) => one.commit)?.commit }
     return result
   }
@@ -428,15 +446,16 @@ export function createChat({ conversation, project, workspace, history, tasks, j
 
   /** Why what xsidian-shell changed cannot be committed, if so. */
   function refusalOf(files: string[]): string | undefined {
-    if (broken && files.length > 0) return 'Not committed: the last change broke before it was checked whole. Ask to go on with it, or commit it yourself.'
+    if (broken && files.length > 0) {
+      return unjudged.some(({ reason }) => reason === MOVED_RISK.reason)
+        ? 'Not committed: files it changed are not as they were when the conversation was closed. Send a message to have them checked, or commit them yourself.'
+        : 'Not committed: the last change broke before it was checked whole. Ask to go on with it, or commit it yourself.'
+    }
     if (files.length === 0 || !last) return 'There is nothing xsidian-shell changed to commit.'
     if (blocked && files.some((file) => blocked!.files.has(file))) {
       return 'Not committed: the review blocks what was changed. Ask to have it fixed, or commit it yourself.'
     }
-    const { status } = last
-    if (status !== 'verified' && status !== 'unverified') {
-      return `Not committed: the last change ended as ${status}. Ask to have it finished, or commit it yourself.`
-    }
+    if (!committable(last.status)) return `Not committed: the last change ended as ${last.status}. Ask to have it finished, or commit it yourself.`
   }
 
   const changedFiles = async () => (await uncommitted()).filter((file) => pending.has(file))
@@ -461,7 +480,78 @@ export function createChat({ conversation, project, workspace, history, tasks, j
     return committed
   }
 
+  /** Where the project is, to know later if it moved. */
+  async function position(hash: (text: string) => string): Promise<Pick<SavedChat, 'head' | 'branch' | 'hashes'>> {
+    await workspace.checkpoint()
+    const [head, branch, tree] = await Promise.all([history.forkOf('HEAD'), history.branch(), snapshot(workspace)])
+    return { head, branch, hashes: [...tree].map(([file, diff]) => ({ file, hash: hash(diff) })) }
+  }
+
+  /** It forgets nothing, not even a file that has no changes now: that is for the next message or commit. */
+  async function save(hash: (text: string) => string): Promise<SavedChat> {
+    const at = await position(hash)
+    return {
+      said: [...said],
+      lastMessage,
+      wanted: [...wanted],
+      decided: [...decided],
+      ...(note ? { note } : {}),
+      pending: [...pending],
+      theirs: [...theirs],
+      byChecks: [...byChecks],
+      unjudged: [...unjudged],
+      unreviewed: [...unreviewed],
+      broken,
+      ...(blocked ? { blocked: { files: [...blocked.files], problems: blocked.problems } } : {}),
+      ...(last ? { last: keptOf(last) } : {}),
+      ...at,
+    }
+  }
+
+  /**
+   * Goes on with a saved conversation. What this chat already changed stays, and whatever holds a commit back in either
+   * of the two still does.
+   */
+  async function restore(saved: SavedChat, hash: (text: string) => string): Promise<{ moved: string[]; elsewhere: boolean }> {
+    // First: it may fail, and then nothing is taken.
+    const at = await position(hash)
+    const now = byFile(at.hashes)
+    const moved = differences(byFile(saved.hashes), now)
+    const elsewhere = saved.head !== at.head || saved.branch !== at.branch
+
+    said = [...saved.said]
+    lastMessage = saved.lastMessage
+    ;[wanted, decided] = [[...saved.wanted], [...saved.decided]]
+    note = [saved.note, movedNote(moved, elsewhere)].filter(Boolean).join('\n\n') || undefined
+    known = undefined
+
+    for (const file of saved.pending) pending.add(file)
+    for (const file of saved.theirs) theirs.add(file)
+    for (const file of saved.byChecks) byChecks.add(file)
+    for (const file of saved.unreviewed) unreviewed.add(file)
+    unjudged.push(...saved.unjudged)
+    broken ||= saved.broken
+    if (saved.blocked) {
+      blocked = {
+        files: new Set([...(blocked?.files ?? []), ...saved.blocked.files]),
+        problems: [...new Set([blocked?.problems, saved.blocked.problems])].filter(Boolean).join('\n'),
+      }
+    }
+    if (saved.last && (!last || !committable(saved.last.status))) last = outcomeOf(saved.last)
+
+    // Nothing checked them as they are now, so they are treated as those of a message that broke.
+    const unchecked = saved.pending.filter((file) => moved.includes(file) && now.has(file))
+    if (unchecked.length > 0) {
+      broken = true
+      for (const file of unchecked) unreviewed.add(file)
+      unjudged.push(MOVED_RISK)
+    }
+    return { moved, elsewhere }
+  }
+
   return {
+    save,
+    restore,
     say: (message: string, run: ChatRun, signal?: AbortSignal) => handing(message, run, signal),
     report,
     commit,
