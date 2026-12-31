@@ -1005,6 +1005,36 @@ test('a window that ended well is one line that names the agent in purple, witho
   expect(lines[0]).not.toContain('Delegating')
 })
 
+test('the chat shows all it thinks, in italics and with a color, and nothing in it steers the terminal', async () => {
+  const { terminal, screen } = open()
+  const watch = screen.watch('chat', MODEL)
+  const thoughts = Array.from({ length: 12 }, (_, index) => `Thought ${index + 1}.`).join('\n\n')
+
+  watch.thought!(`${thoughts}\u001b]0;title\u0007`)
+  watch.text('Done.')
+  await terminal.press()
+
+  for (const part of ['Thought 1.', 'Thought 12.', 'Done.']) expect(terminal.onScreen()).toContain(part)
+  const line = (text: string) => terminal.written.split('\n').find((one) => one.includes(text))!
+  expect(line('Thought 1.')).toContain('\x1b[3m')
+  expect(line('Thought 1.')).toContain('\x1b[36m')
+  expect(line('Done.')).not.toContain('\x1b[3m')
+  expect(terminal.written).not.toContain('\u001b]0;title')
+})
+
+test('what a worker thinks is in its window once opened with Ctrl+O', async () => {
+  const { terminal, screen } = open()
+  const watch = screen.watch('work', MODEL)
+  watch.thought!('The table goes first.')
+  read(watch, 'one.ts')
+  await terminal.press()
+  expect(terminal.onScreen()).not.toContain('The table goes first.')
+
+  await terminal.press(CTRL_O)
+
+  expect(terminal.onScreen()).toContain('The table goes first.')
+})
+
 test('a worker has a window with its name, its task and only its last 3 steps', async () => {
   const { terminal, screen } = open()
   const watch = screen.watch('work', MODEL, 'T2 Add the table')

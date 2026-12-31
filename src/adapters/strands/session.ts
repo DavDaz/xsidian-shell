@@ -150,6 +150,7 @@ export function openSession(model: Model, tools: InvokableTool<never, unknown>[]
   })
   agent.addHook(ContentBlockEvent, ({ contentBlock }) => {
     if (contentBlock.type === 'textBlock' && contentBlock.text.trim()) run.said.push(contentBlock.text)
+    if (contentBlock.type === 'reasoningBlock' && contentBlock.text?.trim()) run.watch?.thought?.(contentBlock.text)
   })
   // Before the last turns, whose refusal says more.
   requireWriting(agent, names, () => run)

@@ -1,5 +1,5 @@
 // What the agent answered, shown with its format. It is text of a model: it gets colors and web links, nothing else.
-import { Markdown, Text, truncateToWidth, type Component, type MarkdownTheme } from '@earendil-works/pi-tui'
+import { Markdown, Text, truncateToWidth, type Component, type DefaultTextStyle, type MarkdownTheme } from '@earendil-works/pi-tui'
 import { cleanLines, colorsOnly } from '../report.ts'
 import { bold, cyan, dim, green, italic, strikethrough, underline } from './paint.ts'
 
@@ -23,10 +23,13 @@ const THEME: MarkdownTheme = {
   resolveLink: (href) => (/^https?:\/\//i.test(href) ? href : undefined),
 }
 
-export function markdown(text: string): Component {
+/** What the agent reasons, told apart from what it says. */
+export const thought = (text: string) => markdown(text, { color: cyan, italic: true })
+
+export function markdown(text: string, look?: DefaultTextStyle): Component {
   const safe = cleanLines(text)
   // Without the other two a `$NAME` is read as a formula, and a list numbered 1 and 3 comes out as 1 and 2.
-  const formatted = new Markdown(safe, 0, 0, THEME, undefined, { renderLatex: false, preserveOrderedListMarkers: true, preserveBackslashEscapes: true })
+  const formatted = new Markdown(safe, 0, 0, THEME, look, { renderLatex: false, preserveOrderedListMarkers: true, preserveBackslashEscapes: true })
   const plain = new Text(safe, 0, 0)
 
   return {

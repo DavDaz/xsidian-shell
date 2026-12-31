@@ -1257,7 +1257,21 @@ Phase 2 of "Models and profiles". David approved it with "haslo como gentle-shel
 - **No lenses in the final review:** its risky tasks had them, and gentle-shell never gives its native review the accumulated branch.
 - **Models.** An agent of a review that says nothing follows `verify` at each level of the precedence, so a profile saved before gives them what reviews already had. The model of the old `/model` is not written for them.
 - **Known limits.** The lenses read the project and not the copy, so they do not see the tests `verify` wrote there. A change whose risk nobody names is not reviewed, so no lens helps it ("The risk of a message on the screen"). A `profiles.json` with one of the new rows is refused by an older xsidian-shell.
-- **Not tried with a real model:** the instructions, whether 12 turns are enough for a lens, what it costs, and whether four calls near each other are throttled.
+- **Tried on Bedrock with Ergo** (2026-12-31, approved by David), the agents of the review alone, from a script and not from the screen:
+  - A toy repository, a function that deletes without looking at the owner: rejected by `verify` and both lenses it chose, the blocker upheld by the refuter, and approved by the validator once corrected, 0.074 USD in all. The same change done well was approved with three lenses, 0.041 USD.
+  - The refuter alone, on a blocker that was true and three that were not: the true one stood in 3 runs of 3 and the false ones were refuted. With the owner check in place it refuted that one too, 3 of 3. About 0.01 USD a run.
+  - The four lenses on a real change of this repository (20,000 characters of diff, "The thoughts of the agents"): none ran out of turns (6 to 9 of 12), none was throttled, 301 s, and **0.11 to 0.14 USD each, 0.51 in all**: a lens on a real project costs more than a whole review did before. Two called a blocker the limit of GovCloud that section already tells.
+  - Not tried: a whole request with them, other models, and a large diff. The turns and the reading budget stay as they were: one change is not enough to move them.
+
+### The thoughts of the agents (2026-12-31, branch `feat/show-thinking`)
+
+David asked to see what the agent thinks. Decided by David: always whole, as in gentle-shell, in italics and with a color, for every agent.
+
+- **Where:** those of the conversation go to its history. Those of the other agents are in their card once opened with Ctrl+O, and in `/agents`: a closed card shows only steps. The command line shows none, as it shows no words between tools either.
+- **Each thought is told when it is whole**, not word by word, and at once: unlike the words of a turn, it can never be the answer.
+- **Claude from 4.6 is asked for `display: 'summarized'`.** Without it the newer ones send the block empty. Taken from pi-ai, which leaves it out on GovCloud, where it is refused. **Known limit:** the catalog has no Claude of GovCloud (`us-gov.`), so none gets an effort, but an id without a region, used with an effort in a GovCloud region, would be refused.
+- They are text of a model, so they are cleaned like the rest.
+- **Tried on Bedrock** (approved by David): one run each with a tool. Kimi K3.1 and gpt-oss-120b, with `low`, gave their thoughts; Ergo gave none. Then the real screen on a pseudo-terminal with Kimi K3.1 and no effort, about 0.05 USD: the thoughts of the conversation were in the history, and those of the explorer it delegated to in its card with Ctrl+O. **Not tried:** Claude, which the account does not have.
 
 ## Resume a document in gentle-shell
 

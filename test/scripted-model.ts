@@ -7,6 +7,8 @@ export interface Call {
   text?: string
   /** Says this before asking for the tool. */
   say?: string
+  /** Reasons with this before anything else. */
+  think?: string
   /** The answer is cut at the output limit, so its tool calls must not run. */
   cut?: boolean
   /** What the model says it was given, 100 by default. Strands measures the context from it. */
@@ -54,10 +56,18 @@ export class ScriptedModel extends Model {
       this.results.push(block.content.map((part) => (part.type === 'textBlock' ? part.text : '')).join(''))
     }
 
-    const { name, input, cut, text, say, inputTokens } = this.next(this)
+    const { name, input, cut, text, say, think, inputTokens } = this.next(this)
+    const thinking = think === undefined
+      ? []
+      : [
+          { type: 'modelContentBlockStartEvent' },
+          { type: 'modelContentBlockDeltaEvent', delta: { type: 'reasoningContentDelta', text: think } },
+          { type: 'modelContentBlockStopEvent' },
+        ]
     if (text !== undefined) {
       yield* [
         { type: 'modelMessageStartEvent', role: 'assistant' },
+        ...thinking,
         { type: 'modelContentBlockStartEvent' },
         { type: 'modelContentBlockDeltaEvent', delta: { type: 'textDelta', text } },
         { type: 'modelContentBlockStopEvent' },
@@ -69,6 +79,7 @@ export class ScriptedModel extends Model {
     const copies = name === 'strands_structured_output' ? 1 : this.copies
     const events = [
       { type: 'modelMessageStartEvent', role: 'assistant' },
+      ...thinking,
       ...(say === undefined
         ? []
         : [

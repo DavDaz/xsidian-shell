@@ -21,7 +21,7 @@ Branch `feat/review-lenses`. No push nor merge without asking.
 - [x] T1 Phases, models, rows of the view (S8). Route: inline. Risk: item 3 (`resolveModel`). Commit: 1aefaad.
 - [x] T2 Validator, lenses and refuter in the review, their cost and report (S2-S7, S9). Route: inline. Risk: item 2 (what can approve a change). Commit: 20c6d55, with the documents of S10.
 - [x] T3 Documents (S10), independent verification and native review. Route: verify. Commits: 20c6d55, 32c90cc.
-- [ ] T4 Paid trial, only with approval of the user.
+- [x] T4 Paid trial, only with approval of the user.
 
 ## Log
 
@@ -32,3 +32,5 @@ Branch `feat/review-lenses`. No push nor merge without asking.
 - **L5 (evidence)** `bun run build`: 2461 pass, 0 fail, executable compiled. The first commit was also checked alone.
 - **L6 (evidence, native review)** 20c6d55 approved by risk, resilience and reliability, with one note, fixed test first in the commit after it: a lens that threw an unexpected error let another start once the review had ended.
 - **L7 (evidence)** 1aefaad approved by risk and reliability; its note, that the new rows ran nothing yet, is solved by 20c6d55. `bun run build` at 32c90cc: 2462 pass, 0 fail. T4 waits for the user.
+- **L8 (user, 2026-12-31)** "has la prueba y si hay que ajustar ajustas y luego merge pero hay otro agente que termino otra tarea seria bueno buscar esa y combinarla y hacer un solo merge a main con todo y push".
+- **L9 (evidence, T4)** It worked and nothing was adjusted; numbers in PLAN.md, "Lenses, refuter and validator". 0.68 USD measured, over the 0.20 to 0.50 told to the user, plus a run cut before its lenses ended, whose cost was not seen. `feat/show-thinking` (ce2a2c6) is merged into this branch.
