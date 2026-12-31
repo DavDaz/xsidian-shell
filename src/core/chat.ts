@@ -13,6 +13,7 @@ import { differences, snapshot } from './phases/verify.ts'
 import { problems, TEST_CASES, UPDATE_DOCS, work, type Author, type Outcome, type WorkDependencies } from './phases/work.ts'
 import type { History, Project, Shell, Workspace } from './project.ts'
 import { ChatTurn, DOUBTFUL_RISK, HIGH_RISKS, REPLY_LANGUAGE, type Triage } from './schemas.ts'
+import { since } from './since.ts'
 import { stoppableShell, stoppableVerifier } from './stoppable.ts'
 
 /** What the reviewer is given of the messages of the person, the newest ones. */
@@ -107,34 +108,6 @@ interface Known {
   checks: Check[]
   tree: Map<string, string>
   branch: string | undefined
-}
-
-/** A workspace that sees only what differs from `tree`, the files already changed before. */
-function since(workspace: Workspace, tree: Map<string, string>): Workspace {
-  /** The files that were changed before and are as they were. */
-  async function untouched(all: string[]): Promise<string[]> {
-    const still = all.filter((file) => tree.has(file))
-    const same = await Promise.all(still.map(async (file) => (await workspace.diff(all.filter((other) => other !== file))) === tree.get(file)))
-    return still.filter((_, index) => same[index])
-  }
-
-  return {
-    create: (path, content) => workspace.create(path, content),
-    edit: (path, from, to) => workspace.edit(path, from, to),
-    replace: (path, edits) => workspace.replace(path, edits),
-    write: (path, content) => workspace.write(path, content),
-    checkpoint: (from) => workspace.checkpoint(from),
-    async changes() {
-      const all = await workspace.changes()
-      const old = new Set(await untouched(all))
-      // One that was changed and no longer is, was changed back.
-      const reverted = [...tree.keys()].filter((file) => !all.includes(file))
-      return [...all.filter((file) => !old.has(file)), ...reverted].sort()
-    },
-    async diff(except = []) {
-      return workspace.diff([...except, ...(await untouched(await workspace.changes()))])
-    },
-  }
 }
 
 /** The last of what was written, as much as fits. */

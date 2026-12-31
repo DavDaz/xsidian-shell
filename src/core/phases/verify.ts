@@ -10,7 +10,7 @@ import { CHOOSE_LENSES, chosenLenses, plain, refute, runLenses } from './lenses.
 
 /** The part of the diff sent in the first message. With more, the verifier cannot see what was removed past it. */
 const MAX_DIFF = 60_000
-const READ_BUDGET = 60_000
+export const READ_BUDGET = 60_000
 const MAX_TESTS = 5
 /** Of all the tests together: they are sent to the worker that adds them. */
 const MAX_TEST_TEXT = 20_000
@@ -170,10 +170,11 @@ export interface Reviewed {
   runs: ReviewRun[]
 }
 
+/** What the commands did, as a reviewer is told. */
+export const checkLines = (checks: Check[]) =>
+  checks.map(({ command, status, before }) => `${status}${before ? ' (already failed before the change)' : ''}: ${command}`).join('\n') || 'none was run'
+
 function brief({ context, asked, requirements, risks, checks, files, diff, maxDiff = MAX_DIFF }: VerifyInput): string {
-  const ran = checks
-    .map(({ command, status, before }) => `${status}${before ? ' (already failed before the change)' : ''}: ${command}`)
-    .join('\n')
   const shown = diff.length > maxDiff ? `${diff.slice(0, maxDiff)}\n(cut: the rest of the diff is not shown)` : diff
 
   return [
@@ -181,7 +182,7 @@ function brief({ context, asked, requirements, risks, checks, files, diff, maxDi
     asked,
     `Requirements:\n${requirements.map(({ id, text }) => `${id}. ${text}`).join('\n')}`,
     `Risks of this change:\n${risks}`,
-    `Checks of the project:\n${ran || 'none was run'}`,
+    `Checks of the project:\n${checkLines(checks)}`,
     `Files changed:\n${files.join('\n')}`,
     `Diff:\n${shown}`,
   ]
@@ -209,7 +210,7 @@ function judged(requirements: Requirement[], reported: Review['requirements']): 
 }
 
 /** A finding about a file that is neither in the project nor in the change was made up. */
-function located(project: Project, files: string[], findings: (Review['findings'][number] & { lens?: Lens })[]): Promise<CheckedFinding[]> {
+export function located<T extends Review['findings'][number]>(project: Project, files: string[], findings: T[]): Promise<(T & { exists: boolean })[]> {
   return Promise.all(
     findings.map(async (finding) => {
       const file = finding.file.replace(/^(\.\/)+/, '')
