@@ -21,7 +21,7 @@ Branch `feat/judgment-day`. No push nor merge without asking.
 - [x] T2 Judges, rounds and verdict (S2-S6). Route: worker. Risk: item 2 (what can approve). Commit: ceb5be2.
 - [x] T3 Command, target, report and hand over to `/commit` (S1, S7). Route: parent. Risk: item 3 (`chat.ts`). Commit: 299dcd1.
 - [x] T4 Documents (S9), independent verification and native review. Commits: 299dcd1, 39e0130 and the one after it.
-- [ ] T5 Paid trial with a spend cap, only with approval of the user.
+- [x] T5 Paid trial with a spend cap, only with approval of the user.
 
 ## Log
 
@@ -31,3 +31,5 @@ Branch `feat/judgment-day`. No push nor merge without asking.
 - **L4 (evidence, independent verification)** S1-S6, S8 and S9 met; `resolveModel` compared with main in 60,000 cases, no difference. S7 unmet: after a correction, `/commit` took a change that had ended `failed` or `incomplete`. Fixed test first, with these notes: a round that changes nothing no longer hides the one before; a file changed while the correction is asked about, or a check that undoes the change or makes it too large, escalates; clearer messages when the default branch is not known. Left as it is: a blocker on a file that is not there does not block, as in reviews.
 - **L5 (evidence, native review)** The four commits up to 39e0130 approved by risk, resilience and reliability; `bun run build` there: 2540 pass, 0 fail. Of its three notes, two were the same and are fixed, test first, in the commit after it: the report said `/commit commits it` when it would refuse. The third is a known limit in PLAN.md. T5 waits for the user.
 - **L6 (evidence)** 2ab834c approved by reliability, with two notes left as they are: `chat.refusal()` reads the tree before the report is printed, and no test goes through the screen to see it passed on. `bun run build` there: 2540 pass, 0 fail.
+- **L7 (user, 2026-12-31)** "dale hazlo", to the paid trial with a cap of 1 USD.
+- **L8 (evidence, T5)** It worked through the real screen, `/commit` included, and nothing was adjusted. 0.47 USD; numbers in PLAN.md, "Judgment day".

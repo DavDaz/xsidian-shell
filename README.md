@@ -408,7 +408,7 @@ It ends as `APPROVED`, when nothing blocks and every check passed, or as `ESCALA
 
 It commits nothing. `/commit` commits what was corrected, whatever the verdict. It still refuses when the correction ended badly, and what it refused before: a change that did not end well, or one a review blocks. Esc stops it all.
 
-**It spends tokens on two agents, and on three more for each correction.** Give `judge-a` and `judge-b` different models in [Models and profiles](#models-and-efforts-of-each-agent) so that they do not miss the same things.
+**It spends tokens on two agents, and on three more for each correction.** With Ergo, one cost about 0.03 USD on a tiny project with a correction, and 0.40 without one on a change of xsidian-shell itself, where it took 8 minutes. Give `judge-a` and `judge-b` different models in [Models and profiles](#models-and-efforts-of-each-agent) so that they do not miss the same things.
 
 ### Lenses, refuter and validator
 

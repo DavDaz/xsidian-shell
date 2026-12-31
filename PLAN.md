@@ -1285,7 +1285,11 @@ Phase 3 of "Models and profiles", after the skill of gentle-shell with the same 
 - **From where:** always the commit shared with what is named, so that what the default branch got meanwhile is not taken for a part of the change.
 - **Known limits.** `since` works by whole files, so when a corrected file already had changes the second look gets them mixed with the correction. Two judges with the same model tend to miss the same: the rows are there to give them different ones. A `profiles.json` with one of the new rows is refused by an older xsidian-shell.
 - **Known limit:** when a judgment breaks with an unexpected error, a file that a check had rewritten is taken for an unfinished change, and `/commit` refuses it.
-- **Not tried yet with a real model.**
+- **Tried on Bedrock with Ergo** (2026-12-31, approved by David), on the real screen in a pseudo-terminal, 0.47 USD in all:
+  - A toy repository, a function that deletes without looking at the owner: both judges blocked it, one correction with its tests, both verified it, `APPROVED`. About 0.03 USD and 31 s, twice; the second time it was committed with `/commit`.
+  - The same change done well: nothing found, `APPROVED`, 0.012 USD.
+  - The change of "The thoughts of the agents" (20,000 characters of diff, no checks): `APPROVED`, with one advisory note from each judge, both the limit of GovCloud that section tells. Two lenses had called it a blocker. 0.40 USD, 0.19 and 0.21 each, and 8 minutes, as judge A took 8m09s and judge B 2m15s.
+  - Not tried: a second round, two different models, a large diff.
 
 ## Resume a document in gentle-shell
 
