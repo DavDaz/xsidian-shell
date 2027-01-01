@@ -63,12 +63,15 @@ test.each([
   [['add', 'npm:demo'], { name: 'add', source: 'npm:demo' }],
   [['packages'], { name: 'packages' }],
   [['remove', '@me/demo'], { name: 'remove', source: '@me/demo' }],
+  [['update'], { name: 'update' }],
+  [['update', '@me/demo'], { name: 'update', source: '@me/demo' }],
+  [['update the docs'], { name: 'request', request: 'update the docs' }],
   [['add a screen to remove packages'], { name: 'request', request: 'add a screen to remove packages' }],
 ])('reads the commands about packages: %p', (positionals, command) => {
   expect(parseCommand(positionals)).toEqual(command as never)
 })
 
-test.each([[['add']], [['remove']], [['add', 'npm:a', 'npm:b']], [['packages', 'demo']]])('does not take %p', (positionals) => {
+test.each([[['add']], [['remove']], [['add', 'npm:a', 'npm:b']], [['packages', 'demo']], [['update', 'a', 'b']]])('does not take %p', (positionals) => {
   expect(parseCommand(positionals).name).toBe('unknown')
 })
 

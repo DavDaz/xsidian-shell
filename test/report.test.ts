@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { colorsOnly, formatBaseline, formatCall, formatChange, formatCodeWarning, formatCommit, formatCompactAt, formatContext, formatError, formatExtensions, formatExtensionsSection, formatFinal, formatHeader, formatJudgment, formatInstalled, formatJobEnded, formatNotes, formatLarge, formatOffered, formatPackages, formatReply, formatReport, formatSkillsSection, formatSpent, formatStep, formatTask, formatTokens } from '../src/adapters/report.ts'
+import { colorsOnly, formatBaseline, formatCall, formatChange, formatCodeWarning, formatCommit, formatCompactAt, formatContext, formatError, formatExtensions, formatExtensionsSection, formatFinal, formatHeader, formatJudgment, formatInstalled, formatJobEnded, formatNotes, formatLarge, formatOffered, formatPackages, formatReply, formatReport, formatSkillsSection, formatSpent, formatStep, formatTask, formatTokens, formatUpdate, formatUpdatesSection } from '../src/adapters/report.ts'
 import type { Skill } from '../src/adapters/skills.ts'
 import { AgentError, XsidianError } from '../src/core/errors.ts'
 import type { FlowResult } from '../src/core/flow.ts'
@@ -864,4 +864,18 @@ test('a judgment says its verdict last, and who found each problem', () => {
   expect(refused).not.toContain('/commit commits it')
   expect(formatJudgment({ ...judgment, reason: 'a\u202eb failed' })).toContain('a\\u{202e}b failed')
   expect(formatJudgment({ ...judgment, status: 'not_judged', reason: 'There is no change to judge.' })).toBe('There is no change to judge.')
+})
+
+test('says which packages have a new version and how to get it', () => {
+  expect(formatUpdatesSection([{ name: 'demo', from: '1.0.0', to: '1.1.0\u001b[2J' }])).toBe(
+    '\n[Updates]\n  demo 1.0.0 → 1.1.0[2J\n  To update, run: xsidian-shell update --extensions. It counts from the next time you open the screen',
+  )
+})
+
+test('says what an update did with each package', () => {
+  const installed = { name: 'demo', version: '1.1.0', skills: ['a'], unused: [], unsaved: 0, unread: [] }
+  expect(formatUpdate({ name: 'demo', status: 'updated', from: '1.0.0', installed })).toBe('Updated demo 1.0.0 → 1.1.0\nSkills:  a')
+  expect(formatUpdate({ name: 'demo', status: 'current', version: '1.1.0' })).toBe('demo 1.1.0 is up to date')
+  expect(formatUpdate({ name: 'demo', status: 'failed', problem: 'npm has no demo' })).toBe('Not updated: demo: npm has no demo')
+  expect(formatUpdate({ name: 'demo', status: 'fixed' })).toContain('xsidian-shell add npm:demo')
 })

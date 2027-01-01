@@ -14,11 +14,11 @@ import { createAwsLogin } from './adapters/aws-login.ts'
 import { credentialInUse, login, logout, type LoginDependencies } from './adapters/login.ts'
 import { checkKey, chooseModel, listModels, readiness } from './adapters/models.ts'
 import { createOpenFiles } from './adapters/open-files.ts'
-import { installDependencies, installPackage, listPackages, removePackage, type Code } from './adapters/packages.ts'
+import { installDependencies, installPackage, listPackages, newerVersions, removePackage, updatePackages, type Code, type InstalledPackage } from './adapters/packages.ts'
 import { createMeter, createSpending, estimateCost } from './adapters/pricing.ts'
 import { profileActions, withoutGone } from './adapters/profile-session.ts'
 import { loadProfiles } from './adapters/profiles.ts'
-import { clean, cleanLines, formatBaseline, formatChange, formatCodeWarning, formatCommit, formatCompactAt, formatContext, formatError, formatExtensions, formatExtensionsSection, formatFinal, formatGoingOn, formatHeader, formatInstalled, formatJudgment, judgedLines, formatJobEnded, formatNotes, formatLarge, formatOffered, formatPackages, formatReply, formatReport, formatSaving, formatSkillsSection, formatStep, formatTask, formatTokens, outputTail, visible } from './adapters/report.ts'
+import { clean, cleanLines, formatBaseline, formatChange, formatCodeWarning, formatCommit, formatCompactAt, formatContext, formatError, formatExtensions, formatExtensionsSection, formatFinal, formatGoingOn, formatHeader, formatInstalled, formatJudgment, judgedLines, formatJobEnded, formatNotes, formatLarge, formatOffered, formatPackages, formatReply, formatReport, formatSaving, formatSkillsSection, formatStep, formatTask, formatTokens, formatUpdate, formatUpdatesSection, outputTail, visible } from './adapters/report.ts'
 import { openProbe } from './adapters/probe.ts'
 import { createEnding, createSavedSession, openSaved, type Ending } from './adapters/saved-session.ts'
 import { createStrandsConversation, createStrandsRunner, logWarningsTo } from './adapters/strands/agent.ts'
@@ -60,6 +60,7 @@ Usage:
   xsidian-shell resume [feature] [--model <id>] [--region <region>] [--profile <profile>]
   xsidian-shell add npm:<package>[@version] | ./<folder>
   xsidian-shell packages
+  xsidian-shell update --extensions | <package>
   xsidian-shell remove <package>
   xsidian-shell login [bedrock]
   xsidian-shell logout [bedrock]
@@ -123,6 +124,10 @@ declares in xsidian.extensions. add asks before it saves code: it runs with all 
 permissions, past the checks of xsidian-shell. Without a terminal no code is saved.
 A request, resume and the screen load it. No installation script is run, and a
 screen already open does not see what is added.
+As the screen opens it asks npm, without waiting, for newer versions of your packages,
+and names them. update --extensions installs those of all, and update <package> of one:
+it asks again before it saves code, and if you refuse, the version you had stays. One
+added from a folder or at a fixed version is not updated.
 /model on the screen chooses the model of the conversation, for this session, from
 those of Bedrock your account offers and those of your packages, named
 <provider>/<model>. What was said stays, the other agents keep theirs and nothing is
@@ -184,7 +189,7 @@ const UNDER_TITLES = { skills: formatSkillsSection, extensions: formatExtensions
  * What the installed packages give a run, said as it is read. Their code is run here, so only once. `printLater`: where
  * what they fail at afterwards is said.
  */
-async function readPackages(print: Front['print'], printLater = print, format = IN_LINES): Promise<{ skills: Skill[]; loaded: Loaded }> {
+async function readPackages(print: Front['print'], printLater = print, format = IN_LINES): Promise<{ skills: Skill[]; loaded: Loaded; installed: InstalledPackage[] }> {
   const { packages, broken } = await listPackages(homedir())
   const skills = offered(packages.flatMap((one) => one.skills)).offered
   if (skills.length > 0 || broken.length > 0) print(format.skills(skills, broken))
@@ -194,7 +199,7 @@ async function readPackages(print: Front['print'], printLater = print, format = 
   }
   const loaded = await loadExtensions(homedir(), packages)
   if (loaded.names.length > 0 || loaded.problems.length > 0) print(format.extensions(loaded.names, loaded.problems))
-  return { skills, loaded }
+  return { skills, loaded, installed: packages }
 }
 
 type Packages = Awaited<ReturnType<typeof readPackages>>
@@ -379,7 +384,7 @@ async function resume(feature: string | undefined, flags: ModelFlags, front: Fro
 }
 
 /** The commands about packages. They need no project and call no model. */
-async function packagesCommand(command: Extract<Command, { name: 'add' | 'packages' | 'remove' }>, { print, prompts, interactive }: Front) {
+async function packagesCommand(command: Extract<Command, { name: 'add' | 'packages' | 'remove' | 'update' }>, { print, prompts, interactive }: Front) {
   const code: Code = {
     accept: async (found) => {
       print(formatCodeWarning(found))
@@ -393,7 +398,12 @@ async function packagesCommand(command: Extract<Command, { name: 'add' | 'packag
 
   if (command.name === 'add') print(formatInstalled(await installPackage(homedir(), command.source, undefined, code)))
   else if (command.name === 'remove') print(`Removed ${await removePackage(homedir(), command.source)}`)
-  else print(formatPackages(await listPackages(homedir())))
+  else if (command.name === 'update') {
+    await updatePackages(homedir(), command.source, code, (update) => {
+      if (update.status === 'failed') process.exitCode = 1
+      print(formatUpdate(update))
+    })
+  } else print(formatPackages(await listPackages(homedir())))
 }
 
 /** A file of keys that cannot be read is said, and does not keep the program from going on. */
@@ -690,6 +700,15 @@ async function stopBackground(background: Open['background']): Promise<void> {
   clearTimeout(timer)
 }
 
+/** How long npm has to say which packages have a new version. */
+const UPDATES_MS = 3_000
+
+/** Names the packages with a new version once npm answers, which the screen does not wait for. */
+async function sayUpdates(installed: InstalledPackage[], closing: AbortSignal, say: (text: string) => void): Promise<void> {
+  const found = await newerVersions(installed, undefined, AbortSignal.any([closing, AbortSignal.timeout(UPDATES_MS)]))
+  if (found.length > 0 && !closing.aborted) say(formatUpdatesSection(found))
+}
+
 /** Stays open for one message after another. `warnings`: what was found before it opened. */
 async function screen(flags: ModelFlags, warnings: string[], goOn: boolean) {
   // Before the screen opens: outside a repository, or with a broken configuration, there is nothing to do in it.
@@ -708,6 +727,7 @@ async function screen(flags: ModelFlags, warnings: string[], goOn: boolean) {
   const restoreConsole = consoleTo(front.print)
   let close = async () => {}
   let opening = Promise.resolve()
+  const closing = new AbortController()
 
   try {
     // Read once: a package added while the screen is open counts from the next time. What it says goes below the
@@ -721,6 +741,7 @@ async function screen(flags: ModelFlags, warnings: string[], goOn: boolean) {
     said.forEach((text) => front.print(text))
     warnings.forEach((text) => front.print(`\n${text.trimEnd()}`))
     front.print(`\n${formatSaving(saving)}`)
+    void sayUpdates(packages.installed, closing.signal, front.later)
     const ending = createEnding()
     const open = openConversation(project, config, flags, front, packages, ending)
     const { chat, conversation, jobs, background } = open
@@ -824,6 +845,7 @@ async function screen(flags: ModelFlags, warnings: string[], goOn: boolean) {
       doctor: () => doctor(front, async () => flags),
     })
   } finally {
+    closing.abort()
     await opening
     await close()
     await front.close()
@@ -842,6 +864,7 @@ function readArguments(args: string[]) {
         region: { type: 'string' },
         profile: { type: 'string' },
         continue: { type: 'boolean' },
+        extensions: { type: 'boolean' },
         version: { type: 'boolean' },
         help: { type: 'boolean', short: 'h' },
       },
@@ -862,6 +885,10 @@ async function main() {
   if (values.continue && !values.help && (command.name !== 'screen' || !isInteractive())) {
     throw new XsidianError('--continue opens the screen with the last conversation of this project, so it takes no request or command and needs a terminal.')
   }
+  // `update` alone is kept for the program itself.
+  if (!values.help && (command.name === 'update' ? Boolean(command.source) === Boolean(values.extensions) : values.extensions)) {
+    throw new XsidianError('To update all your packages: xsidian-shell update --extensions. To update one: xsidian-shell update <package>')
+  }
   // Without a terminal there is no screen to open.
   if (values.help || (command.name === 'screen' && !isInteractive())) return console.log(HELP)
   // With the default profile, what was chosen with /autocompact and the key of /login, which only the commands that call a model need.
@@ -874,7 +901,7 @@ async function main() {
     const warnings: string[] = []
     return screen(await flags((text) => warnings.push(text)), warnings, values.continue === true)
   }
-  if (command.name === 'add' || command.name === 'packages' || command.name === 'remove') return packagesCommand(command, consoleFront())
+  if (command.name === 'add' || command.name === 'packages' || command.name === 'remove' || command.name === 'update') return packagesCommand(command, consoleFront())
   if (command.name !== 'unknown') {
     const front = consoleFront()
     const ok =

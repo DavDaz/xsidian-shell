@@ -8,6 +8,8 @@ export type Command =
   | { name: 'add'; source: string }
   | { name: 'packages' }
   | { name: 'remove'; source: string }
+  /** Without `source`, all of them. */
+  | { name: 'update'; source?: string }
   | Account
   | { name: 'unknown'; input: string }
 
@@ -37,6 +39,8 @@ export function parseCommand(positionals: string[]): Command {
   if (word && !(rest.length === 0 && /\s/.test(first.trim()))) return account(word, first.toLowerCase() === word ? rest : [first])
 
   if ((first === 'add' || first === 'remove') && rest.length === 1) return { name: first, source: rest[0]! }
+
+  if (first === 'update' && rest.length <= 1) return { name: first, ...(rest[0] ? { source: rest[0] } : {}) }
 
   if (rest.length === 0) {
     if (first === 'doctor' || first === 'packages') return { name: first }

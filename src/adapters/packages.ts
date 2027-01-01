@@ -61,7 +61,23 @@ export interface InstalledPackage {
   skills: Skill[]
   /** The entry files of its code, by path from its folder. */
   extensions?: string[]
+  /** The tag of npm it is updated from. Undefined when it stays as it is: see `followed`. */
+  follows?: string
 }
+
+/** A package npm has something newer of. */
+export interface NewVersion {
+  name: string
+  from: string
+  to: string
+}
+
+/** What updating a package came to. `fixed`: it follows nothing in npm. */
+export type Update =
+  | { name: string; status: 'updated'; from: string; installed: Installation }
+  | { name: string; status: 'current'; version: string }
+  | { name: string; status: 'fixed' }
+  | { name: string; status: 'failed'; problem: string }
 
 export const packagesFolder = (home: string = homedir()) => join(home, DATA_FOLDER, 'packages')
 
@@ -74,11 +90,13 @@ const Index = z.object({
   skills: z.array(z.string()),
   // A folder installed before 2026-12-29 has `true` here, for code of Pi: it is never run.
   extensions: z.array(z.string()).optional().catch(undefined),
+  // Not there before 2027-01-01.
+  follows: z.string().optional().catch(undefined),
 })
 
-async function download(fetch: Fetch, url: string, what: string): Promise<Uint8Array> {
+async function download(fetch: Fetch, url: string, what: string, signal = AbortSignal.timeout(TIMEOUT_MS)): Promise<Uint8Array> {
   try {
-    const response = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS), redirect: 'error' })
+    const response = await fetch(url, { signal, redirect: 'error' })
     if (!response.ok) {
       if (response.status === 404) throw new XsidianError(`npm has no ${what}`)
       throw new XsidianError(`npm answered ${response.status} for ${what}`)
@@ -282,22 +300,34 @@ interface Package {
   /** How to name it to the person. */
   what: string
   files: Map<string, Blob>
+  follows?: string
 }
 
-async function fromNpm(source: string, fetch: Fetch): Promise<Package> {
-  const [, name, wanted = 'latest'] = SOURCE.exec(source) ?? []
-  if (!name) throw new XsidianError(`xsidian-shell installs packages from npm, written as npm:name or npm:name@version, or from a folder, as ./name, not ${visible(source)}`)
-
+/** What npm says of a version or a tag of a package. */
+async function releaseOf(name: string, wanted: string, fetch: Fetch, signal?: AbortSignal): Promise<z.infer<typeof Release>> {
   const what = `${name}@${wanted}`
-  const answer = await download(fetch, `${REGISTRY}${name}/${wanted}`, what)
+  const answer = await download(fetch, `${REGISTRY}${name}/${wanted}`, what, signal)
   let release: z.infer<typeof Release>
   try {
     release = Release.parse(JSON.parse(Buffer.from(answer).toString()))
   } catch {
     throw new XsidianError(`What npm says of ${what} cannot be read`)
   }
-  const { version, dist } = release
   if (release.name !== name) throw new XsidianError(`npm answered with another package for ${what}`)
+  return release
+}
+
+/** A version, whole or in part. npm takes none of these as the name of a tag, but it does take `v4-lts`. */
+const VERSION = /^v?\d+(\.(\d+|x))*$|^v?\d+\.\d+\.\d+[-+]/i
+/** The tag whose new versions a package takes. One asked for by its version stays at it. */
+const followed = (wanted: string) => (VERSION.test(wanted) ? undefined : wanted)
+
+async function fromNpm(source: string, fetch: Fetch): Promise<Package> {
+  const [, name, wanted = 'latest'] = SOURCE.exec(source) ?? []
+  if (!name) throw new XsidianError(`xsidian-shell installs packages from npm, written as npm:name or npm:name@version, or from a folder, as ./name, not ${visible(source)}`)
+
+  const what = `${name}@${wanted}`
+  const { version, dist } = await releaseOf(name, wanted, fetch)
   if (!dist.tarball.startsWith(REGISTRY)) throw new XsidianError(`${what} is not stored in registry.npmjs.org, so it is not installed`)
 
   const tarball = await download(fetch, dist.tarball, what)
@@ -305,7 +335,7 @@ async function fromNpm(source: string, fetch: Fetch): Promise<Package> {
   if (!hashes.includes(`sha512-${createHash('sha512').update(tarball).digest('base64')}`)) {
     throw new XsidianError(`The integrity of ${what} does not match what npm announced: nothing was installed`)
   }
-  return { name, version, what, files: await unpack(tarball, what) }
+  return { name, version, what, files: await unpack(tarball, what), follows: followed(wanted) }
 }
 
 /** A path, and not a name: `demo` alone would be read as one of npm by mistake. */
@@ -344,7 +374,7 @@ async function fromFolder(source: string): Promise<Package> {
 
 /** Installs `npm:name`, `npm:name@version` or a folder. Without `code`, only the documents of its skills are kept. */
 export async function installPackage(home: string, source: string, fetch: Fetch = globalThis.fetch, code?: Code): Promise<Installation> {
-  const { name: asked, version, what, files } = isFolder(source) ? await fromFolder(source) : await fromNpm(source, fetch)
+  const { name: asked, version, what, files, follows } = isFolder(source) ? await fromFolder(source) : await fromNpm(source, fetch)
   const { manifest, code: declaredCode, ofPi } = await declared(files)
   const own = new Map([...files].filter(([path]) => path !== INDEX && !INSTALL_SETTINGS.test(path)))
   const entries = entryFiles(declaredCode, own, what)
@@ -389,7 +419,7 @@ export async function installPackage(home: string, source: string, fetch: Fetch 
     throw new XsidianError(`${what} has no skills xsidian-shell can use${ships}`)
   }
 
-  const index = { name: asked, version, skills: found }
+  const index = { name: asked, version, skills: found, ...(follows ? { follows } : {}) }
   if (runs) await save(home, asked, own, { ...index, extensions: entries }, code.dependencies)
   else {
     if ([...kept.values()].reduce((sum, file) => sum + file.size, 0) > MAX_KEPT) throw new XsidianError(`${what} is too large to install`)
@@ -474,6 +504,7 @@ export async function listPackages(home: string): Promise<{ packages: InstalledP
         version: index.version,
         skills: skills.sort((a, b) => a.name.localeCompare(b.name)),
         ...(index.extensions?.length ? { extensions: index.extensions } : {}),
+        ...(index.follows ? { follows: index.follows } : {}),
       })
     } catch {
       broken.push(name)
@@ -495,4 +526,56 @@ export async function removePackage(home: string, source: string): Promise<strin
   // The folder of a scope, once it is empty.
   if (name.includes('/')) await rmdir(dirname(target)).catch(() => {})
   return name
+}
+
+/** What npm has newer than what is installed. A version that cannot be compared is not newer. */
+async function newerVersion({ name, version, follows }: InstalledPackage, fetch: Fetch, signal?: AbortSignal): Promise<NewVersion | undefined> {
+  if (!follows) return undefined
+  const { version: to } = await releaseOf(name, follows, fetch, signal)
+  try {
+    return Bun.semver.order(to, version) > 0 ? { name, from: version, to } : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** Asks npm for all at once, until `signal`. Nobody asked for it, so what cannot be known is left out and not said. */
+export async function newerVersions(packages: InstalledPackage[], fetch: Fetch = globalThis.fetch, signal?: AbortSignal): Promise<NewVersion[]> {
+  const found = await Promise.all(packages.map((one) => newerVersion(one, fetch, signal).catch(() => undefined)))
+  return found.filter((one) => one !== undefined)
+}
+
+async function update(home: string, one: InstalledPackage, code: Code, fetch: Fetch): Promise<Update> {
+  const { name, version, follows } = one
+  if (!follows) return { name, status: 'fixed' }
+  /** Refused, `installPackage` would install the skills alone, in place of the version there is. */
+  const accept: Code['accept'] = async (found) => {
+    if (!(await code.accept(found))) throw new XsidianError(`the code of ${visible(found.version)} was not accepted, so ${visible(version)} stays. A terminal is needed to accept it`)
+    return true
+  }
+
+  try {
+    if (!(await newerVersion(one, fetch))) return { name, status: 'current', version }
+    return { name, status: 'updated', from: version, installed: await installPackage(home, `npm:${name}@${follows}`, fetch, { ...code, accept }) }
+  } catch (error) {
+    return { name, status: 'failed', problem: error instanceof Error ? error.message : String(error) }
+  }
+}
+
+/** Updates a package, or all without `source`, one after another as each may ask. `say`: told of each as it ends. */
+export async function updatePackages(
+  home: string,
+  source: string | undefined,
+  code: Code,
+  say: (update: Update) => void,
+  fetch: Fetch = globalThis.fetch,
+): Promise<void> {
+  const { packages, broken } = await listPackages(home)
+  const wanted = source?.replace(/^npm:/i, '')
+  const chosen = packages.filter(({ name }) => wanted === undefined || name === wanted)
+  const unreadable = broken.filter((name) => wanted === undefined || name === wanted)
+  if (source !== undefined && chosen.length + unreadable.length === 0) throw new XsidianError(`${visible(source)} is not installed`)
+
+  for (const one of chosen) say(await update(home, one, code, fetch))
+  for (const name of unreadable) say({ name, status: 'failed', problem: 'it cannot be read: add it again or remove it' })
 }

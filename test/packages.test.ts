@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { existsSync, readdirSync, readFileSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
-import { installDependencies, installPackage, listPackages, removePackage, type Code, type Fetch } from '../src/adapters/packages.ts'
+import { installDependencies, installPackage, listPackages, newerVersions, removePackage, updatePackages, type Code, type Fetch, type Update } from '../src/adapters/packages.ts'
 import { XsidianError } from '../src/core/errors.ts'
 import { fakeRegistry, skill } from './fake-registry.ts'
 import { tempDirectory, write } from './temp-repo.ts'
@@ -269,7 +269,7 @@ test('keeps the whole package, its dependencies and its entries when its code is
   expect(asked).toEqual(['demo 1.0.0'])
   expect(result).toEqual({ name: 'demo', version: '1.0.0', skills: [], unused: [], unsaved: 0, unread: [], extensions: true })
   expect(filesIn(installed(home, 'demo'))).toEqual(['README.md', 'node_modules/dep/index.js', 'package.json', 'src/index.ts', 'xsidian-shell.json'])
-  expect((await listPackages(home)).packages).toEqual([{ name: 'demo', version: '1.0.0', skills: [], extensions: ['src/index.ts'] }])
+  expect((await listPackages(home)).packages).toEqual([{ name: 'demo', version: '1.0.0', skills: [], extensions: ['src/index.ts'], follows: 'latest' }])
   expect(JSON.parse(readFileSync(installed(home, 'demo', 'xsidian-shell.json'), 'utf8')).extensions).toEqual(['src/index.ts'])
 })
 
@@ -475,4 +475,145 @@ test.each([
 
 test('says when the folder is not there', async () => {
   await expect(installPackage(tempDirectory(), './not-here', nobody)).rejects.toThrow('not-here')
+})
+
+/** The registry once `version` of demo is out. */
+const release = (version: string, files: Record<string, string> = { 'skills/a/SKILL.md': skill('a') }, name = 'demo') => fakeRegistry(files, { name, version })
+
+const newer = async (home: string, fetch: Fetch) => newerVersions((await listPackages(home)).packages, fetch, AbortSignal.timeout(1_000))
+
+const update = async (home: string, source: string | undefined, fetch: Fetch, code = codeAnswer(true, async () => {}).code) => {
+  const said: Update[] = []
+  await updatePackages(home, source, code, (one) => said.push(one), fetch)
+  return said
+}
+
+const versionOf = async (home: string) => (await listPackages(home)).packages.map((one) => `${one.name} ${one.version}`)
+
+test.each([
+  ['1.0.1', [{ name: 'demo', from: '1.0.0', to: '1.0.1' }]],
+  ['1.10.0', [{ name: 'demo', from: '1.0.0', to: '1.10.0' }]],
+  ['1.0.0', []],
+  ['0.9.0', []],
+  ['not a version', []],
+])('with %s in npm, says what is newer than 1.0.0', async (version, found) => {
+  const home = tempDirectory()
+  await installPackage(home, 'npm:demo', (await release('1.0.0')).fetch)
+  const registry = await release(version)
+
+  expect(await newer(home, registry.fetch)).toEqual(found)
+  expect(registry.asked).toEqual(['https://registry.npmjs.org/demo/latest'])
+  expect(await versionOf(home)).toEqual(['demo 1.0.0'])
+})
+
+test('follows the tag a package was installed with', async () => {
+  const home = tempDirectory()
+  await installPackage(home, 'npm:demo@beta', (await release('2.0.0-beta.1')).fetch)
+  const registry = await release('2.0.0-beta.2')
+
+  expect(await newer(home, registry.fetch)).toEqual([{ name: 'demo', from: '2.0.0-beta.1', to: '2.0.0-beta.2' }])
+  await update(home, 'demo', registry.fetch)
+
+  expect(registry.asked.filter((url) => !url.endsWith('.tgz'))).toEqual(Array(3).fill('https://registry.npmjs.org/demo/beta'))
+  expect(await versionOf(home)).toEqual(['demo 2.0.0-beta.2'])
+})
+
+test.each([
+  ['v4-lts', 'v4-lts'],
+  ['4-lts', '4-lts'],
+  ['next', 'next'],
+  ['1', undefined],
+  ['1.x', undefined],
+  ['v1.0.0', undefined],
+  ['1.0.0-beta.1', undefined],
+  ['1.0.0+build', undefined],
+])('added as demo@%s, follows %p', async (wanted, follows) => {
+  const home = tempDirectory()
+  await installPackage(home, `npm:demo@${wanted}`, (await release('1.0.0')).fetch)
+
+  expect((await listPackages(home)).packages[0]!.follows).toBe(follows)
+})
+
+test('asks npm nothing about a fixed version, a folder or a package from before it was kept', async () => {
+  const home = tempDirectory()
+  await installPackage(home, 'npm:demo@1.0.0', (await release('1.0.0')).fetch)
+  await installPackage(home, authored(), nobody)
+  write(home, '.xsidian-shell/packages/old/xsidian-shell.json', JSON.stringify({ name: 'old', version: '1.0.0', skills: [] }))
+  const registry = await release('2.0.0')
+
+  expect(await newer(home, registry.fetch)).toEqual([])
+  expect(await update(home, undefined, registry.fetch)).toEqual(['demo', 'mine', 'old'].map((name) => ({ name, status: 'fixed' })) as Update[])
+  expect(registry.asked).toEqual([])
+})
+
+test('looking for new versions says nothing of npm failing, nor waits past its signal', async () => {
+  const home = tempDirectory()
+  await installPackage(home, 'npm:demo', (await release('1.0.0')).fetch)
+  const hangs: Fetch = (_, init) => new Promise((_, reject) => init!.signal!.addEventListener('abort', () => reject(new Error('stopped'))))
+
+  expect(await newer(home, nobody)).toEqual([])
+  expect(await newer(home, async () => new Response('', { status: 500 }))).toEqual([])
+  expect(await newerVersions((await listPackages(home)).packages, hangs, AbortSignal.timeout(20))).toEqual([])
+})
+
+test('updates one package, or all, and leaves what is up to date', async () => {
+  const home = tempDirectory()
+  await installPackage(home, 'npm:demo', (await release('1.0.0')).fetch)
+  await installPackage(home, 'npm:@me/other', (await release('1.0.0', undefined, '@me/other')).fetch)
+  const [demo, other] = [await release('1.1.0', { 'skills/b/SKILL.md': skill('b') }), await release('1.0.0', undefined, '@me/other')]
+  const both: Fetch = (url) => (url.includes('@me/other') ? other : demo).fetch(url)
+
+  expect(await update(home, 'npm:@me/other', both)).toEqual([{ name: '@me/other', status: 'current', version: '1.0.0' }])
+  expect(demo.asked).toEqual([])
+  expect(await update(home, undefined, both)).toMatchObject([
+    { name: '@me/other', status: 'current' },
+    { name: 'demo', status: 'updated', from: '1.0.0', installed: { version: '1.1.0', skills: ['b'] } },
+  ])
+  expect(await versionOf(home)).toEqual(['@me/other 1.0.0', 'demo 1.1.0'])
+  // It is followed from then on too.
+  expect(await newer(home, (await release('1.2.0')).fetch)).toMatchObject([{ name: 'demo', to: '1.2.0' }])
+})
+
+test('a package that cannot be updated stays as it was, and the rest go on', async () => {
+  const home = tempDirectory()
+  await installPackage(home, 'npm:a-lost', (await release('1.0.0', undefined, 'a-lost')).fetch)
+  await installPackage(home, 'npm:demo', (await release('1.0.0')).fetch)
+  const registry = await release('1.1.0')
+
+  const said = await update(home, undefined, async (url) => (url.includes('a-lost') ? new Response('', { status: 404 }) : registry.fetch(url)))
+
+  expect(said).toMatchObject([{ name: 'a-lost', status: 'failed', problem: 'npm has no a-lost@latest' }, { name: 'demo', status: 'updated' }])
+  expect(await versionOf(home)).toEqual(['a-lost 1.0.0', 'demo 1.1.0'])
+})
+
+test('new code is asked about, and refusing it keeps the version and the code there was', async () => {
+  const home = tempDirectory()
+  const files = (code: string) => ({ 'package.json': JSON.stringify({ name: 'demo', xsidian: { skills: ['skills'], extensions: ['index.js'] } }), 'index.js': code, 'skills/a/SKILL.md': skill('a') })
+  await installPackage(home, 'npm:demo', (await release('1.0.0', files('one'))).fetch, codeAnswer(true, async () => {}).code)
+  const registry = await release('1.1.0', files('two'))
+
+  const no = codeAnswer(false)
+  expect(await update(home, 'demo', registry.fetch, no.code)).toMatchObject([{ name: 'demo', status: 'failed', problem: expect.stringContaining('not accepted') }])
+  expect(no.asked).toEqual(['demo 1.1.0'])
+  expect(readFileSync(installed(home, 'demo', 'index.js'), 'utf8')).toBe('one')
+  expect(await versionOf(home)).toEqual(['demo 1.0.0'])
+
+  await update(home, 'demo', registry.fetch)
+  expect(readFileSync(installed(home, 'demo', 'index.js'), 'utf8')).toBe('two')
+})
+
+test('refusing the code a new version brings keeps the skills of a package that had none', async () => {
+  const home = tempDirectory()
+  await installPackage(home, 'npm:demo', (await release('1.0.0')).fetch)
+  const files = { 'package.json': JSON.stringify({ name: 'demo', xsidian: { skills: ['skills'], extensions: ['index.js'] } }), 'index.js': '', 'skills/b/SKILL.md': skill('b') }
+
+  expect(await update(home, 'demo', (await release('1.1.0', files)).fetch, codeAnswer(false).code)).toMatchObject([{ status: 'failed', problem: expect.stringContaining('not accepted') }])
+  expect((await listPackages(home)).packages).toMatchObject([{ version: '1.0.0', skills: [{ name: 'a' }] }])
+})
+
+test('does not update what is not installed', async () => {
+  const home = tempDirectory()
+  await expect(update(home, 'demo', nobody)).rejects.toThrow('demo is not installed')
+  await expect(update(home, '../x', nobody)).rejects.toThrow('../x is not installed')
+  expect(await update(home, undefined, nobody)).toEqual([])
 })

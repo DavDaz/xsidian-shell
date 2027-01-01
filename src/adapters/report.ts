@@ -14,7 +14,7 @@ import { recommended, type Question, type Triage } from '../core/schemas.ts'
 import type { Task } from '../core/task-document.ts'
 import { CONFIG_FILE, type CompactChoice } from './config.ts'
 import type { Job } from './jobs.ts'
-import type { Installation, InstalledPackage } from './packages.ts'
+import type { Installation, InstalledPackage, NewVersion, Update } from './packages.ts'
 import { catalog, offered, type Skill } from './skills.ts'
 
 /** Model text on one line, without control characters that could rewrite the terminal. */
@@ -182,7 +182,7 @@ export function formatHeader(version: string, root: string, home: string, models
 }
 
 /** A part of what the screen says it loaded. `paint` colors these titles. */
-const section = (title: 'Context' | 'Skills' | 'Extensions', lines: string[]) => [`\n[${title}]`, ...lines.map((line) => `  ${line}`)].join('\n')
+const section = (title: 'Context' | 'Skills' | 'Extensions' | 'Updates', lines: string[]) => [`\n[${title}]`, ...lines.map((line) => `  ${line}`)].join('\n')
 
 /** Said as the screen opens: the file with the conventions of the project that its agents are given. */
 export function formatNotes(notes: Pick<Notes, 'name' | 'cut'> | undefined, root: string, home: string): string {
@@ -516,18 +516,36 @@ export function formatReport(result: FlowResult): string {
   return [`Route: ${route.name}. ${route.reason}`, ...explored(explorations), ...ending(result)].join('\n\n')
 }
 
-export function formatInstalled({ name, version, skills, unused, unsaved, unread, extensions }: Installation): string {
+export const formatInstalled = (installed: Installation): string =>
+  [`Installed ${clean(installed.name)} ${clean(installed.version)}`, ...broughtLines(installed)].join('\n')
+
+function broughtLines({ skills, unused, unsaved, unread, extensions }: Installation): string[] {
   const taken = extensions ? 'the skills and the xsidian.extensions of a package' : 'the skills of a package, and runs none of its code'
   return [
-    `Installed ${clean(name)} ${clean(version)}`,
     skills.length > 0 && `Skills:  ${skills.map(clean).join(', ')}`,
     extensions && 'Extensions: saved with their dependencies. A request, resume or the screen loads them from the next time',
     unused.length > 0 && `Not used: ${unused.join(', ')}. xsidian-shell takes only ${taken}`,
     unsaved > 0 && `Not saved: ${unsaved} files of the skills that are not documents. A skill that runs them will not work as written`,
     unread.length > 0 && `Not a skill xsidian-shell can read: ${unread.map(clean).join(', ')}`,
-  ]
-    .filter(Boolean)
-    .join('\n')
+  ].filter((line) => line !== false && line !== undefined)
+}
+
+const change = ({ name, from, to }: NewVersion) => `${clean(name)} ${clean(from)} → ${clean(to)}`
+
+/** Said on the screen, once npm answers. */
+export const formatUpdatesSection = (found: NewVersion[]): string =>
+  section('Updates', [...found.map(change), 'To update, run: xsidian-shell update --extensions. It counts from the next time you open the screen'])
+
+/** What updating one package came to. */
+export function formatUpdate(update: Update): string {
+  const name = clean(update.name)
+  if (update.status === 'current') return `${name} ${clean(update.version)} is up to date`
+  if (update.status === 'failed') return `Not updated: ${name}: ${clean(update.problem)}`
+  if (update.status === 'fixed') {
+    return `Not updated: ${name} came from a folder, at a fixed version, or from before xsidian-shell kept where from. To follow npm: xsidian-shell add npm:${name}`
+  }
+  const { from, installed } = update
+  return [`Updated ${change({ name, from, to: installed.version })}`, ...broughtLines(installed)].join('\n')
 }
 
 /** Said before the code of a package is saved. */
