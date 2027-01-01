@@ -13,6 +13,7 @@ import { REPLY_LANGUAGE } from '../src/core/schemas.ts'
 import { STOPPED } from '../src/core/stoppable.ts'
 import { fakeProject } from './fake-project.ts'
 import { FAKE_TOKENS, fakeRunner } from './fake-runner.ts'
+import { until } from './processes.ts'
 import { git, tempRepo, write } from './temp-repo.ts'
 
 const passed: CommandResult = { approved: true, exitCode: 0, output: 'ok' }
@@ -226,7 +227,7 @@ test('both judges run at once, and both are waited for', async () => {
   let ended = false
 
   const pending = run.judge().then((result) => ((ended = true), result))
-  await Bun.sleep(100)
+  await until(() => run.a.requests.length === 1 && run.b.requests.length === 1)
   expect(agents(run)).toEqual([1, 1, 0])
   first.open()
   await Bun.sleep(20)
@@ -267,7 +268,8 @@ test('any other error of a judge is thrown once both ended, with the workspace b
 
   const pending = run.judge(start).finally(() => (ended = true))
   pending.catch(() => {})
-  await Bun.sleep(100)
+  await until(() => run.a.requests.length === 1 && run.b.requests.length === 1)
+  await Bun.sleep(20)
   expect(ended).toBe(false)
   slow.open()
 
