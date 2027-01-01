@@ -1678,7 +1678,7 @@ test('a question of a queued message waits while the person goes on writing', as
   expect(answer).toBe('open')
 })
 
-test('the spinner turns under a draft of many lines and leaves the scrollback', async () => {
+test('the bar moves over a draft of many lines and leaves the scrollback', async () => {
   const { terminal, screen, send } = await busy(100, 24)
   for (let line = 0; line < 60; line++) screen.print(`history ${line}`)
   screen.status(() => 'Context 25%')
@@ -1693,12 +1693,62 @@ test('the spinner turns under a draft of many lines and leaves the scrollback', 
   expect(terminal.written.length).toBeGreaterThan(from)
   expect(terminal.written).not.toContain('\x1b[3J')
   const shown = terminal.onScreen()
-  const places = ['+1 more', 'end', 'Working…', 'Context 25%'].map((part) => shown.lastIndexOf(part))
+  const places = ['+1 more', 'Working…', 'end', 'Context 25%'].map((part) => shown.lastIndexOf(part))
   expect(places).toEqual([...places].sort((a, b) => a - b))
   expect(places[0]).toBeGreaterThan(-1)
   await work.finish()
   await next(screen)()
   expect(terminal.written).not.toContain('\x1b[3J')
+})
+
+test('the bar over the message says that it waits for one, and stays still', async () => {
+  const { terminal, screen } = open()
+  void screen.read()
+  await terminal.type('hello')
+
+  const lines = terminal.onScreen().split('\n')
+  const bar = lines.findIndex((line) => line.startsWith('─ ✿ Waiting for input ──'))
+  expect(bar).toBeGreaterThan(-1)
+  expect(lines[bar + 1]).toContain('hello')
+  const before = terminal.written.length
+  await Bun.sleep(200)
+  expect(terminal.written.length).toBe(before)
+})
+
+test('the bar over the message moves while it works, and waits again after', async () => {
+  const { terminal, screen } = await busy()
+  const work = stoppable(screen)
+  await terminal.type('draft')
+
+  const lines = terminal.onScreen().split('\n')
+  const bar = lines.findIndex((line) => /^─ [✿❀❁✾] Working… \(Esc stops, Ctrl-C quits\) ──/.test(line))
+  expect(bar).toBeGreaterThan(-1)
+  expect(lines[bar + 1]).toContain('draft')
+  expect(terminal.onScreen()).not.toContain('Waiting for input')
+  const before = terminal.written.length
+  await Bun.sleep(200)
+  expect(terminal.written.length).toBeGreaterThan(before)
+
+  await work.finish()
+  void screen.read()
+  await terminal.press()
+  expect(terminal.onScreen()).toContain('Waiting for input')
+  expect(terminal.onScreen()).not.toContain('Working…')
+})
+
+test('a bar out of sight stays still, so the scrollback is not cleared', async () => {
+  const { terminal, screen } = await busy(100, 6)
+  for (let line = 0; line < 30; line++) screen.print(`history ${line}`)
+  screen.status(() => 'Context 25%')
+  const work = stoppable(screen)
+  for (let line = 1; line <= 8; line++) await terminal.press(paste(`draft ${line}`), ALT_ENTER)
+  const before = terminal.written.length
+
+  await Bun.sleep(300)
+
+  // Only the cursor is put where it was: no row is drawn, nor the scrollback cleared.
+  expect(terminal.written.slice(before).replaceAll('\x1b[1G', '')).toBe('')
+  await work.finish()
 })
 
 test('lends the terminal to another program, and then goes on with what was there', async () => {

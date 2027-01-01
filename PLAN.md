@@ -1227,7 +1227,7 @@ David asked to write while it works. The editor stays on the screen, Enter queue
 
 - **A queue, not steering.** A message is not handed to the turn that runs: R1 and the review judge what was changed against one message, and a second one in the middle would leave neither. Each queued message is a turn of its own, commands included, and no turn of reports starts while one waits.
 - **The questions are protected.** A key typed for the message must never answer a question nobody read. A question that opens in a turn or over a draft takes no key but Ctrl-C until a second without keys, counted from when it opens. At first an empty editor had no wait: in an independent check a message begun just as `/resume` asked had its Enter taken as "Continue". Only a question within a second of sending its command, such as `/model`, or of answering the one before, is answered at once, and never in a turn: the review found that one of a queued `/logout` was not protected. The cost is a second before each approval in a turn.
-- **The spinner is under the editor.** It changes all the time, and above a tall draft it could be out of sight, where pi-tui draws everything again and clears the scrollback.
+- **The spinner is under the editor** (replaced on 2026-12-31, see "The bar over the message"). It changes all the time, and above a tall draft it could be out of sight, where pi-tui draws everything again and clears the scrollback.
 - **Back to the editor, not sent,** after Esc and after a turn that ends on an error: they were written for one that was to go well. A run that fails is told in its reply and throws nothing (`core/phases/work.ts`), so `cli.ts` looks at both, and at a large change that did not finish. After Esc what is sent later is queued and sent. A message that may hold a key is shown as `…`, is not kept in the history of the editor and is never put back.
 - **Known limits.** The editor takes 3 rows under the history, and more with a long draft, so a window that changes while it is out of sight, which clears the scrollback, happens in taller terminals than before. While several agents work an empty editor is not shown, which keeps the 24 rows three explorers that fail needed. After checks that fail what was queued is sent. Keys pressed while a question waits are dropped, though the draft stays. Ctrl-C and `/exit` drop the queue. Tried without tokens: the real program on a pseudo-terminal, with a package model (`test/cli.test.ts`). Not tried with Bedrock.
 
@@ -1293,6 +1293,17 @@ David asked for the looks of gentle-shell, and to know when the model reasons wi
 - **`[Reasoning redacted]` only when a hidden block came**, once a turn. A model that sends none, as Ergo, may not have reasoned, so nothing is said of it.
 - **`Thinking...` is under the history, not in it**, while the model of the conversation is waited for. The other agents have their window and the spinner.
 - **Not tried:** a real model that hides its thoughts, nor how the backgrounds look on a real terminal.
+
+### The bar over the message (2026-12-31)
+
+David asked for the messages and the movement gentle-shell has in the bar of its input, `Working` and `Waiting for input`, and for `Working` to be over the input and not under it.
+
+- **The upper rule of the editor is the bar** (`tui/bar.ts`): `─ ✿ Working… (Esc stops, Ctrl-C quits) ───`. It takes no row of its own, so the message has two rows fewer under it than with the spinner. The step comes from the clock and not from how many times it was drawn, as in gentle-shell, so what else is drawn does not speed it up.
+- **Still while it waits**, as there: nothing is written to the terminal while nobody does anything.
+- **This reverses "The spinner is under the editor".** Its reason stands: a line that changes above what is in sight clears the scrollback. The editor shows only part of a long draft, so the bar is out of sight only in a very short terminal, and there the plain rule is drawn, which does not change.
+- **One row, cut with `…`:** with an agent at work the list of keys may lose its end in 80 columns, where the spinner went on over a second row.
+- Left out: the names of the phases (`exploring…`) and the hint inside an empty input.
+- **Not tried:** how it looks on a real terminal.
 
 ### Judgment day (2026-12-31, branch `feat/judgment-day`)
 

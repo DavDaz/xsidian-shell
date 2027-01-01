@@ -1,12 +1,12 @@
-// The screen: what happened scrolls up, and under it is the message being written or a question. While a turn runs, the
-// spinner is under the message, and what was sent meanwhile waits over it.
+// The screen: what happened scrolls up, and under it is the message being written or a question. The bar over the message
+// says what is being done, and moves while a turn runs. What was sent meanwhile waits over it.
+import { stripVTControlCharacters } from 'node:util'
 import { CANCEL_SYMBOL } from '@clack/prompts'
 import {
   Container,
   Editor,
   isKeyRelease,
   KeybindingsManager,
-  Loader,
   matchesKey,
   ProcessTerminal,
   setKeybindings,
@@ -25,6 +25,7 @@ import type { Phase } from '../config.ts'
 import { cleanLines, formatElapsed } from '../report.ts'
 import type { Front } from '../terminal.ts'
 import { createAgentsView } from './agents.ts'
+import { BAR_STEP_MS, inputBar, type BarState } from './bar.ts'
 import { fillFor, type Fill } from './block.ts'
 import { createCompletion, type Completion } from './complete.ts'
 import { CoveringScreen } from './covering.ts'
@@ -83,7 +84,7 @@ export interface Covering {
   press(key: string): void
 }
 
-/** A question: what is open over the message being written, or over the spinner. */
+/** A question: what is open over the message being written. */
 interface Layer {
   parts: Component[]
   focus: Component
@@ -93,8 +94,12 @@ interface Layer {
 /** How many of the queued messages are shown. */
 const QUEUE_ROWS = 3
 
-const WORKING = 'Working… (Ctrl-C quits)'
-const STOPPABLE = 'Working… (Esc stops, Ctrl-C quits)'
+const WAITING: BarState = { label: 'Waiting for input' }
+const WORKING: BarState = { label: 'Working…', keys: ' (Ctrl-C quits)' }
+const STOPPABLE: BarState = { label: 'Working…', keys: ' (Esc stops, Ctrl-C quits)' }
+
+/** What the editor says in its first line when there is more above. */
+const MORE_ABOVE = /↑ \d+ more/
 
 const same = (text: string) => text
 
@@ -134,12 +139,12 @@ export function createScreen(
   const history = new Container()
   const below = new Container()
   const editor = new Editor(tui, THEME)
-  const spinner = new Loader(tui, same, dim, WORKING)
-  spinner.stop()
+  /** What the bar says while it works. */
+  let doing = WORKING
 
   /**
-   * What is under the questions: nothing, the message being written over the spinner, or that message and the read that
-   * waits for it.
+   * What is under the questions: nothing, the message being written while it works, or that message and the read
+   * that waits for it.
    */
   let base: 'idle' | 'working' | { give(message: string | undefined): void } = 'idle'
   /** What was sent while it worked, oldest first. */
@@ -147,7 +152,8 @@ export function createScreen(
   /** The person stopped the turn that runs, so what they queued since is to be sent. */
   let stoppedByPerson = false
   const layers: Layer[] = []
-  let spinning = false
+  /** Moves the bar while it works. */
+  let moving: ReturnType<typeof setInterval> | undefined
   let stopped = false
   /** What Esc stops, when what runs can be stopped. */
   let running: AbortController | undefined
@@ -163,7 +169,7 @@ export function createScreen(
   let view: (Covering & { kind: Kind | 'own'; end(): void }) | undefined
   /** The agents with a window that are at work, in the order they started: several may at once. */
   const working = new Set<{ name: string; since: number }>()
-  /** Moves the time on the spinner while any works. */
+  /** Moves the time on the bar while any works. */
   let clock: ReturnType<typeof setInterval> | undefined
   /** How long questions were open, and since when one is. */
   let answering = 0
@@ -222,9 +228,19 @@ export function createScreen(
 
   /** Several agents were at work at once, and not all have ended. */
   let crowded = false
-  /** The message being written. While crowded it is shown once it has text, as the windows need the room. */
+  /**
+   * The bar and the message being written under it. While crowded the message is shown once it has text, as the windows
+   * need the room.
+   */
   const field: Component = {
-    render: (width) => (base === 'working' && crowded && editor.getText() === '' ? [] : editor.render(width)),
+    render: (width) => {
+      const [rule = '', ...rest] = editor.render(width)
+      const shown = base === 'working' && crowded && editor.getText() === '' ? [] : rest
+      // A line that changes above what is in sight makes pi-tui draw everything again, and clears the scrollback.
+      if (1 + shown.length + (footer ? 1 : 0) > terminal.rows) return [rule, ...shown]
+      const state = base === 'working' ? { ...doing, step: Math.floor(performance.now() / BAR_STEP_MS) } : WAITING
+      return [inputBar(width, state, stripVTControlCharacters(rule).match(MORE_ABOVE)?.[0]), ...shown]
+    },
     invalidate: () => editor.invalidate(),
   }
 
@@ -239,11 +255,10 @@ export function createScreen(
   }
 
   /** Started only when it was not, so what changes around it does not hold it still. */
-  function spin(on: boolean): void {
-    if (on === spinning) return
-    spinning = on
-    if (on) spinner.start()
-    else spinner.stop()
+  function move(on: boolean): void {
+    if (on === (moving !== undefined)) return
+    clearInterval(moving)
+    moving = on ? setInterval(() => tui.requestRender(), BAR_STEP_MS) : undefined
   }
 
   /** How long the question still takes no key: one meant for the message must not approve what nobody has read. */
@@ -259,10 +274,9 @@ export function createScreen(
 
   function draw(): void {
     const asked = layers.at(-1)
-    // The spinner changes all the time: under a tall message it would be above what is in sight, and clear the scrollback.
-    const own = base === 'idle' ? [] : base === 'working' ? [pondering, waiting, field, spinner] : [editor]
+    const own = base === 'idle' ? [] : base === 'working' ? [pondering, waiting, field] : [field]
     const current: Component[] = asked ? [...asked.parts, ...(unread() > 0 ? [notYet] : [])] : own
-    spin(current.includes(spinner))
+    move(base === 'working' && !asked)
 
     below.clear()
     if (current.length > 0) for (const part of [new Spacer(1), ...current, ...(footer ? [footer] : [])]) below.addChild(part)
@@ -342,15 +356,20 @@ export function createScreen(
     tui.requestRender()
   }
 
-  /** What the spinner says: who works and for how long, when it is an agent with a window. */
+  /** What the bar says while it works: who works and for how long, when it is an agent with a window. */
   function status(): void {
-    // Said once Esc is pressed, and it stays until what runs ends.
-    if (running?.signal.aborted) return
+    doing = atWork()
+    tui.requestRender()
+  }
+
+  function atWork(): BarState {
+    // Until what runs ends.
+    if (running?.signal.aborted) return { label: 'Stopping…' }
     const [first] = working
-    if (!first) return spinner.setMessage(running ? STOPPABLE : WORKING)
+    if (!first) return running ? STOPPABLE : WORKING
     const who = working.size > 1 ? `${working.size} agents` : first.name
     const keys = `Ctrl+O expands, ${running ? 'Esc stops, ' : ''}Alt+A agents, Alt+J jobs, Ctrl-C quits`
-    spinner.setMessage(`${who} · ${formatElapsed(performance.now() - first.since)} (${keys})`)
+    return { label: `${who} · ${formatElapsed(performance.now() - first.since)}`, keys: ` (${keys})` }
   }
 
   /** One is no longer at work, or none is. */
@@ -372,7 +391,7 @@ export function createScreen(
     const { part, watch, run } = agentWindow({ phase, model, about }, seen)
     add(part)
     runs.push(run)
-    // The time is on the spinner: a line that has scrolled away cannot change without everything being drawn again.
+    // The time is on the bar: a line that has scrolled away cannot change without everything being drawn again.
     const one = { name: agentName(phase), since: performance.now() }
     working.add(one)
     crowded ||= working.size > 1
@@ -430,7 +449,7 @@ export function createScreen(
     left()
     clearTimeout(settling)
     show(undefined)
-    // What is under the history, a spinner included, would stay in the terminal.
+    // What is under the history, the bar included, would stay in the terminal.
     layers.splice(0)
     queue.splice(0)
     base = 'idle'
@@ -479,7 +498,7 @@ export function createScreen(
       if (base === 'working' && running && matchesKey(data, 'escape') && !editor.isShowingAutocomplete()) {
         running.abort()
         stoppedByPerson = true
-        spinner.setMessage('Stopping…')
+        status()
         restore()
         return { consume: true }
       }
@@ -579,7 +598,7 @@ export function createScreen(
     async lend(use) {
       const before = base
       show(undefined)
-      // What is under the history, a spinner included, would stay above what the other program writes.
+      // What is under the history, the bar included, would stay above what the other program writes.
       base = 'idle'
       draw()
       tui.renderNow()
