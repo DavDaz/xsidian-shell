@@ -16,7 +16,7 @@ export const cyan = style(36, 39)
 
 const LINES: [RegExp, (text: string) => string][] = [
   [/^> /, bold],
-  [/^\[(Context|Skills|Extensions)\]$/, cyan],
+  [/^\[(Context|Skills|Extensions|Updates)\]$/, cyan],
   [/^( {2}· |Tokens: |Context: )/, dim],
   [/^Verified: /, green],
   [/^(Not verified: |INCOMPLETE: )/, yellow],

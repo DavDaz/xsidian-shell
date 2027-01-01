@@ -1027,6 +1027,17 @@ David wants packages as in Pi: what does not come with xsidian-shell can be adde
 - **Our own packages live in `packages/`** (2026-12-29). The first is `xsidian-package-creator`, a skill that helps to make packages, asked for by David. The guide for authors is one of its documents, so people and agents read the same one, and `test/package-guide.test.ts` installs the skill and installs and loads the examples of the guide.
 - **Tried with real models** (2026-12-29) through `xsidian-claude-bridge`, a package of its own in `~/Work/xsidian-claude-bridge`, with a compiled program and the subscription of David: a question, a small change with its review, a large one of three tasks with its final review, and the screen with `/compact`, a change of model, Esc and `/new`. Not tried: a package downloaded from npm.
 
+### New versions of packages (2027-01-01, branch `feat/package-updates`)
+
+David updated `xsidian-claude-bridge` and the screen did not say there was a new version. He asked whether looking each time would slow the opening, and approved doing it as Pi 1.12.0 does.
+
+- **As Pi:** every opening of the screen asks, without waiting; a failure is not said; folders and fixed versions are left out; `update --extensions` for all and `update <package>` for one. `update` alone updates Pi there, so here it only says the two forms.
+- **Not as Pi:** one HTTP request for each package instead of `npm view`, as npm may not be there; 3 s instead of 10; both versions are shown; and new code is asked about again, as in `add`.
+- **Nothing is cached.** Measured against npm: 2.5 KB for a package, 140 ms the first time and 20 to 25 ms after. Once a day was proposed and dropped: it saves almost nothing and tells later.
+- **`follows` in `xsidian-shell.json`** is the tag to ask for. Before, where a package came from was not kept, and npm could have replaced one added from a folder. One without it is never asked about, so those installed before have to be added once more.
+- Refusing the code in an update keeps the old version. In `add` it installs the skills alone, which here would take away what works.
+- The request is cut as the screen closes, so npm not answering does not hold the program.
+
 ## Pending: gaps against gentle-shell
 
 Reviewed on 2026-12-26 and 2026-12-27 against gentle-shell 5.4.0, installed in `~/.local/lib/node_modules/gentle-pi/`. The aim is to follow its way of working; a difference needs a reason David agreed to. Done: which commands ask, test first, statuses (A), the risk list (B), the final review (C) and the probes (D).

@@ -219,7 +219,7 @@ From then on anyone can install it:
 xsidian-shell add npm:xsidian-tidy-commits
 ```
 
-For a new version, raise `version` and publish again. People get it when they run `add` again.
+For a new version, raise `version` and publish again. The screen tells people of it as it opens, and they get it with `xsidian-shell update xsidian-tidy-commits`.
 
 ## When something fails
 

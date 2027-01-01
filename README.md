@@ -517,12 +517,16 @@ A package is an npm package that adds what does not come with xsidian-shell. Non
 ```bash
 xsidian-shell add npm:@dietrichgebert/ponytail   # or npm:name@version, or ./folder
 xsidian-shell packages                           # what is installed, what each skill is for and which bring code
+xsidian-shell update --extensions                # the new versions of all, or update <package> for one
 xsidian-shell remove @dietrichgebert/ponytail
 ```
 
 - They are yours, not the project's: each is kept in `~/.xsidian-shell/packages/<name>/`, so every project gets them and cloning a repository brings none. Neither Pi, npm nor Bun is needed.
 - The download is checked against the hash npm announces.
 - A run reads what is installed as it starts. A package added while the screen is open counts from the next time you open it.
+- **New versions:** as the screen opens, it asks npm for those of your packages and names them under `[Updates]`. It does not wait for the answer, gives up after 3 s and says nothing if that fails. Nothing is updated by itself.
+- `update` installs them. It asks again before it saves code, and if you refuse, or there is no terminal, the version you had stays. A package follows the tag it was added with, `latest` unless you name another.
+- Not updated: a package added from a folder or at a version (`npm:name@1.2.0`), and one installed before 2027-01-01, as where it came from was not kept. To make any of them follow npm, run `add npm:name` once.
 - Without packages, xsidian-shell works and costs the same as before.
 
 ### Skills
@@ -540,7 +544,7 @@ xsidian-shell remove @dietrichgebert/ponytail
 
 - `add` warns and asks before anything is saved, and the default is no. Refused, or without a terminal, no code is saved: the skills alone are installed, and a package with none is not installed. Adding it again asks again.
 - Accepted, the whole package is saved, except the `.env*`, `.npmrc`, `bunfig.toml` and lockfiles at its top, and the executable installs its dependencies (production ones, without peers). **No script of the package or of its dependencies runs.** If that fails, what was there stays.
-- Only a request, `resume` and the screen load it, and say it: `Extensions: <names>. Their code runs with all your permissions.`, or under `[Extensions]` on the screen. `doctor`, `add`, `packages`, `remove`, `--help` and `--version` never do, so a package that breaks can always be removed.
+- Only a request, `resume` and the screen load it, and say it: `Extensions: <names>. Their code runs with all your permissions.`, or under `[Extensions]` on the screen. `doctor`, `add`, `update`, `packages`, `remove`, `--help` and `--version` never do, so a package that breaks can always be removed.
 - A package that cannot be loaded, takes more than 10 s or registers something invalid is named with the reason and adds nothing. The rest go on.
 - Its models are named `<provider>/<model>` in `/model`, `--model`, `models` of the configuration and [profiles](#models-and-efforts-of-each-agent). No cost is estimated for them.
 - `contextWindow` of the configuration can make their window smaller, not larger.

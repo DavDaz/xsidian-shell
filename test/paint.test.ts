@@ -62,7 +62,7 @@ test('changes no letter', () => {
 })
 
 test('the titles of what was loaded stand out, and only those', () => {
-  expect(paint('[Context]\n  ~/app/AGENTS.md\n[Skills]\n[Extensions]\n[Other]')).toBe(
-    `${CYAN}[Context]\x1b[39m\n  ~/app/AGENTS.md\n${CYAN}[Skills]\x1b[39m\n${CYAN}[Extensions]\x1b[39m\n[Other]`,
+  expect(paint('[Context]\n  ~/app/AGENTS.md\n[Skills]\n[Extensions]\n[Updates]\n[Other]')).toBe(
+    `${CYAN}[Context]\x1b[39m\n  ~/app/AGENTS.md\n${CYAN}[Skills]\x1b[39m\n${CYAN}[Extensions]\x1b[39m\n${CYAN}[Updates]\x1b[39m\n[Other]`,
   )
 })

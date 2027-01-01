@@ -228,6 +228,33 @@ test('add without a terminal warns, saves no code and says why nothing was insta
   expect(existsSync(join(home, '.xsidian-shell', 'packages', 'demo'))).toBe(false)
 })
 
+test('update says how to use it, and updates what npm has newer', async () => {
+  const home = tempDirectory()
+  const scratch = tempDirectory()
+  const registry = JSON.stringify(resolve(import.meta.dirname, 'fake-registry.ts'))
+  write(scratch, 'registry.ts', `import { fakeRegistry, skill } from ${registry}\nglobalThis.fetch = (await fakeRegistry({ 'skills/a/SKILL.md': skill('a') }, { version: '1.1.0' })).fetch as typeof fetch\n`)
+  write(home, '.xsidian-shell/packages/demo/xsidian-shell.json', JSON.stringify({ name: 'demo', version: '1.0.0', skills: [], follows: 'latest' }))
+  const go = (...args: string[]) => run(home, scratch, args, { preload: join(scratch, 'registry.ts') })
+
+  for (const args of [['update'], ['update', 'demo', '--extensions'], ['packages', '--extensions']]) {
+    const { out, err, code } = await go(...args)
+    expect(out).toBe('')
+    expect(err).toContain('xsidian-shell update --extensions')
+    expect(code).toBe(1)
+  }
+  expect((await go('packages')).out).toContain('demo 1.0.0')
+
+  expect(await go('update', '--extensions')).toEqual({ out: 'Updated demo 1.0.0 → 1.1.0\nSkills:  a\n', err: '', code: 0 })
+  expect(await go('update', 'demo')).toEqual({ out: 'demo 1.1.0 is up to date\n', err: '', code: 0 })
+  expect((await go('update', 'lost')).code).toBe(1)
+
+  // The registry has only demo.
+  write(home, '.xsidian-shell/packages/other/xsidian-shell.json', JSON.stringify({ name: 'other', version: '1.0.0', skills: [], follows: 'latest' }))
+  const failed = await go('update', '--extensions')
+  expect(failed.out).toBe('demo 1.1.0 is up to date\nNot updated: other: npm answered with another package for other@latest\n')
+  expect(failed.code).toBe(1)
+})
+
 /**
  * A model for the screen. Asked to serve, it leaves a command running in the background and then answers, or never
  * does. Each turn says it read 40,000 tokens.
@@ -319,6 +346,36 @@ test('the screen opens with what it loaded, each under its title', async () => {
   expect(lines.slice(start + 2, start + 9)).toEqual(['', '[Skills]', '  tidy', '', '[Extensions]', '  demo', '  Their code runs with all your permissions.'])
   await send('/exit')
   expect(await child.exited).toBe(0)
+})
+
+/** The code of a package runs before npm is asked, so it can answer for it. */
+const npmAnswers = (answer: string) => `globalThis.fetch = async (url, init) => { ${answer} }\n${SERVING}`
+const follows = (_: string, home: string) =>
+  write(home, '.xsidian-shell/packages/guides/xsidian-shell.json', JSON.stringify({ name: 'guides', version: '1.0.0', skills: [], follows: 'latest' }))
+
+test('the screen names the packages with a new version, and updates none', async () => {
+  const answer = "return Response.json({ name: 'guides', version: '1.1.0', dist: { tarball: '', integrity: '' } })"
+  const { home, send, child, plain } = await screen(npmAnswers(answer), follows)
+
+  await until(() => plain().includes('guides 1.0.0 → 1.1.0'), 5_000)
+  expect(plain()).toContain('To update, run: xsidian-shell update --extensions.')
+  await send('/exit')
+
+  expect(await child.exited).toBe(0)
+  expect(readFileSync(join(home, '.xsidian-shell/packages/guides/xsidian-shell.json'), 'utf8')).toContain('1.0.0')
+})
+
+test('the screen opens, answers and closes while npm does not', async () => {
+  const answer = "return new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(new Error('cut'))))"
+  const { send, answered, child, plain } = await screen(npmAnswers(answer), follows)
+
+  await send('hello there')
+  await answered()
+  await send('/exit')
+
+  expect(await child.exited).toBe(0)
+  expect(plain()).not.toContain('[Updates]')
+  expect(plain()).not.toContain('cut')
 })
 
 test('on the screen a message adds to what was spent, /new empties the context only, and /exit leaves no job', async () => {
